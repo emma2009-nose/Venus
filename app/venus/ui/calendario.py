@@ -1,0 +1,300 @@
+import calendar
+import datetime
+import json
+import re
+import tkinter as tk
+from pathlib import Path
+from tkinter import messagebox
+
+from ..config import DirDatos
+from ..reminders import RevisarEventosCalendario
+from .kit import BotonCanvas, Enlace, Lienzo, tokens
+from .kit.lienzo import linea, rect_redondeado, texto
+
+Meses = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+         "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+Dias = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
+
+
+class VentanaCalendario:
+    def __init__(self, VentanaPadre):
+        self.Ventana = tk.Toplevel(VentanaPadre)
+        self.Ventana.title("Calendario")
+        self.Ventana.configure(bg=tokens.Paleta()["fondo"])
+        self.Ventana.resizable(False, False)
+        try:
+            if VentanaPadre.winfo_viewable():
+                self.Ventana.transient(VentanaPadre)
+        except tk.TclError:
+            pass
+        self.Lienzo = Lienzo(self.Ventana, width=780, height=840)
+        self.Ruta = Path(DirDatos) / "calendario.json"
+        self.Eventos = self._CargarEventos()
+        self._TareaTick = None
+        self.Lienzo.pack(fill=tk.BOTH, expand=True)
+        Hoy = datetime.date.today()
+        self.Anio, self.Mes = Hoy.year, Hoy.month
+        self.Seleccion = Hoy
+        self.Dibujar()
+        self.Ventana.protocol("WM_DELETE_WINDOW", self.Cerrar)
+        self._Tick()
+        self._Centrar()
+
+    def _Centrar(self):
+        self.Ventana.update_idletasks()
+        Ancho = self.Ventana.winfo_width()
+        Alto = self.Ventana.winfo_height()
+        X = max(0, (self.Ventana.winfo_screenwidth() - Ancho) // 2)
+        Y = max(0, (self.Ventana.winfo_screenheight() - Alto) // 2)
+        self.Ventana.geometry(f"+{X}+{Y}")
+
+    def _CargarEventos(self):
+        try:
+            Datos = json.loads(self.Ruta.read_text(encoding="utf-8"))
+            return [E for E in Datos if isinstance(E, dict)] if isinstance(Datos, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def _GuardarEventos(self):
+        try:
+            self.Ruta.parent.mkdir(parents=True, exist_ok=True)
+            self.Ruta.write_text(
+                json.dumps(self.Eventos, ensure_ascii=False, indent=2),
+                encoding="utf-8")
+        except OSError:
+            pass
+
+    def _Tick(self):
+        self._TareaTick = None
+        try:
+            if not self.Ventana.winfo_exists():
+                return
+            # El aviso lo manda el ciclo de recordatorios de la app (funciona
+            # también con esta ventana cerrada); aquí solo se recarga el JSON.
+            RevisarEventosCalendario()
+            self.Eventos = self._CargarEventos()
+            self._TareaTick = self.Ventana.after(30000, self._Tick)
+        except tk.TclError:
+            pass
+
+    def Dibujar(self):
+        C = self.Lienzo
+        Pal = tokens.Paleta()
+        C.configure(bg=Pal["fondo"])
+        C.delete("all")
+        texto(C, 34, 26, "Calendario", "tituloGrande", Pal["texto"])
+        texto(C, 34, 64, "Tu mes, tus días y el presente.",
+              "pequeno", Pal["medio"])
+        Enlace(C, "Cerrar", 700, 32, self.Cerrar, Rol="pequeno",
+               Color=Pal["medio"], ColorHover=Pal["oro"],
+               ColorLinea=Pal["oro"], LineaSiempre=False)
+        linea(C, 34, 96, 746, 96, Pal["borde"])
+
+        texto(C, 34, 116, f"{Meses[self.Mes - 1].title()} {self.Anio}",
+              "titulo", Pal["texto"])
+        self._Boton(C, "‹", 570, 114, 36, 34, self._Anterior, Pal)
+        self._Boton(C, "›", 614, 114, 36, 34, self._Siguiente, Pal)
+        self._Boton(C, "Hoy", 660, 114, 86, 34, self._Hoy, Pal)
+
+        X0, Y0 = 34, 168
+        AnchoCelda, AltoCelda = 101, 66
+        for Indice, Dia in enumerate(Dias):
+            Color = Pal["bajo"] if Indice >= 5 else Pal["medio"]
+            texto(C, X0 + Indice * AnchoCelda + AnchoCelda / 2, Y0,
+                  Dia, "dato", Color, "n")
+
+        Primero = calendar.monthrange(self.Anio, self.Mes)[0]
+        DiasMes = calendar.monthrange(self.Anio, self.Mes)[1]
+        Hoy = datetime.date.today()
+        for Dia in range(1, DiasMes + 1):
+            Posicion = Primero + Dia - 1
+            Fila, Columna = divmod(Posicion, 7)
+            X = X0 + Columna * AnchoCelda
+            Y = Y0 + 28 + Fila * AltoCelda
+            Fecha = datetime.date(self.Anio, self.Mes, Dia)
+            EsHoy = Fecha == Hoy
+            EsSel = Fecha == self.Seleccion
+            Finde = Columna >= 5
+            Fondo = Pal["oro"] if EsSel else Pal["superficie"]
+            Borde = Pal["oro"] if (EsSel or EsHoy) else Pal["borde"]
+            Color = Pal["oscuro"] if EsSel else (
+                Pal["bajo"] if Finde else Pal["texto"])
+            Tag = f"cal:{Dia}"
+            rect_redondeado(C, X + 3, Y + 3, X + AnchoCelda - 3,
+                            Y + AltoCelda - 3, 8, Fondo, Borde, 1, (Tag,))
+            C.create_text(X + AnchoCelda / 2, Y + 26, text=str(Dia),
+                          fill=Color, font=tokens.Fuente("datoFuerte"),
+                          tags=(Tag,))
+            if EsHoy:
+                C.create_oval(X + AnchoCelda / 2 - 3, Y + 41,
+                              X + AnchoCelda / 2 + 3, Y + 47,
+                              fill=Pal["oro"], outline="", tags=(Tag,))
+            if any(E.get("fecha") == Fecha.isoformat() for E in self.Eventos):
+                C.create_oval(X + AnchoCelda - 16, Y + 12,
+                              X + AnchoCelda - 10, Y + 18,
+                              fill=Pal["verde"], outline="", tags=(Tag,))
+            C.tag_bind(Tag, "<Button-1>",
+                       lambda E, F=Fecha: self._Elegir(F))
+            C.tag_bind(Tag, "<Enter>", lambda E: C.configure(cursor="hand2"))
+            C.tag_bind(Tag, "<Leave>", lambda E: C.configure(cursor=""))
+
+        linea(C, 34, 596, 746, 596, Pal["borde"])
+        texto(C, 34, 610,
+              f"Seleccionado: {self.Seleccion.day} de "
+              f"{Meses[self.Seleccion.month - 1]} de {self.Seleccion.year}",
+              "pequeno", Pal["medio"])
+        texto(C, 746, 610, "Hoy está marcado en dorado.", "pequeno",
+              Pal["bajo"], "e")
+        EventosDia = sorted(
+            [E for E in self.Eventos if E.get("fecha") == self.Seleccion.isoformat()],
+            key=lambda E: E.get("hora", ""))
+        if not EventosDia:
+            texto(C, 34, 638, "Sin notas este día.", "pequeno", Pal["bajo"])
+        else:
+            for Indice, Evento in enumerate(EventosDia[:5]):
+                Tag = f"evento:{Evento.get('id')}"
+                Texto = (f"{Evento.get('hora', '') or 'todo el día'}  ·  "
+                         f"{Evento.get('titulo', '')}")
+                texto(C, 34, 638 + Indice * 22, Texto, "dato", Pal["texto"],
+                      Tags=(Tag,))
+                C.tag_bind(Tag, "<Button-1>",
+                           lambda E, Id=Evento.get("id"): self._Editar(Id))
+                C.tag_bind(Tag, "<Enter>", lambda E: C.configure(cursor="hand2"))
+                C.tag_bind(Tag, "<Leave>", lambda E: C.configure(cursor=""))
+            if len(EventosDia) > 5:
+                texto(C, 34, 638 + 5 * 22,
+                      f"+{len(EventosDia) - 5} notas más", "dato", Pal["bajo"])
+        BotonCanvas(C, "Nueva nota", 34, 780, 150, 38,
+                    self._Nuevo, Variante="primario")
+
+    def _Boton(self, C, Etiqueta, X, Y, Ancho, Alto, Comando, Pal):
+        Tag = f"calbtn:{Etiqueta}:{X}"
+        rect_redondeado(C, X, Y, X + Ancho, Y + Alto, 8,
+                        Pal["superficie"], Pal["borde"], 1, (Tag,))
+        C.create_text(X + Ancho / 2, Y + Alto / 2, text=Etiqueta,
+                      fill=Pal["medio"], font=tokens.Fuente("datoFuerte"),
+                      tags=(Tag,))
+        C.tag_bind(Tag, "<Button-1>", lambda E: (Comando(), "break")[1])
+        C.tag_bind(Tag, "<Enter>", lambda E: C.configure(cursor="hand2"))
+        C.tag_bind(Tag, "<Leave>", lambda E: C.configure(cursor=""))
+
+    def _Nuevo(self):
+        self._Formulario()
+
+    def _Editar(self, Id):
+        Evento = next((E for E in self.Eventos if E.get("id") == Id), None)
+        if Evento is not None:
+            self._Formulario(Evento)
+
+    def _Formulario(self, Evento=None):
+        V = tk.Toplevel(self.Ventana)
+        V.title("Evento")
+        V.configure(bg=tokens.Paleta()["fondo"])
+        V.geometry("460x390")
+        V.transient(self.Ventana)
+        Pal = tokens.Paleta()
+        C = Lienzo(V, width=460, height=390)
+        C.pack(fill=tk.BOTH, expand=True)
+        texto(C, 22, 18, "Nueva nota" if Evento is None else "Editar nota",
+              "titulo", Pal["texto"])
+        Campos = {}
+        for Indice, (Clave, Etiqueta, Valor) in enumerate((
+                ("titulo", "Título", (Evento or {}).get("titulo", "")),
+                ("hora", "Hora (HH:MM, vacío = todo el día)",
+                 (Evento or {}).get("hora", "")),
+                ("nota", "Nota", (Evento or {}).get("nota", "")))):
+            texto(C, 22, 58 + Indice * 66, Etiqueta, "dato", Pal["medio"])
+            Entrada = tk.Entry(
+                C, font=("DejaVu Sans", 10), bd=0, highlightthickness=1,
+                highlightbackground=Pal["borde"], bg=Pal["superficie"],
+                fg=Pal["texto"], insertbackground=Pal["oro"])
+            C.create_window(22, 76 + Indice * 66, window=Entrada,
+                            anchor="nw", width=416, height=30)
+            Entrada.insert(0, str(Valor))
+            Campos[Clave] = Entrada
+
+        def Guardar():
+            Titulo = Campos["titulo"].get().strip()
+            Hora = Campos["hora"].get().strip()
+            if not Titulo:
+                messagebox.showinfo("Calendario", "Pon un título.", parent=V)
+                return
+            if Hora and not re.match(r"^\d{1,2}:\d{2}$", Hora):
+                messagebox.showinfo("Calendario", "Hora inválida. Usa HH:MM.",
+                                    parent=V)
+                return
+            if Hora:
+                H, M = Hora.split(":")
+                Hora = f"{int(H):02d}:{int(M):02d}"
+            Antes = (Evento or {})
+            CambioDeHora = (Antes.get("fecha") != self.Seleccion.isoformat()
+                            or str(Antes.get("hora", "")) != Hora)
+            Datos = {
+                "id": Antes.get("id") or datetime.datetime.now().strftime("%s%f"),
+                "fecha": self.Seleccion.isoformat(),
+                "titulo": Titulo, "hora": Hora,
+                "nota": Campos["nota"].get().strip(),
+                # Al editar, no se vuelve a avisar salvo que cambie la hora.
+                "avisado": bool(Antes.get("avisado", False)) and not CambioDeHora,
+            }
+            if Evento is None:
+                self.Eventos.append(Datos)
+            else:
+                for Indice, E in enumerate(self.Eventos):
+                    if E.get("id") == Datos["id"]:
+                        self.Eventos[Indice] = Datos
+                        break
+            self._GuardarEventos()
+            self.Dibujar()
+            V.destroy()
+
+        def Borrar():
+            if Evento is not None:
+                self.Eventos = [E for E in self.Eventos
+                                if E.get("id") != Evento.get("id")]
+                self._GuardarEventos()
+                self.Dibujar()
+            V.destroy()
+
+        BotonCanvas(C, "Guardar", 22, 300, 130, 38, Guardar,
+                    Variante="primario")
+        BotonCanvas(C, "Cancelar", 166, 300, 120, 38, V.destroy,
+                    Variante="secundario")
+        if Evento is not None:
+            BotonCanvas(C, "Borrar", 300, 300, 120, 38, Borrar,
+                        Variante="secundario")
+
+    def _Elegir(self, Fecha):
+        self.Seleccion = Fecha
+        self.Dibujar()
+
+    def _Anterior(self):
+        if self.Mes == 1:
+            self.Mes, self.Anio = 12, self.Anio - 1
+        else:
+            self.Mes -= 1
+        self.Dibujar()
+
+    def _Siguiente(self):
+        if self.Mes == 12:
+            self.Mes, self.Anio = 1, self.Anio + 1
+        else:
+            self.Mes += 1
+        self.Dibujar()
+
+    def _Hoy(self):
+        Hoy = datetime.date.today()
+        self.Anio, self.Mes, self.Seleccion = Hoy.year, Hoy.month, Hoy
+        self.Dibujar()
+
+    def Cerrar(self):
+        if self._TareaTick is not None:
+            try:
+                self.Ventana.after_cancel(self._TareaTick)
+            except tk.TclError:
+                pass
+            self._TareaTick = None
+        try:
+            self.Ventana.destroy()
+        except tk.TclError:
+            pass

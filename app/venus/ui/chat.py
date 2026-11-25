@@ -1,0 +1,1523 @@
+import json
+import logging
+import queue
+import re
+import threading
+import tkinter as tk
+import unicodedata
+from datetime import datetime
+from pathlib import Path
+from tkinter import filedialog, messagebox
+
+from ia.codigo import control as Controlador
+from ia.codigo.flujo import Modos, ErrorConfiguracion, Orquestador
+from ia.codigo.proveedores import (CargarTodas, Completa, EtiquetaPerfilActivo,
+                                      TextoFaltantes)
+from ..config import (
+    Apagado, BurbujaSistemaFondo, BurbujaUsuarioFondo, BurbujaVenusFondo,
+    ColorSeleccion, ColorTexto, ColorTextoSeleccion, ColorUsuario, ColorVenus,
+    Fondo, FuenteLectura, GuardarManualesAuto, MensajeSinInternet, Oscuro,
+    Panel, Rosa, RutaManuales, TamanoFuente,
+)
+from ..system import HayInternet
+from ..text import (
+    EtiquetaUsuario, LimpiarEtiquetas, NombreCortoManual, ParsearHistorial,
+)
+from .consola_cabecera import CabeceraConsola, CompositorConsola, PipelineConsola
+from .dialogs import PedirTextoDialogo
+from .kit import BotonCanvas, Enlace, Lienzo, tokens
+from .kit.lienzo import linea, rect_redondeado, texto
+
+MaxLineasEntrada = 6
+
+SaludoInicial = re.compile(
+    r"^(hola|holi|buenas|buenos d[ií]as|buenas tardes|buenas noches|hey|"
+    r"que tal|qué tal|saludos|hi|hello)\b",
+    re.IGNORECASE,
+)
+
+
+class VentanaMemoriza:
+    def __init__(self, VentanaPadre, BaseDatos):
+        self.VentanaPadre = VentanaPadre
+        self.BaseDatos = BaseDatos
+        self._HistorialIA = []
+        self._ColaProgreso = queue.Queue()
+        self._TareaProgreso = None
+        self.EtiquetaProgreso = None
+        self.AbrirPerfiles = None
+        self.VentanaMemoriza = None
+        self.ProfeIngles = False
+        try:
+            Modo = self.BaseDatos.LeerAjuste("modo_ia") or "generacion"
+            if Modo == "ingles":
+                Modo = "profesor"
+                self.ProfeIngles = True
+            else:
+                self.ProfeIngles = (
+                    self.BaseDatos.LeerAjuste("modo_profesor_ingles") == "1")
+        except Exception:
+            Modo = "generacion"
+        if Modo not in Modos:
+            Modo = "generacion"
+        self.Modo = Modo
+        self.CampoEntrada = None
+        self._PlaceholderActivo = False
+        self._Registro = []
+        self.Transcripcion = None
+        self.TerminalActiva = False
+        self.NivelIA = "medio"
+        self.InternetActiva = True
+        self.AutorizacionTerminal = True
+        self.AtajosTerminal = {}
+        self.RespaldoActivo = False
+        self.RespaldoDisponible = False
+        self._CapturasIniciales = 0
+        self._ManualesAuto = {}
+        self._IdConversacion = None
+
+    def MostrarVentanaMemoriza(self):
+        if self.VentanaMemoriza is not None and self.VentanaMemoriza.winfo_exists():
+            self.VentanaMemoriza.lift()
+            return True
+
+        self._HistorialIA = []
+        self._ColaProgreso = queue.Queue()
+        self.EtiquetaProgreso = None
+        self.Compositor = None
+        self.CabeceraConsola = None
+        self.PipelineConsola = None
+        self.Transcripcion = None
+        self._Registro = []
+        self._IdConversacion = None
+        self.CampoEntrada = None
+        self._PlaceholderActivo = False
+        self._ManualesAuto = {}
+        try:
+            self.ControlEquipo = self.BaseDatos.LeerAjuste("venus_control") == "1"
+        except Exception:
+            self.ControlEquipo = False
+        self._MenuCanvas = None
+        self._PararVenus = threading.Event()
+        self._Cancelar = threading.Event()
+        self._Solicitud = 0
+
+        Aviso = self._AvisoFaltanIAs()
+        if Aviso:
+            messagebox.showwarning("Venus", Aviso, parent=self.VentanaPadre)
+            return False
+        self._AsegurarModo()
+        try:
+            self.TerminalActiva = (
+                self.BaseDatos.LeerAjuste("venus_terminal") == "1")
+            Nivel = (self.BaseDatos.LeerAjuste("modo_ia_nivel")
+                     or "medio").lower()
+            self.NivelIA = Nivel if Nivel in ("alto", "medio", "bajo") else "medio"
+            self.InternetActiva = (
+                self.BaseDatos.LeerAjuste("internet_activa") != "0")
+            self.AutorizacionTerminal = (
+                self.BaseDatos.LeerAjuste("autorizacion_terminal") != "0")
+            Datos = json.loads(
+                self.BaseDatos.LeerAjuste("atajos_terminal") or "{}")
+            self.AtajosTerminal = Datos if isinstance(Datos, dict) else {}
+            self.RespaldoActivo = (
+                self.BaseDatos.LeerAjuste("modelo_respaldo") == "1")
+            P2 = next((X for X in CargarTodas()
+                       if X.Rol == "P2" and X.Lista()), None)
+            self.RespaldoDisponible = bool(P2)
+        except Exception:
+            logging.exception("No se pudieron leer las preferencias del chat")
+        Controlador.InternetActiva = self.InternetActiva
+        Controlador.AtajosTerminal = dict(self.AtajosTerminal)
+
+        self.VentanaMemoriza = tk.Toplevel(self.VentanaPadre)
+        self.VentanaMemoriza.title("Consola")
+        self.VentanaMemoriza.cerrarGuardando = self._CerrarChat
+        self.VentanaMemoriza.geometry("1060x760")
+        self.VentanaMemoriza.minsize(900, 600)
+        self.CabeceraConsola = CabeceraConsola(
+            self.VentanaMemoriza, self.Modo, self.ProfeIngles,
+            EtiquetaPerfilActivo(), AlModo=self.AlternarModo,
+            AlIngles=self.AlternarIngles, AlMenu=self._AbrirMenuCabecera,
+            AlPerfil=self._AbrirPerfilCabecera, AlCerrar=self._CerrarChat,
+            Permitidos=self._ModosPermitidos(),
+        )
+        self.CabeceraConsola.pack(side=tk.TOP, fill=tk.X)
+        self.PipelineConsola = PipelineConsola(self.VentanaMemoriza)
+        self.PipelineConsola.pack(side=tk.TOP, fill=tk.X)
+        tk.Label(
+            self.VentanaMemoriza,
+            text="Venus es una IA y puede cometer errores.",
+            fg=Apagado, bg=Fondo, justify=tk.CENTER,
+            font=(FuenteLectura, max(8, TamanoFuente - 14)),
+        ).pack(side=tk.BOTTOM, pady=(0, 2))
+
+        self.BotonEnviar = tk.Button(self.VentanaMemoriza, text="Enviar", command=self.Enviar)
+        self.Compositor = CompositorConsola(
+            self.VentanaMemoriza, AlEnviar=self.Enviar,
+            AlAdjuntar=self.AgregarManual, AlDetener=self.DetenerRespuesta,
+            AlTerminal=self._AlternarTerminal, Terminal=self.TerminalActiva,
+            AlNivelIA=self._ElegirNivelIA, NivelIA=self.NivelIA,
+            AlInternet=self._AlternarInternet, Internet=self.InternetActiva,
+            AlRespaldo=self._AlternarRespaldo,
+            RespaldoActivo=self.RespaldoActivo,
+            RespaldoDisponible=self.RespaldoDisponible,
+            AlNotas=self._AbrirNotasProfesor,
+            MostrarNotas=(self.Modo == "profesor"),
+            AlGeneracion=self._AlternarGeneracion,
+            MostrarGeneracion=(self.Modo in ("venus", "generacion")),
+            GeneracionActiva=(self.Modo == "generacion"))
+        self.Compositor.pack(side=tk.BOTTOM, fill=tk.X, padx=24, pady=(4, 6))
+        self.CampoEntrada = self.Compositor.Campo
+        self._ColorEntrada = self.CampoEntrada.cget("fg")
+        self.PlaceholderTexto = "Escribe un mensaje..."
+        self._PlaceholderActivo = False
+        self.CampoEntrada.bind("<Return>", self._EnviarConEnter)
+        self.CampoEntrada.bind("<Shift-Return>", self._SaltoDeLinea)
+        self.CampoEntrada.bind("<KeyRelease>", self._AjustarAlturaEntrada)
+        self.CampoEntrada.bind("<FocusIn>", self._QuitarPlaceholder)
+        self.CampoEntrada.bind("<FocusOut>", self._AlSalirEntrada)
+        self._PrepararMenuEntrada()
+        self._MostrarPlaceholder()
+
+        self.EtiquetaProgreso = tk.Label(
+            self.VentanaMemoriza, text=" ", fg=Apagado, bg=Fondo,
+            font=(FuenteLectura, max(8, TamanoFuente - 15)),
+        )
+
+        MarcoChat = tk.Frame(self.VentanaMemoriza, bg=Fondo)
+        MarcoChat.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=16, pady=(8, 6))
+        self.Transcripcion = tk.Text(
+            MarcoChat, wrap=tk.WORD, bd=0, highlightthickness=0,
+            bg=Fondo, fg=ColorTexto, font=(FuenteLectura, TamanoFuente - 3),
+            padx=8, pady=8, cursor="arrow", state=tk.DISABLED,
+        )
+        BarraChat = tk.Scrollbar(MarcoChat, orient="vertical",
+                                 command=self.Transcripcion.yview)
+        self.Transcripcion.configure(yscrollcommand=BarraChat.set)
+        BarraChat.pack(side=tk.RIGHT, fill=tk.Y)
+        self.Transcripcion.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.Transcripcion.tag_configure(
+            "user", background=BurbujaUsuarioFondo, foreground=ColorUsuario,
+            justify=tk.RIGHT, lmargin1=80, lmargin2=80, rmargin=8,
+            spacing1=8, spacing3=8, font=(FuenteLectura, TamanoFuente - 3))
+        self.Transcripcion.tag_configure(
+            "venus", background=BurbujaVenusFondo, foreground=ColorTexto,
+            justify=tk.LEFT, lmargin1=8, lmargin2=8, rmargin=80,
+            spacing1=8, spacing3=8, font=(FuenteLectura, TamanoFuente - 3))
+        self.Transcripcion.tag_configure(
+            "sistema", background=BurbujaSistemaFondo, foreground=Rosa,
+            justify=tk.LEFT, lmargin1=8, lmargin2=8, rmargin=80,
+            spacing1=6, spacing3=6, font=(FuenteLectura, max(8, TamanoFuente - 5), "italic"))
+        self.Transcripcion.tag_configure(
+            "user_nombre", foreground=ColorUsuario,
+            font=(FuenteLectura, max(8, TamanoFuente - 7), "bold"))
+        self.Transcripcion.tag_configure(
+            "venus_nombre", foreground=ColorVenus,
+            font=(FuenteLectura, max(8, TamanoFuente - 7), "bold"))
+        self.Transcripcion.tag_configure(
+            "sistema_nombre", foreground=Rosa,
+            font=(FuenteLectura, max(8, TamanoFuente - 7), "bold"))
+        self.Transcripcion.tag_configure("gap", spacing1=6, spacing3=6)
+
+        self._ActualizarZonasProtegidas()
+        self._IdConfigurePadre = None
+        try:
+            self.VentanaMemoriza.bind(
+                "<Configure>", self._ActualizarZonasProtegidas, add="+")
+            self._IdConfigurePadre = self.VentanaPadre.bind(
+                "<Configure>", self._ActualizarZonasProtegidas, add="+")
+            self.VentanaMemoriza.after(250, self._ActualizarZonasProtegidas)
+        except Exception:
+            pass
+        self.VentanaMemoriza.protocol("WM_DELETE_WINDOW", self._CerrarChat)
+        # Una sola vez: si se enlazara dentro de _AbrirMenuCabecera, cada
+        # apertura del menú acumularía un binding más en la ventana.
+        self.VentanaMemoriza.bind("<Button-1>", self._ClicFueraMenu, add="+")
+        # Que se pueda escribir nada más abrir, sin tener que pulsar el campo.
+        try:
+            # En el padre: si la consola se cierra antes del retraso, el aviso
+            # sigue siendo válido y no deja un after suelto en una ventana
+            # destruida.
+            self.VentanaPadre.after(60, self._EnfocarEntrada)
+        except tk.TclError:
+            pass
+        return True
+
+    def _EnfocarEntrada(self):
+        try:
+            if self.VentanaMemoriza is not None and self.VentanaMemoriza.winfo_exists():
+                self.VentanaMemoriza.lift()
+                self.CampoEntrada.focus_force()
+        except tk.TclError:
+            pass
+
+    def ConfigCambiada(self):
+        """La configuración de APIs/modelos/modo cambió: se relee al enviar."""
+        try:
+            P2 = next((X for X in CargarTodas()
+                       if X.Rol == "P2" and X.Lista()), None)
+            self.RespaldoDisponible = bool(P2)
+            if getattr(self, "Compositor", None) is not None:
+                self.Compositor.respaldo(
+                    self.RespaldoActivo, self.RespaldoDisponible)
+        except Exception:
+            pass
+        self._AsegurarModo()
+        self._PintarBotonPerfil()
+        self._PintarBotonModo()
+
+    def _AbrirPerfiles(self):
+        if callable(self.AbrirPerfiles):
+            self.AbrirPerfiles()
+
+    def _PintarBotonPerfil(self):
+        Cabecera = getattr(self, "CabeceraConsola", None)
+        try:
+            if Cabecera is not None and Cabecera.winfo_exists():
+                Cabecera.Actualizar(
+                    self.Modo, self.ProfeIngles, EtiquetaPerfilActivo(),
+                    self._ModosPermitidos())
+        except tk.TclError:
+            pass
+
+    def _AbrirMenuCabecera(self, Widget=None):
+        if self._MenuCanvas is not None and self._MenuCanvas.winfo_exists():
+            self._CerrarMenuCabecera()
+            return
+        Pal = tokens.Paleta()
+        C = tk.Canvas(self.VentanaMemoriza, bg=Pal["superficie"],
+                      highlightthickness=1, highlightbackground=Pal["borde"],
+                      bd=0)
+        self._MenuCanvas = C
+        Ancho = 260
+        Filas = []
+        Filas.append(("control", "Permitir control", True, self.ControlEquipo,
+                      self._AlternarControl))
+        Filas.append(("terminal", "Terminal " + (
+            "activada" if self.TerminalActiva else "apagada"),
+            True, self.TerminalActiva, self._AlternarTerminal))
+        Filas.append(("autorizacion",
+                      "Normal/Profesor: pedir permiso  ·  " +
+                      ("Sí" if self.AutorizacionTerminal else "No"),
+                      True, self.AutorizacionTerminal,
+                      self._AlternarAutorizacion))
+        Filas.append(("atajos", "Atajos de terminal",
+                      self.TerminalActiva, False, self._EditarAtajos))
+        if self.Modo == "venus":
+            Filas.append(("accion", "Capturar pantalla(s)",
+                          True, False, self._CapturarSerie))
+        # IA 2 (respaldo) se puede editar desde cualquier modo.
+        Filas.append(("accion", "Configurar IA 2",
+                      True, False, self._ConfigurarRespaldo))
+        Filas.append(("sep",))
+        Filas.append(("accion", "Historial", True, False,
+                      self.MostrarHistorialConversaciones))
+        Filas.append(("accion", "Copiar chat", True, False, self.CopiarChat))
+        Filas.append(("accion", "Equipo", True, False, self._AbrirPerfiles))
+        Filas.append(("accion", "Salir", True, False, self._CerrarChat))
+        Alto = 12 + sum(9 if F[0] == "sep" else 30 for F in Filas) + 12
+        # Debajo de la cabecera y de la línea de agentes (no encima).
+        Y = 112
+        try:
+            AlturaCabecera = self.CabeceraConsola.winfo_height()
+            AlturaPipeline = self.PipelineConsola.winfo_height()
+            if AlturaCabecera > 1 and AlturaPipeline > 1:
+                Y = AlturaCabecera + AlturaPipeline + 4
+        except (tk.TclError, AttributeError):
+            pass
+        C.place(x=max(8, self.VentanaMemoriza.winfo_width() - Ancho - 18),
+                y=Y, width=Ancho, height=Alto)
+        C.tk.call("raise", C._w)
+        rect_redondeado(C, 0, 0, Ancho, Alto, 9, Pal["superficie"],
+                        Pal["borde"], 1)
+        Y = 12
+        for Indice, Fila in enumerate(Filas):
+            if Fila[0] == "sep":
+                linea(C, 14, Y + 4, Ancho - 14, Y + 4, Pal["borde"])
+                Y += 9
+                continue
+            _Tipo, Etiqueta, Habilitado, Marcado, Comando = Fila
+            Color = (Pal["texto"] if Habilitado else Pal["desactivado"])
+            if Marcado:
+                Color = Pal["oro"]
+            Tag = f"cmenu:{Indice}"
+            C.create_rectangle(4, Y, Ancho - 4, Y + 28, fill=Pal["superficie"],
+                               outline="", tags=(Tag,))
+            C.create_text(16, Y + 14, anchor="w", text=Etiqueta, fill=Color,
+                          font=tokens.Fuente("pequeno"), tags=(Tag,))
+            if Marcado:
+                C.create_text(Ancho - 18, Y + 14, anchor="e", text="✓",
+                              fill=Pal["oro"], font=tokens.Fuente("pequeno"),
+                              tags=(Tag,))
+            if Habilitado and callable(Comando):
+                C.tag_bind(Tag, "<Button-1>",
+                           lambda E, Co=Comando: self._EjecutarMenu(Co))
+                C.tag_bind(Tag, "<Enter>",
+                           lambda E, T=Tag: self._HoverMenu(T, True))
+                C.tag_bind(Tag, "<Leave>",
+                           lambda E, T=Tag: self._HoverMenu(T, False))
+            Y += 30
+        C.bind("<Escape>", lambda E: self._CerrarMenuCabecera())
+        C.focus_set()
+
+    def _EjecutarMenu(self, Comando):
+        self._CerrarMenuCabecera()
+        Comando()
+        return "break"
+
+    def _HoverMenu(self, Tag, Activo):
+        if self._MenuCanvas is None:
+            return
+        Pal = tokens.Paleta()
+        for Item in self._MenuCanvas.find_withtag(Tag):
+            if self._MenuCanvas.type(Item) == "rectangle":
+                self._MenuCanvas.itemconfigure(
+                    Item, fill=Pal["borde"] if Activo else Pal["superficie"])
+        self._MenuCanvas.configure(cursor="hand2" if Activo else "")
+
+    def _ClicFueraMenu(self, Evento=None):
+        if self._MenuCanvas is None:
+            return
+        Widget = getattr(Evento, "widget", None)
+        if Widget is self._MenuCanvas:
+            return
+        Cabecera = getattr(self, "CabeceraConsola", None)
+        if Widget is Cabecera:
+            return
+        if Cabecera is not None and Widget is getattr(Cabecera, "BotonMenu", None):
+            return
+        self._CerrarMenuCabecera()
+
+    def _CerrarMenuCabecera(self):
+        if self._MenuCanvas is not None:
+            try:
+                self._MenuCanvas.destroy()
+            except tk.TclError:
+                pass
+            self._MenuCanvas = None
+
+    def _AbrirPerfilCabecera(self):
+        self._AbrirPerfiles()
+
+
+    def _TextoModo(self):
+        """Modo de la IA para el texto gris del campo (Inglés aplica en Normal y Profesor)."""
+        Nombres = {"normal": "Normal", "generacion": "Generación",
+                   "profesor": "Profesor", "venus": "Venus"}
+        Texto = "Modo " + Nombres.get(self.Modo, self.Modo)
+        if self.Modo in ("normal", "profesor") and self.ProfeIngles:
+            Texto += " · Inglés"
+        return Texto
+
+    def _AvisoFaltanIAs(self):
+        """El chat solo exige P. C y R1 habilitan los otros modos."""
+        Necesarias = (4,)
+        if Completa(Necesarias):
+            return ""
+        return ("Falta Venus (P) para poder chatear: " +
+                TextoFaltantes(Necesarias) +
+                ".\n\nAbre Ajustes → IAs y modelos → Editar APIs y modelos "
+                "y configura Venus.")
+
+    @staticmethod
+    def _PareceTareaDeTerminal(Pregunta):
+        Texto = (Pregunta or "").lower()
+        Claves = (
+            "terminal", "comando", "ejecuta", "corre ", "script", "git ",
+            "pip ", "apt ", "instala", "desinstala", "archivo", "carpeta",
+            "mkdir", "ls ", "cat ", "python ", "descarga", "compila",
+        )
+        return any(C in Texto for C in Claves)
+
+    @staticmethod
+    def _PareceTareaVisual(Pregunta):
+        Texto = (Pregunta or "").lower()
+        Claves = ("pantalla", "mouse", "ratón", "raton", "clic", "click",
+                  "abre ", "abrir ", "ventana", "captura", "foto", "mueve ",
+                  "arrastra ")
+        return any(C in Texto for C in Claves)
+
+    @staticmethod
+    def _PareceTareaDeEquipo(Pregunta):
+        Texto = (Pregunta or "").lower()
+        Directos = (
+            "abre ", "abrir ", "cierra ", "cerrar ", "haz clic", "hacer clic",
+            "click", "clic", "mueve ", "mover ", "arrastra ", "scroll",
+            "teclea", "escribe en ", "escribe dentro", "usa la terminal",
+            "ejecuta", "comando", "instala", "desinstala", "descarga",
+            "navega", "entra a ", "ve a ", "abre el navegador", "pantalla",
+            "mouse", "ratón", "raton", "teclado", "captura", "toma el control",
+            "controla", "automatiza", "lanza ", "presiona", "selecciona en ",
+            "busca en internet", "busca en la web", "abre la app",
+            "crea ", "crear ", "nuevo proyecto", "proyecto", "programa",
+            "hola mundo", "visual studio", "vscode", "vs code",
+        )
+        return any(Frase in Texto for Frase in Directos)
+
+    @staticmethod
+    def _ModosPermitidos():
+        # Todos los modos solo necesitan Venus (P); Amy y Lost se usan cuando
+        # están configuradas y, si faltan, el propio flujo lo avisa.
+        SoloP = Completa((4,))
+        return {
+            "normal": SoloP,
+            "generacion": SoloP,
+            "profesor": SoloP,
+            "venus": SoloP,
+        }
+
+    def _AlternarControl(self):
+        self.ControlEquipo = not self.ControlEquipo
+        try:
+            self.BaseDatos.GuardarAjuste(
+                "venus_control", "1" if self.ControlEquipo else "0")
+        except Exception:
+            logging.exception("No se pudo guardar el permiso de control")
+
+    def _AlternarTerminal(self):
+        self.TerminalActiva = not self.TerminalActiva
+        try:
+            self.BaseDatos.GuardarAjuste(
+                "venus_terminal", "1" if self.TerminalActiva else "0")
+        except Exception:
+            logging.exception("No se pudo guardar el permiso de terminal")
+        if getattr(self, "Compositor", None) is not None:
+            self.Compositor.terminal(self.TerminalActiva)
+
+    def _ElegirNivelIA(self, Nivel):
+        if Nivel not in ("alto", "medio", "bajo"):
+            Nivel = "medio"
+        self.NivelIA = Nivel
+        try:
+            self.BaseDatos.GuardarAjuste("modo_ia_nivel", Nivel)
+        except Exception:
+            logging.exception("No se pudo guardar el nivel de IA")
+        if getattr(self, "Compositor", None) is not None:
+            self.Compositor.nivel_ia(Nivel)
+
+    def _CapturarSerie(self):
+        Texto = PedirTextoDialogo(
+            self.VentanaMemoriza, "Capturas",
+            "¿Cuántas capturas quieres que tome? (1–4):", Inicial="3")
+        if Texto is None:
+            return
+        try:
+            Cantidad = max(1, min(4, int(Texto.strip())))
+        except ValueError:
+            messagebox.showinfo("Capturas", "Escribe un número del 1 al 4.",
+                                parent=self.VentanaMemoriza)
+            return
+        self._CapturasIniciales = Cantidad
+        self._QuitarPlaceholder()
+        self.CampoEntrada.delete("1.0", tk.END)
+        self.CampoEntrada.insert(
+            "1.0",
+            f"Toma {Cantidad} capturas de pantalla seguidas y luego trabaja "
+            "con todas ellas para responder.")
+        self.Enviar()
+
+    def _ConfigurarRespaldo(self):
+        from .config_ias import VentanaConfigIA
+        VentanaConfigIA(
+            self.VentanaMemoriza, self.BaseDatos,
+            AlGuardar=self.ConfigCambiada, Obligatoria=False, SoloId=5)
+
+    def _AlternarRespaldo(self):
+        if not self.RespaldoDisponible:
+            self._ConfigurarRespaldo()
+            return
+        self.RespaldoActivo = not self.RespaldoActivo
+        try:
+            self.BaseDatos.GuardarAjuste(
+                "modelo_respaldo", "1" if self.RespaldoActivo else "0")
+        except Exception:
+            logging.exception("No se pudo guardar el modelo de respaldo")
+        if getattr(self, "Compositor", None) is not None:
+            self.Compositor.respaldo(
+                self.RespaldoActivo, self.RespaldoDisponible)
+
+    def _AlternarGeneracion(self):
+        self.AlternarModo("venus" if self.Modo == "generacion" else "generacion")
+
+    def _AbrirNotasProfesor(self):
+        from .notas_profesor import VentanaNotasProfesor
+        VentanaNotasProfesor(self.VentanaMemoriza)
+
+    def _AlternarAutorizacion(self):
+        self.AutorizacionTerminal = not self.AutorizacionTerminal
+        try:
+            self.BaseDatos.GuardarAjuste(
+                "autorizacion_terminal",
+                "1" if self.AutorizacionTerminal else "0")
+        except Exception:
+            logging.exception("No se pudo guardar la autorización de terminal")
+
+    def _EditarAtajos(self):
+        V = tk.Toplevel(self.VentanaMemoriza)
+        V.title("Atajos de terminal")
+        V.configure(bg=Fondo)
+        V.geometry("560x430")
+        V.transient(self.VentanaMemoriza)
+        tk.Label(
+            V, text="Atajos de terminal", font=(FuenteLectura, 16, "bold"),
+            fg=ColorVenus, bg=Fondo,
+        ).pack(anchor="w", padx=20, pady=(16, 2))
+        tk.Label(
+            V, text="Uno por línea: alias = comando.  Ejemplo:  a = cd Documentos\n"
+                    "Solo se aplican con la terminal activada.",
+            font=(FuenteLectura, 9), fg=Apagado, bg=Fondo, justify=tk.LEFT,
+        ).pack(anchor="w", padx=20)
+        T = tk.Text(
+            V, height=12, wrap="word", bd=0, highlightthickness=1,
+            highlightbackground=Panel, bg=Panel, fg=ColorTexto,
+            insertbackground=ColorVenus, font=(FuenteLectura, 10),
+            padx=8, pady=8,
+        )
+        T.pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
+        T.insert("1.0", "\n".join(
+            f"{Alias} = {Comando}"
+            for Alias, Comando in sorted(self.AtajosTerminal.items())))
+
+        def Guardar():
+            Nuevos = {}
+            for Linea in T.get("1.0", "end-1c").splitlines():
+                Linea = Linea.strip()
+                if not Linea or Linea.startswith("#"):
+                    continue
+                if "=" not in Linea:
+                    messagebox.showinfo(
+                        "Atajos", f"Línea sin '=':\n{Linea}", parent=V)
+                    return
+                Alias, Comando = Linea.split("=", 1)
+                Alias, Comando = Alias.strip(), Comando.strip()
+                if not Alias or not Comando or " " in Alias:
+                    messagebox.showinfo(
+                        "Atajos", f"Atajo inválido:\n{Linea}", parent=V)
+                    return
+                Nuevos[Alias] = Comando
+            self.AtajosTerminal = Nuevos
+            Controlador.AtajosTerminal = dict(Nuevos)
+            try:
+                self.BaseDatos.GuardarAjuste(
+                    "atajos_terminal", json.dumps(Nuevos, ensure_ascii=False))
+            except Exception:
+                logging.exception("No se pudieron guardar los atajos")
+            V.destroy()
+
+        Fila = tk.Frame(V, bg=Fondo)
+        Fila.pack(fill=tk.X, padx=20, pady=(0, 16))
+        Boton = tk.Button(
+            Fila, text="Guardar", command=Guardar, font=(FuenteLectura, 10, "bold"),
+            fg=Oscuro, bg=ColorVenus, activebackground=ColorVenus,
+            activeforeground=Oscuro, bd=0, padx=14, pady=6,
+        )
+        Boton.pack(side=tk.LEFT)
+        tk.Button(
+            Fila, text="Cancelar", command=V.destroy,
+            font=(FuenteLectura, 10), fg=ColorTexto, bg=Panel,
+            activebackground=Panel, activeforeground=ColorVenus,
+            bd=0, padx=14, pady=6,
+        ).pack(side=tk.LEFT, padx=8)
+
+    def _AlternarInternet(self):
+        self.InternetActiva = not self.InternetActiva
+        Controlador.InternetActiva = self.InternetActiva
+        try:
+            self.BaseDatos.GuardarAjuste(
+                "internet_activa", "1" if self.InternetActiva else "0")
+        except Exception:
+            logging.exception("No se pudo guardar el estado de internet")
+        if getattr(self, "Compositor", None) is not None:
+            self.Compositor.internet(self.InternetActiva)
+
+
+    def _Confirmar(self, Resumen, Acciones):
+        if self._PararVenus.is_set():
+            return False
+        Detalle = "\n".join(
+            f"· {A.get('tipo')}: {A.get('comando') or A.get('texto') or A.get('tecla') or ''}"
+            for A in Acciones if isinstance(A, dict))
+        Respuesta = {}
+        Listo = threading.Event()
+
+        def Preguntar():
+            try:
+                Respuesta["ok"] = messagebox.askyesno(
+                    "Venus · control", f"{Resumen}\n\n{Detalle}",
+                    parent=self.VentanaMemoriza)
+            except Exception:
+                Respuesta["ok"] = False
+            finally:
+                Listo.set()
+
+        try:
+            self.VentanaPadre.after(0, Preguntar)
+        except (RuntimeError, tk.TclError):
+            return False
+        Listo.wait()
+        return bool(Respuesta.get("ok"))
+
+
+    def _AsegurarModo(self):
+        Permitidos = self._ModosPermitidos()
+        if not Permitidos.get(self.Modo, False) and Permitidos.get("normal"):
+            self.Modo = "normal"
+            self.ProfeIngles = False
+            try:
+                self.BaseDatos.GuardarAjuste("modo_ia", self.Modo)
+                self.BaseDatos.GuardarAjuste("modo_profesor_ingles", "0")
+            except Exception:
+                logging.exception("No se pudo guardar el modo de trabajo")
+        self._PintarBotonModo()
+
+    def _PintarBotonModo(self):
+        """Refleja el modo e Inglés en el compositor y en la cabecera."""
+        Compositor = getattr(self, "Compositor", None)
+        try:
+            if Compositor is not None and Compositor.winfo_exists():
+                Compositor.notas_visible(self.Modo == "profesor")
+                Compositor.generacion(
+                    self.Modo in ("venus", "generacion"),
+                    self.Modo == "generacion")
+        except tk.TclError:
+            pass
+        Cabecera = getattr(self, "CabeceraConsola", None)
+        try:
+            if Cabecera is not None and Cabecera.winfo_exists():
+                Cabecera.Actualizar(
+                    self.Modo, self.ProfeIngles, EtiquetaPerfilActivo(),
+                    self._ModosPermitidos())
+        except tk.TclError:
+            pass
+        Campo = getattr(self, "CampoEntrada", None)
+        if getattr(self, "_PlaceholderActivo", False) and Campo is not None:
+            try:
+                if Campo.winfo_exists():
+                    self._MostrarPlaceholder()
+            except tk.TclError:
+                pass
+
+    def _MostrarPlaceholder(self):
+        if self.CampoEntrada is None:
+            return
+        try:
+            if not self.CampoEntrada.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        self.CampoEntrada.delete("1.0", tk.END)
+        self.CampoEntrada.insert("1.0", self._TextoModo())
+        self.CampoEntrada.config(fg=Apagado)
+        self.CampoEntrada.configure(height=1)
+        self._PlaceholderActivo = True
+
+    def _QuitarPlaceholder(self, Evento=None):
+        if self._PlaceholderActivo:
+            self.CampoEntrada.delete("1.0", tk.END)
+            self.CampoEntrada.config(fg=self._ColorEntrada)
+            self._PlaceholderActivo = False
+
+    def _AlSalirEntrada(self, Evento=None):
+        if not self.CampoEntrada.get("1.0", "end-1c").strip():
+            self._MostrarPlaceholder()
+
+
+    def AlternarModo(self, Nuevo=None):
+        if Nuevo not in Modos:
+            Nuevo = "profesor" if self.Modo == "generacion" else "generacion"
+        if not self._ModosPermitidos().get(Nuevo, False):
+            return
+        self.Modo = Nuevo
+        try:
+            self.BaseDatos.GuardarAjuste("modo_ia", self.Modo)
+        except Exception:
+            logging.exception("No se pudo guardar el modo de trabajo")
+        self._PintarBotonModo()
+
+    def AlternarIngles(self):
+        self.ProfeIngles = not self.ProfeIngles
+        try:
+            self.BaseDatos.GuardarAjuste(
+                "modo_profesor_ingles", "1" if self.ProfeIngles else "0")
+        except Exception:
+            logging.exception("No se pudo guardar la opción de inglés")
+        self._PintarBotonModo()
+
+
+    def _SaltoDeLinea(self, Evento=None):
+        """Shift+Enter: nueva linea dentro del mensaje, sin enviarlo."""
+        self.CampoEntrada.insert(tk.INSERT, "\n")
+        self._AjustarAlturaEntrada()
+        return "break"
+
+    def _EnviarConEnter(self, Evento=None):
+        """Enter: envia el mensaje (salvo que Venus este respondiendo)."""
+        if str(self.BotonEnviar["state"]) != "disabled":
+            self.Enviar()
+        return "break"
+
+    def _AjustarAlturaEntrada(self, Evento=None):
+        """Hace crecer el campo de escritura segun las lineas visibles."""
+        try:
+            self.CampoEntrada.update_idletasks()
+            if self.CampoEntrada.winfo_width() <= 1:
+                return
+            Cuenta = self.CampoEntrada.count("1.0", "end-1c", "displaylines")
+            if Cuenta is None:
+                Lineas = 1
+            else:
+                Lineas = (Cuenta[0] if isinstance(Cuenta, tuple) else int(Cuenta)) + 1
+        except (tk.TclError, TypeError, ValueError):
+            Lineas = 1
+        Lineas = max(1, min(MaxLineasEntrada, Lineas))
+        if int(self.CampoEntrada.cget("height")) != Lineas:
+            self.CampoEntrada.configure(height=Lineas)
+
+    def _LimpiarChat(self):
+        if self.Transcripcion is not None:
+            self.Transcripcion.configure(state=tk.NORMAL)
+            self.Transcripcion.delete("1.0", tk.END)
+            self.Transcripcion.configure(state=tk.DISABLED)
+        self._Registro.clear()
+
+
+    def _DesplazarAlFinal(self):
+        if self.Transcripcion is None:
+            return
+        self.Transcripcion.see(tk.END)
+
+
+    def AgregarTexto(self, Quien, Texto, Razonamiento=""):
+        if self.Transcripcion is None:
+            return
+        if Quien != "User":
+            Texto = LimpiarEtiquetas(Texto)
+        if not (Texto or "").strip():
+            return
+        Repetir = bool(self._Registro) and self._Registro[-1][0] == Quien
+        self._Registro.append((Quien, Texto))
+        if Quien == "User":
+            Base, Nombre = "user", EtiquetaUsuario()
+        elif Quien == "Venus":
+            Base, Nombre = "venus", "Venus"
+        else:
+            Base, Nombre = "sistema", "Sistema"
+        self.Transcripcion.configure(state=tk.NORMAL)
+        if not Repetir:
+            self.Transcripcion.insert(tk.END, Nombre + "\n", (Base, f"{Base}_nombre"))
+        if Razonamiento:
+            self.Transcripcion.insert(
+                tk.END, Razonamiento[:3000] + "\n", (Base,))
+        self.Transcripcion.insert(tk.END, Texto.rstrip() + "\n\n", (Base, "gap"))
+        self.Transcripcion.configure(state=tk.DISABLED)
+        self._DesplazarAlFinal()
+
+
+    def _CopiarAlPortapapeles(self, Texto):
+        if not Texto:
+            return
+        Ventana = self.VentanaMemoriza
+        if Ventana is None:
+            return
+        try:
+            Ventana.clipboard_clear()
+            Ventana.clipboard_append(Texto)
+            Ventana.update_idletasks()
+        except tk.TclError:
+            logging.exception("No se pudo copiar al portapapeles")
+
+
+    def _MenuParaTexto(self, Widget):
+        """Menú contextual del campo de escritura (pegado y selección)."""
+        Menu = tk.Menu(
+            Widget, tearoff=0, bd=0, bg=Panel, fg=ColorTexto,
+            activebackground=ColorSeleccion, activeforeground=ColorTextoSeleccion,
+        )
+        Menu.add_command(label="Pegar", command=lambda: Widget.event_generate("<<Paste>>"))
+        Menu.add_command(label="Cortar", command=lambda: Widget.event_generate("<<Cut>>"))
+        Menu.add_command(label="Copiar", command=lambda: Widget.event_generate("<<Copy>>"))
+        Menu.add_separator()
+        Menu.add_command(label="Seleccionar todo",
+                         command=lambda: Widget.event_generate("<<SelectAll>>"))
+        return Menu
+
+    def _MostrarMenuTexto(self, Evento, Menu):
+        try:
+            Menu.tk_popup(Evento.x_root, Evento.y_root)
+        finally:
+            Menu.grab_release()
+        return "break"
+
+    def _PrepararMenuEntrada(self):
+        Menu = self._MenuParaTexto(self.CampoEntrada)
+        for Secuencia in ("<Button-3>", "<Button-2>"):
+            self.CampoEntrada.bind(Secuencia, lambda E, M=Menu: self._MostrarMenuTexto(E, M))
+
+
+    def CopiarChat(self):
+        Texto = self._TextoHistorial().rstrip()
+        if not Texto:
+            messagebox.showinfo("Venus", "No hay ningún mensaje para copiar.",
+                                parent=self.VentanaMemoriza)
+            return
+        self._CopiarAlPortapapeles(Texto)
+        self.AgregarTexto("Sistema", "Chat copiado al portapapeles.")
+
+    def _TextoHistorial(self):
+        Partes = [f"{Quien}: {Texto}" for Quien, Texto in self._Registro]
+        return "\n\n".join(Partes) + ("\n\n" if Partes else "")
+
+    def _InsertarHistorialGuardado(self, Contenido):
+        Turnos = ParsearHistorial(Contenido)
+        if not Turnos:
+            if Contenido.strip():
+                self.AgregarTexto("Sistema", Contenido.strip())
+            return
+        for Turno in Turnos:
+            Quien = "User" if Turno["role"] == "user" else "Venus"
+            self.AgregarTexto(Quien, Turno["content"])
+
+    def Enviar(self):
+        if str(self.BotonEnviar["state"]) == "disabled":
+            return
+        if self._PlaceholderActivo:
+            return
+        Pregunta = self.CampoEntrada.get("1.0", "end-1c").strip()
+        if not Pregunta:
+            return
+        Aviso = self._AvisoFaltanIAs()
+        if Aviso:
+            messagebox.showwarning("Venus", Aviso, parent=self.VentanaMemoriza)
+            return
+        EsTerminal = self._PareceTareaDeTerminal(Pregunta)
+        EsVisual = self._PareceTareaVisual(Pregunta)
+        UsarTerminal = (self.TerminalActiva and EsTerminal
+                        and (self.Modo in ("normal", "profesor")
+                             or (self.Modo == "venus" and not EsVisual)))
+        UsarAgente = (self.Modo == "venus" and not UsarTerminal
+                      and self._PareceTareaDeEquipo(Pregunta))
+        if (UsarAgente or UsarTerminal) and self.Modo == "venus" and not self.ControlEquipo:
+            Permitir = messagebox.askyesno(
+                "Venus · visión y control",
+                "El modo Venus necesita ver la pantalla y controlar el ratón y el "
+                "teclado.\n\nGNOME te pedirá compartir la pantalla una vez.\n\n"
+                "¿Permitir?",
+                parent=self.VentanaMemoriza)
+            if not Permitir:
+                return
+            self.ControlEquipo = True
+            try:
+                self.BaseDatos.GuardarAjuste("venus_control", "1")
+            except Exception:
+                logging.exception("No se pudo guardar el permiso de control")
+
+        self.CampoEntrada.delete("1.0", tk.END)
+        self._AjustarAlturaEntrada()
+        if self.VentanaMemoriza.focus_get() is not self.CampoEntrada:
+            self._MostrarPlaceholder()
+        self.AgregarTexto("User", Pregunta)
+        self._Solicitud += 1
+        Solicitud = self._Solicitud
+        self._Cancelar.clear()
+        self.BotonEnviar.config(state="disabled")
+        self.Compositor.habilitar(False)
+        self.Compositor.generando(True)
+        self.EtiquetaProgreso.config(text="Preparando a las IAs…")
+        self._IniciarProgreso()
+
+        Modo = self.Modo
+        CapturasIniciales = self._CapturasIniciales
+        self._CapturasIniciales = 0
+        self._PararVenus.clear()
+        Ingles = self.ProfeIngles if Modo in ("normal", "profesor") else False
+        Historial = list(self._HistorialIA)
+        self.VentanaMemoriza.title("Venus · trabajando…")
+
+        def Tarea():
+            EsAviso = False
+            if not HayInternet():
+                Respuesta, EsAviso = MensajeSinInternet, True
+            else:
+                try:
+                    if UsarTerminal:
+                        from ia.codigo.agente_terminal import AgenteTerminal
+                        AgenteT = AgenteTerminal(
+                            AlProgreso=self._Progreso,
+                            Confirmar=(self._Confirmar
+                                       if self.AutorizacionTerminal else None),
+                            Parar=self._Cancelar.is_set,
+                        )
+                        Respuesta = AgenteT.Ejecutar(Pregunta)
+                        self._HistorialIA.append({"role": "user", "content": Pregunta})
+                        self._HistorialIA.append(
+                            {"role": "assistant", "content": Respuesta})
+                    elif Modo == "venus" and UsarAgente:
+                        from ia.codigo.agente_venus import AgenteVenus
+                        try:
+                            PadreId = f"x11:0x{self.VentanaMemoriza.winfo_id():x}"
+                        except Exception:
+                            PadreId = ""
+                        Agente = AgenteVenus(
+                            AlProgreso=self._Progreso,
+                            Confirmar=None,
+                            Parar=self._Cancelar.is_set,
+                            Padre=PadreId,
+                            Terminal=self.TerminalActiva,
+                            Internet=self.InternetActiva,
+                            CapturasIniciales=CapturasIniciales,
+                        )
+                        Respuesta = Agente.Ejecutar(Pregunta)
+                        self._HistorialIA.append({"role": "user", "content": Pregunta})
+                        self._HistorialIA.append(
+                            {"role": "assistant", "content": Respuesta})
+                    else:
+                        ModoOrq = "normal" if Modo == "venus" else Modo
+                        OrquestadorObj = Orquestador(
+                            ModoOrq, Historial=Historial,
+                            AlProgreso=self._Progreso, Ingles=Ingles)
+                        Respuesta = OrquestadorObj.Preguntar(Pregunta)
+                        self._HistorialIA = OrquestadorObj.Historial
+                except ErrorConfiguracion as E:
+                    Respuesta, EsAviso = str(E), True
+                except Exception as E:
+                    logging.exception("Falló el flujo multiagente")
+                    Respuesta, EsAviso = f"Error inesperado: {E}", True
+            if self._Cancelar.is_set() or Solicitud != self._Solicitud:
+                return
+            try:
+                self.VentanaPadre.after(
+                    0, lambda: self.MostrarRespuesta(
+                        Respuesta, "", EsAviso, Solicitud))
+            except (RuntimeError, tk.TclError):
+                logging.info("La app se cerró antes de recibir la respuesta")
+
+        threading.Thread(target=Tarea, daemon=True).start()
+
+    def _Progreso(self, Mensaje):
+        """Se llama desde el hilo de trabajo: solo encola, no toca Tk."""
+        if self._Cancelar.is_set():
+            return
+        self._ColaProgreso.put(Mensaje)
+
+    def _IniciarProgreso(self):
+        self._DetenerProgreso()
+        self._TareaProgreso = self.VentanaMemoriza.after(120, self._ProcesarProgreso)
+
+    def _DetenerProgreso(self):
+        if self._TareaProgreso is not None:
+            try:
+                self.VentanaMemoriza.after_cancel(self._TareaProgreso)
+            except tk.TclError:
+                pass
+            self._TareaProgreso = None
+
+    def _ProcesarProgreso(self):
+        self._TareaProgreso = None
+        if self.VentanaMemoriza is None or not self.VentanaMemoriza.winfo_exists():
+            return
+        Ultimo = None
+        while True:
+            try:
+                Ultimo = self._ColaProgreso.get_nowait()
+            except queue.Empty:
+                break
+        if Ultimo:
+            if self.EtiquetaProgreso is not None:
+                self.EtiquetaProgreso.config(text=Ultimo)
+            if getattr(self, "PipelineConsola", None) is not None:
+                self.PipelineConsola.activar(Ultimo)
+            self.VentanaMemoriza.title(f"Consola · {Ultimo}")
+        self._TareaProgreso = self.VentanaMemoriza.after(150, self._ProcesarProgreso)
+
+    def MostrarRespuesta(self, Respuesta, Razonamiento="", EsAviso=False,
+                         Solicitud=None):
+        if self.VentanaMemoriza is None or not self.VentanaMemoriza.winfo_exists():
+            return
+        if Solicitud is not None and Solicitud != self._Solicitud:
+            return
+        if self._Cancelar.is_set():
+            return
+        self._DetenerProgreso()
+        self.Compositor.generando(False)
+        if self.EtiquetaProgreso is not None and self.EtiquetaProgreso.winfo_exists():
+            self.EtiquetaProgreso.config(text=" ")
+        self.VentanaMemoriza.title("Consola")
+        if getattr(self, "PipelineConsola", None) is not None:
+            self.PipelineConsola.completar()
+        if EsAviso:
+            self.AgregarTexto("Sistema", Respuesta)
+        else:
+            self.AgregarTexto("Venus", Respuesta, Razonamiento)
+            self._GuardarManualAuto(Respuesta)
+        self.BotonEnviar.config(state="normal")
+        self.Compositor.habilitar(True)
+
+    def DetenerRespuesta(self):
+        if str(self.BotonEnviar["state"]) != "disabled":
+            return
+        self._Solicitud += 1
+        self._Cancelar.set()
+        self._PararVenus.set()
+        self._DetenerProgreso()
+        try:
+            while True:
+                self._ColaProgreso.get_nowait()
+        except queue.Empty:
+            pass
+        self.Compositor.generando(False)
+        self.Compositor.habilitar(True)
+        self.BotonEnviar.config(state="normal")
+        if self.EtiquetaProgreso is not None and self.EtiquetaProgreso.winfo_exists():
+            self.EtiquetaProgreso.config(text="Respuesta detenida")
+        self.VentanaMemoriza.title("Consola · detenido")
+        if getattr(self, "PipelineConsola", None) is not None:
+            self.PipelineConsola.completar()
+
+    def _ContextoUsuario(self):
+        Partes = []
+        for Quien, Texto in reversed(self._Registro):
+            if Quien == "User":
+                Partes.append(Texto)
+                if len(Partes) >= 6:
+                    break
+        return "\n".join(reversed(Partes)).lower()
+
+    @staticmethod
+    def _PareceManual(Texto, Contexto):
+        if len(Texto) < 1200:
+            return False
+        if not any(Palabra in Contexto for Palabra in ("manual", "guía", "guia", "libro")):
+            return False
+        Primera = next((Linea.strip() for Linea in Texto.splitlines() if Linea.strip()),
+                       "").strip("#*_ ").upper()
+        if not any(Palabra in Primera for Palabra in ("MANUAL", "GUÍA", "GUIA", "LIBRO")):
+            return False
+        Mayusculas = Texto.upper()
+        Señales = (
+            "FICHA DE FUENTE", "FICHA DE SINTAXIS", "DESGLOSE",
+            "CAPA 1", "CAPA 2", "FIN DE LA PARTE", "FIN DEL MANUAL",
+            "PARTE 1", "PARTE 2",
+        )
+        return sum(1 for Señal in Señales if Señal in Mayusculas) >= 2
+
+    @staticmethod
+    def _TituloYParte(Texto):
+        Primera = next(
+            (Linea.strip() for Linea in Texto.splitlines()
+             if Linea.strip() and Linea.strip() not in ("```", "```text")),
+            "Manual generado",
+        ).strip("#*_ ")
+        Coincidencia = re.search(r"\bPARTE\s+(\d+)\b", Primera, re.IGNORECASE)
+        if Coincidencia:
+            Base = Primera[:Coincidencia.start()].strip(" -—–:")
+            return Base or "Manual generado", int(Coincidencia.group(1))
+        return Primera, None
+
+    @staticmethod
+    def _NombreArchivoManual(Titulo):
+        Normal = unicodedata.normalize("NFKD", Titulo)
+        Normal = "".join(C for C in Normal if not unicodedata.combining(C))
+        Normal = re.sub(r"[^A-Za-z0-9 _-]+", " ", Normal)
+        Normal = re.sub(r"\s+", " ", Normal).strip(" ._-")
+        Normal = Normal[:80].strip(" ._-")
+        return Normal or "Manual generado"
+
+    def _RutaManualUnica(self, Base):
+        RutaManuales.mkdir(parents=True, exist_ok=True)
+        Candidato = RutaManuales / f"{Base}.txt"
+        Numero = 2
+        while Candidato.exists():
+            Candidato = RutaManuales / f"{Base} ({Numero}).txt"
+            Numero += 1
+        return Candidato
+
+
+    def _GuardarManualAuto(self, Texto, Forzar=False):
+        """Guarda la respuesta como .txt y la marca como generada por IA."""
+        if not Forzar and not GuardarManualesAuto:
+            return
+        if not Forzar and not self._PareceManual(Texto, self._ContextoUsuario()):
+            return
+        Base, Parte = self._TituloYParte(Texto)
+        Base = self._NombreArchivoManual(NombreCortoManual(Base))
+        Clave = Base.lower()
+        Ruta = self._ManualesAuto.get(Clave) if Parte and Parte > 1 else None
+        Nuevo = True
+        try:
+            if Ruta is not None and Ruta.exists():
+                with open(Ruta, "a", encoding="utf-8") as Archivo:
+                    Archivo.write("\n\n" + Texto.rstrip() + "\n")
+                Nuevo = False
+            else:
+                Ruta = self._RutaManualUnica(Base)
+                Ruta.write_text(Texto.rstrip() + "\n", encoding="utf-8")
+                self._ManualesAuto[Clave] = Ruta
+        except OSError as E:
+            logging.exception("No se pudo guardar el manual automático")
+            self.AgregarTexto("Sistema", f"No se pudo guardar el manual en Manuales: {E}")
+            return
+        if self.BaseDatos is not None:
+            try:
+                Rel = Ruta.relative_to(RutaManuales).as_posix()
+                self.BaseDatos.GuardarAjuste(f"manual_generado:{Rel}", "1")
+            except Exception:
+                logging.exception("No se pudo marcar el manual como generado")
+        Modulo = getattr(self.VentanaPadre, "ModuloManuales", None)
+        if Modulo is not None and getattr(Modulo, "VentanaManuales", None):
+            try:
+                Modulo._RefrescarLista()
+            except Exception:
+                logging.exception("No se pudo refrescar la lista de manuales")
+        Accion = "guardado" if Nuevo else "actualizado"
+        self.AgregarTexto("Sistema", f"Manual {Accion} en Manuales: {Ruta.name}")
+
+    def _ActualizarZonasProtegidas(self, _Evento=None):
+        Zonas = []
+        for Ventana in (self.VentanaMemoriza, self.VentanaPadre):
+            try:
+                if Ventana is None or not Ventana.winfo_viewable():
+                    continue
+                Zonas.append((
+                    Ventana.winfo_rootx(), Ventana.winfo_rooty(),
+                    Ventana.winfo_width(), Ventana.winfo_height()))
+            except tk.TclError:
+                pass
+        Controlador.ZonasProtegidas = Zonas
+
+    def _CerrarChat(self):
+        """Cierra la ventana del chat guardando antes la conversacion."""
+        if getattr(self, "_PararVenus", None) is not None:
+            self._PararVenus.set()
+        if getattr(self, "_Cancelar", None) is not None:
+            self._Cancelar.set()
+            self._Solicitud += 1
+        Controlador.InternetActiva = True
+        Controlador.AtajosTerminal = {}
+        Controlador.ZonasProtegidas = []
+        self._CerrarMenuCabecera()
+        self._DetenerProgreso()
+        self.GuardarConversacionAutomatica()
+        # Quitar el binding del <Configure> del padre; si no, al reabrir la
+        # consola se irían acumulando callbacks sobre la ventana principal.
+        IdConfigure = getattr(self, "_IdConfigurePadre", None)
+        self._IdConfigurePadre = None
+        if IdConfigure:
+            try:
+                self.VentanaPadre.unbind("<Configure>", IdConfigure)
+            except tk.TclError:
+                pass
+        if self.VentanaMemoriza is not None and self.VentanaMemoriza.winfo_exists():
+            self.VentanaMemoriza.destroy()
+        Inicio = getattr(self.VentanaPadre, "Inicio", None)
+        if Inicio is not None:
+            try:
+                Inicio.refrescar()
+            except Exception:
+                logging.exception("No se pudo refrescar Inicio al cerrar el chat")
+
+    def _TituloConversacion(self):
+        """Nombre descriptivo para el historial, sacado de la conversacion.
+
+        Se usa el primer mensaje del usuario (saltando el saludo si hay otro
+        mensaje despues), limpio y cortado por palabra. Si no hay nada util,
+        se cae al nombre con fecha.
+        """
+        Candidatos = []
+        for Quien, Texto in self._Registro:
+            if Quien != "User":
+                continue
+            Limpio = re.sub(r"[#*`_>]+", " ", Texto or "")
+            Limpio = " ".join(Limpio.split()).strip(' -–—:;,.¿?¡!"\'')
+            if Limpio:
+                Candidatos.append(Limpio)
+        if not Candidatos:
+            return f"Conversación {datetime.now().strftime('%d/%m %H:%M')}"
+        Elegido = Candidatos[0]
+        if len(Candidatos) > 1 and len(Elegido) <= 30 and SaludoInicial.match(Elegido):
+            Elegido = Candidatos[1]
+        if len(Elegido) > 64:
+            Corte = Elegido[:64].rsplit(" ", 1)[0].rstrip(" -–—:;,.")
+            Elegido = (Corte or Elegido[:64]) + "…"
+        return Elegido[0].upper() + Elegido[1:]
+
+    def _TituloLibre(self, Titulo):
+        """Evita titulos repetidos: 'Netcat', 'Netcat (2)', ..."""
+        try:
+            Existentes = {Fila[1] for Fila in self.BaseDatos.ListarConversaciones()}
+        except Exception:
+            return Titulo
+        if Titulo not in Existentes:
+            return Titulo
+        Numero = 2
+        while f"{Titulo} ({Numero})" in Existentes:
+            Numero += 1
+        return f"{Titulo} ({Numero})"
+
+    def GuardarConversacionAutomatica(self):
+        """Guarda el chat al cerrar la ventana o la app, sin preguntar nada.
+
+        La primera vez crea la conversacion con un titulo sacado de lo que
+        hablasteis; despues actualiza esa misma fila para no llenar el
+        historial de copias cada vez que se cierra.
+        """
+        if self.BaseDatos is None:
+            return
+        Contenido = self._TextoHistorial()
+        if not Contenido.strip():
+            return
+        try:
+            if self._IdConversacion is None:
+                Titulo = self._TituloLibre(self._TituloConversacion())
+                self._IdConversacion = self.BaseDatos.GuardarConversacion(Titulo, Contenido)
+            else:
+                self.BaseDatos.ActualizarConversacion(self._IdConversacion, Contenido)
+        except Exception:
+            logging.exception("No se pudo guardar la conversación automáticamente")
+
+    def MostrarHistorialConversaciones(self):
+        if self.VentanaMemoriza is None or not self.VentanaMemoriza.winfo_exists():
+            # Sin Venus configurada no hay consola abierta: no se puede abrir
+            # el historial (antes salía una ventana sin chat detrás).
+            return
+        Ventana = tk.Toplevel(self.VentanaMemoriza)
+        Ventana.title("Historial")
+        Ventana.geometry("820x620")
+        Ventana.minsize(820, 620)
+        Ventana.configure(bg=Fondo)
+        try:
+            Ventana.transient(self.VentanaMemoriza)
+        except tk.TclError:
+            pass
+        C = Lienzo(Ventana, width=820, height=620)
+        C.pack(fill=tk.BOTH, expand=True)
+        Pal = tokens.Paleta()
+        texto(C, 28, 24, "Historial", "tituloGrande", Pal["texto"])
+        texto(C, 28, 60, "Conversaciones guardadas en este equipo.",
+              "pequeno", Pal["medio"])
+        Enlace(C, "Cerrar", 760, 30, Ventana.destroy, Rol="pequeno",
+               Color=Pal["medio"], ColorHover=Pal["oro"],
+               ColorLinea=Pal["oro"], LineaSiempre=False)
+        linea(C, 28, 92, 792, 92, Pal["borde"])
+
+        Seleccion = {}
+        TodoActivo = {"valor": False}
+
+        def DibujarCheck(Canvas, X, Y, Activo, Tag):
+            Canvas.create_rectangle(
+                X, Y, X + 15, Y + 15, fill=Pal["superficie"],
+                outline=Pal["oro"] if Activo else Pal["bordeFuerte"],
+                width=1, tags=(Tag,))
+            if Activo:
+                Canvas.create_line(X + 4, Y + 8, X + 7, Y + 11,
+                                   fill=Pal["oro"], width=1, tags=(Tag,))
+                Canvas.create_line(X + 7, Y + 11, X + 12, Y + 5,
+                                   fill=Pal["oro"], width=1, tags=(Tag,))
+
+        # Seleccionar todo
+        C.create_rectangle(24, 100, 44, 120, fill=Pal["superficie"],
+                           outline="", tags=("hist:todo",))
+        DibujarCheck(C, 27, 103, False, "hist:todo:chk")
+        C.create_text(50, 110, anchor="w", text="Seleccionar todo",
+                      fill=Pal["medio"], font=tokens.Fuente("pequeno"),
+                      tags=("hist:todo",))
+
+        MarcoLista = tk.Frame(Ventana, bg=Fondo)
+        C.create_window(28, 132, window=MarcoLista, anchor="nw",
+                        width=764, height=410)
+        Lista = tk.Canvas(MarcoLista, bg=Fondo, highlightthickness=0, bd=0)
+        Barra = tk.Scrollbar(MarcoLista, orient="vertical", command=Lista.yview)
+        Lista.configure(yscrollcommand=Barra.set)
+        Barra.pack(side=tk.RIGHT, fill=tk.Y)
+        Lista.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        def Cargar(IdConv):
+            if self.BotonEnviar is not None and \
+                    str(self.BotonEnviar["state"]) == "disabled":
+                messagebox.showinfo(
+                    "Historial", "Espera a que Venus termine de responder.",
+                    parent=Ventana)
+                return
+            Contenido = self.BaseDatos.ObtenerConversacion(IdConv)
+            if Contenido is None:
+                messagebox.showerror("Historial", "No se encontró esa conversación.",
+                                     parent=Ventana)
+                return
+            self.GuardarConversacionAutomatica()
+            self._LimpiarChat()
+            self._InsertarHistorialGuardado(Contenido)
+            self._IdConversacion = IdConv
+            self._DesplazarAlFinal()
+            Aviso = None
+            try:
+                Turnos = ParsearHistorial(Contenido)
+                self._HistorialIA = [dict(T) for T in (Turnos or [])]
+            except Exception:
+                logging.exception(
+                    "No se pudo restaurar el contexto de la conversación %s", IdConv)
+                Aviso = ("Conversación abierta, pero Venus no pudo recordar "
+                         "su contexto anterior.")
+            Ventana.destroy()
+            if Aviso:
+                self.AgregarTexto("Sistema", Aviso)
+
+        def Marcados():
+            return [Id for Id, Activo in Seleccion.items() if Activo]
+
+        def AbrirMarcada():
+            Ids = Marcados()
+            if len(Ids) != 1:
+                messagebox.showinfo(
+                    "Historial", "Marca una sola conversación para abrirla.",
+                    parent=Ventana)
+                return
+            Cargar(Ids[0])
+
+        def Renombrar():
+            Ids = Marcados()
+            if len(Ids) != 1:
+                messagebox.showinfo(
+                    "Historial", "Marca una sola conversación para renombrarla.",
+                    parent=Ventana)
+                return
+            Titulo = next((T for I, T, _C in self.BaseDatos.ListarConversaciones()
+                           if I == Ids[0]), "")
+            Nuevo = PedirTextoDialogo(
+                Ventana, "Renombrar chat", "Nuevo nombre del chat:",
+                Inicial=Titulo)
+            if Nuevo is None:
+                return
+            Nuevo = Nuevo.strip()
+            if not Nuevo:
+                return
+            self.BaseDatos.RenombrarConversacion(Ids[0], Nuevo)
+            Recargar()
+
+        def Borrar():
+            Ids = Marcados()
+            if not Ids:
+                messagebox.showinfo(
+                    "Historial", "No has marcado ninguna conversación.",
+                    parent=Ventana)
+                return
+            if not messagebox.askyesno(
+                "Borrar conversaciones",
+                f"¿Borrar {len(Ids)} conversación(es)?\n\n"
+                "Esta acción no se puede deshacer.", parent=Ventana):
+                return
+            for IdConv in Ids:
+                self.BaseDatos.EliminarConversacion(IdConv)
+                if IdConv == self._IdConversacion:
+                    self._IdConversacion = None
+            Recargar()
+
+        def AlternarTodo(_Evento=None):
+            TodoActivo["valor"] = not TodoActivo["valor"]
+            for Id in Seleccion:
+                Seleccion[Id] = TodoActivo["valor"]
+            C.delete("hist:todo:chk")
+            DibujarCheck(C, 27, 103, TodoActivo["valor"], "hist:todo:chk")
+            Recargar()
+            return "break"
+
+        C.tag_bind("hist:todo", "<Button-1>", AlternarTodo)
+        C.tag_bind("hist:todo:chk", "<Button-1>", AlternarTodo)
+        C.tag_bind("hist:todo", "<Enter>",
+                   lambda E: C.configure(cursor="hand2"))
+        C.tag_bind("hist:todo", "<Leave>", lambda E: C.configure(cursor=""))
+
+        def Recargar():
+            Lista.delete("all")
+            Previas = dict(Seleccion)
+            Seleccion.clear()
+            Conversaciones = self.BaseDatos.ListarConversaciones()
+            if not Conversaciones:
+                Lista.create_text(
+                    380, 180, text="Todavía no hay conversaciones guardadas.",
+                    fill=Pal["bajo"], font=tokens.Fuente("cuerpo"),
+                    tags=("vacio",))
+                Lista.configure(scrollregion=(0, 0, 760, 410))
+                return
+            Y = 8
+            for IdConv, Titulo, Creado in Conversaciones:
+                Activo = Previas.get(IdConv, bool(TodoActivo["valor"]))
+                Seleccion[IdConv] = Activo
+                Tag = f"hist:{IdConv}"
+                Lista.create_rectangle(
+                    0, Y, 756, Y + 42, fill=Pal["superficie"],
+                    outline=Pal["borde"], width=1, tags=(Tag,))
+                Chk = f"hist:{IdConv}:chk"
+                DibujarCheck(Lista, 14, Y + 13, Activo, Chk)
+                Lista.create_text(
+                    38, Y + 21, anchor="w", text=str(Titulo)[:80],
+                    fill=Pal["texto"], font=tokens.Fuente("cuerpoFuerte"),
+                    tags=(Tag,))
+                Lista.create_text(
+                    740, Y + 21, anchor="e", text=str(Creado),
+                    fill=Pal["bajo"], font=tokens.Fuente("dato"),
+                    tags=(Tag,))
+                def AlternarUno(_E=None, I=IdConv):
+                    Seleccion[I] = not Seleccion.get(I, False)
+                    TodoActivo["valor"] = False
+                    Recargar()
+                    return "break"
+
+                Lista.tag_bind(Chk, "<Button-1>", AlternarUno)
+                Lista.tag_bind(Tag, "<Button-1>",
+                               lambda E, I=IdConv: Cargar(I))
+                Lista.tag_bind(Tag, "<Enter>",
+                               lambda E: Lista.configure(cursor="hand2"))
+                Lista.tag_bind(Tag, "<Leave>",
+                               lambda E: Lista.configure(cursor=""))
+                Y += 48
+            Lista.configure(scrollregion=(0, 0, 760, Y + 8))
+
+        Recargar()
+
+        BotonCanvas(C, "Abrir", 28, 560, 120, 38,
+                    AbrirMarcada, Variante="primario")
+        BotonCanvas(C, "Renombrar", 160, 560, 130, 38,
+                    Renombrar, Variante="secundario")
+        BotonCanvas(C, "Borrar", 302, 560, 120, 38,
+                    Borrar, Variante="secundario")
+        BotonCanvas(C, "Cerrar", 434, 560, 120, 38,
+                    Ventana.destroy, Variante="secundario")
+
+    def AgregarManual(self):
+        Ruta = filedialog.askopenfilename(
+            filetypes=[("Texto o Word", "*.txt *.docx")],
+            title="Agregar manual",
+        )
+        if not Ruta:
+            return
+        if str(self.BotonEnviar["state"]) == "disabled":
+            messagebox.showinfo("Agregar manual", "Espera a que Venus termine de responder.",
+                                parent=self.VentanaMemoriza)
+            return
+
+        RutaOrigen = Path(Ruta)
+        CarpetaDestino = Path(RutaManuales)
+        RutaDestino = CarpetaDestino / RutaOrigen.name
+        if not messagebox.askyesno(
+            "Agregar manual",
+            f"'{RutaOrigen.name}' se guardará como MANUAL: Venus buscará en "
+            "sus fragmentos cuando sean relevantes.\n\n¿Continuar?",
+            parent=self.VentanaMemoriza,
+        ):
+            return
+        if RutaDestino.exists() and not messagebox.askyesno(
+            "Archivo existente",
+            f"Ya existe '{RutaOrigen.name}' en la carpeta de manuales.\n¿Quieres reemplazarlo?",
+            parent=self.VentanaMemoriza,
+        ):
+            return
+        try:
+            CarpetaDestino.mkdir(parents=True, exist_ok=True)
+            RutaDestino.write_bytes(RutaOrigen.read_bytes())
+        except Exception as E:
+            logging.exception("No se pudo agregar el manual %s", RutaOrigen)
+            messagebox.showerror("Error", f"No se pudo agregar el manual:\n\n{E}",
+                                 parent=self.VentanaMemoriza)
+            return
+        self.AgregarTexto("Sistema", f"Se agregó '{RutaOrigen.name}' como manual. "
+                                     "Venus buscará en él cuando sea relevante para tu pregunta.")

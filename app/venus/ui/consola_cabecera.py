@@ -1,0 +1,504 @@
+import time
+import tkinter as tk
+
+from .kit import tokens
+from .kit.lienzo import linea, punto, rect_redondeado, texto
+
+
+class CabeceraConsola(tk.Canvas):
+    def __init__(self, Master, Modo, Ingles, Perfil, AlModo=None,
+                 AlIngles=None, AlMenu=None, AlPerfil=None, AlCerrar=None,
+                 Permitidos=None):
+        self.paleta = tokens.Paleta()
+        Fondo = self._Fondo()
+        super().__init__(Master, height=64, bg=Fondo, highlightthickness=0, bd=0)
+        self.Modo = Modo
+        self.Ingles = Ingles
+        self.Perfil = Perfil
+        self.AlModo = AlModo
+        self.AlIngles = AlIngles
+        self.AlMenu = AlMenu
+        self.AlPerfil = AlPerfil
+        self.AlCerrar = AlCerrar
+        self.Permitidos = Permitidos or {"normal": True, "generacion": True, "profesor": True}
+        self._UltimoMenu = 0.0
+        self.BotonMenu = tk.Label(
+            self, text="···", bd=0, cursor="hand2",
+            bg=Fondo, fg=self.paleta["medio"], font=tokens.Fuente("cuerpoFuerte"))
+        self.BotonMenu.bind("<Button-1>", lambda E: (self._Menu(), "break")[1])
+        self.BotonMenu.bind("<Enter>", lambda E: self.BotonMenu.configure(fg=self.paleta["oro"]))
+        self.BotonMenu.bind("<Leave>", lambda E: self.BotonMenu.configure(fg=self.paleta["medio"]))
+        self.bind("<Configure>", lambda E: self.redibujar())
+        self.bind("<Button-1>", self._ClickZonaMenu, add="+")
+        self.bind("<ButtonRelease-1>", self._ClickZonaMenu, add="+")
+        self.bind("<Motion>", self._MoverZonaMenu, add="+")
+        self.redibujar()
+
+    def _Fondo(self):
+        return self.paleta["superficie"] if self.paleta.get("tema") == "blueberry" else self.paleta["fondo"]
+
+    def Actualizar(self, Modo, Ingles, Perfil, Permitidos=None):
+        self.Modo = Modo
+        self.Ingles = Ingles
+        self.Perfil = Perfil
+        if Permitidos is not None:
+            self.Permitidos = Permitidos
+        self.redibujar()
+
+    def redibujar(self):
+        Pal = tokens.Paleta()
+        self.paleta = Pal
+        Fondo = self._Fondo()
+        self.configure(bg=Fondo)
+        self.delete("all")
+        Ancho = max(self.winfo_width(), 720)
+        linea(self, 0, 63, Ancho, 63, Pal["borde"])
+        # Zona de clic generosa para la flecha de cerrar (la flecha sola es
+        # demasiado fina para acertar cómodamente).
+        self.create_rectangle(12, 18, 42, 48, fill=Fondo, outline="",
+                              tags=("cab:cerrar",))
+        linea(self, 22, 32, 36, 32, Pal["medio"], 1.3, ("cab:cerrar",))
+        linea(self, 22, 32, 28, 26, Pal["medio"], 1.3, ("cab:cerrar",))
+        linea(self, 22, 32, 28, 38, Pal["medio"], 1.3, ("cab:cerrar",))
+        texto(self, 48, 18, "Consola", "titulo", Pal["texto"],
+              Tags=("cab:titulo",))
+
+        Pestañas = [("Normal", "normal"), ("Profesor", "profesor"),
+                    ("Venus", "venus")]
+        X = 330
+        for Etiqueta, Clave in Pestañas:
+            AnchoTexto = tokens.AnchoTexto(self, Etiqueta, "pequeno")
+            Activo = (self.Modo == Clave or
+                      (Clave == "venus" and self.Modo == "generacion"))
+            texto(self, X, 32, Etiqueta, "pequeno",
+                  Pal["oro"] if Activo else Pal["medio"], "w",
+                  Tags=(f"cab:modo:{Clave}",))
+            if Activo:
+                linea(self, X, 45, X + AnchoTexto, 45, Pal["oro"], 1,
+                      (f"cab:modo:{Clave}",))
+            X += AnchoTexto + 28
+
+        Perfil = (self.Perfil or "Sin perfil")[:16]
+        AnchoPerfil = min(tokens.AnchoTexto(self, Perfil, "pequeno") + 24, 142)
+        DerechaPerfil = Ancho - 186
+        IzquierdaPerfil = DerechaPerfil - AnchoPerfil
+        rect_redondeado(
+            self, IzquierdaPerfil, 18, DerechaPerfil, 46, 9,
+            Pal["superficie"], Pal["borde"], 1, Tags=("cab:perfil",))
+        self.create_text(
+            IzquierdaPerfil + 12, 32, anchor="w", text=Perfil,
+            fill=Pal["medio"], font=tokens.Fuente("pequeno"),
+            tags=("cab:perfil",))
+        self.tag_bind("cab:perfil", "<Enter>",
+                      lambda E: self._HoverPerfil(True))
+        self.tag_bind("cab:perfil", "<Leave>",
+                      lambda E: self._HoverPerfil(False))
+        InglesOk = ((self.Modo == "normal" and self.Permitidos.get("normal"))
+                    or (self.Modo == "profesor" and self.Permitidos.get("profesor")))
+        ColorES = (Pal["oro"] if not self.Ingles else Pal["bajo"]) if InglesOk else Pal["desactivado"]
+        ColorEN = (Pal["oro"] if self.Ingles else Pal["bajo"]) if InglesOk else Pal["desactivado"]
+        texto(self, Ancho - 154, 32, "ES", "dato", ColorES, "w",
+              Tags=("cab:en",))
+        texto(self, Ancho - 134, 32, "/ EN", "dato", ColorEN, "w",
+              Tags=("cab:en",))
+        self.BotonMenu.configure(bg=Fondo, fg=Pal["medio"])
+        self.BotonMenu.place(x=Ancho - 62, y=12, width=46, height=38)
+        self.BotonMenu.lift()
+
+        self._Enlazar("cab:cerrar", self.AlCerrar)
+        for _Etiqueta, Clave in Pestañas:
+            self._Enlazar(f"cab:modo:{Clave}",
+                          (lambda C=Clave: self._Modo(C)) if self.Permitidos.get(Clave, True) else None)
+        self._Enlazar("cab:en", self.AlIngles if InglesOk else None)
+        self._Enlazar("cab:perfil", self.AlPerfil)
+
+    def _Modo(self, Clave):
+        if callable(self.AlModo):
+            self.AlModo(Clave)
+
+    def _HoverPerfil(self, Activo):
+        Pal = tokens.Paleta()
+        try:
+            for Item in self.find_withtag("cab:perfil"):
+                if self.type(Item) == "rectangle":
+                    self.itemconfigure(
+                        Item, fill=Pal["borde"] if Activo else Pal["superficie"])
+                elif self.type(Item) == "text":
+                    self.itemconfigure(
+                        Item, fill=Pal["oro"] if Activo else Pal["medio"])
+            self.configure(cursor="hand2" if Activo else "")
+        except tk.TclError:
+            pass
+
+    def _ClickZonaMenu(self, Evento):
+        if Evento.x >= self.winfo_width() - 64 and Evento.y <= 52:
+            Ahora = time.monotonic()
+            if Ahora - self._UltimoMenu < 0.35:
+                return "break"
+            self._UltimoMenu = Ahora
+            self._Menu()
+            return "break"
+        return None
+
+    def _MoverZonaMenu(self, Evento):
+        try:
+            self.configure(cursor="hand2" if (
+                Evento.x >= self.winfo_width() - 64 and Evento.y <= 52) else "")
+        except tk.TclError:
+            pass
+
+    def _Menu(self):
+        if callable(self.AlMenu):
+            self.AlMenu(self)
+
+    def _Enlazar(self, Tag, Comando):
+        if not callable(Comando):
+            return
+        self.tag_bind(Tag, "<Button-1>", lambda E, C=Comando: self._Ejecutar(C))
+        self.tag_bind(Tag, "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind(Tag, "<Leave>", lambda E: self.configure(cursor=""))
+
+    def _Ejecutar(self, Comando):
+        Comando()
+        return "break"
+
+
+class PipelineConsola(tk.Canvas):
+    Roles = (("C", "Amy"), ("R1", "Lost"), ("R2", "Vape"),
+             ("P", "Venus"))
+
+    def __init__(self, Master):
+        self.paleta = tokens.Paleta()
+        Fondo = self.paleta["superficie"] if self.paleta.get("tema") == "blueberry" else self.paleta["fondo"]
+        super().__init__(Master, height=68, bg=Fondo, highlightthickness=0, bd=0)
+        self.Activo = None
+        self.Hechos = set()
+        self.Estado = "listo"
+        self.bind("<Configure>", lambda E: self.redibujar())
+        self.redibujar()
+
+    def activar(self, Mensaje):
+        Rol = (Mensaje or "").split("·")[0].strip()
+        Mapa = {"Amy": "C", "C": "C", "Lost": "R1", "R1": "R1",
+                "Vape": "R2", "R2": "R2", "Venus": "P", "P": "P"}
+        Rol = Mapa.get(Rol, Rol)
+        if Rol in [R for R, _N in self.Roles]:
+            if self.Activo and self.Activo != Rol:
+                self.Hechos.add(self.Activo)
+            self.Activo = Rol
+        self.Estado = Mensaje or ""
+        self.redibujar()
+
+    def completar(self):
+        if self.Activo:
+            self.Hechos.add(self.Activo)
+        self.Activo = None
+        self.Estado = "listo"
+        self.redibujar()
+
+    def redibujar(self):
+        Pal = tokens.Paleta()
+        self.paleta = Pal
+        Fondo = Pal["superficie"] if Pal.get("tema") == "blueberry" else Pal["fondo"]
+        self.configure(bg=Fondo)
+        self.delete("all")
+        Ancho = max(self.winfo_width(), 700)
+        linea(self, 0, 67, Ancho, 67, Pal["borde"])
+        Inicio = 100
+        Fin = min(620, Ancho - 300)
+        Paso = (Fin - Inicio) / 3
+        linea(self, Inicio, 28, Fin, 28, Pal["borde"], 1)
+        for Indice, (Rol, Nombre) in enumerate(self.Roles):
+            X = Inicio + Indice * Paso
+            if Rol in self.Hechos:
+                punto(self, X, 28, 4, Pal["oro"])
+            elif Rol == self.Activo:
+                self.create_oval(X - 9, 19, X + 9, 37, outline=Pal["oro"], width=1)
+                punto(self, X, 28, 4, Pal["oro"])
+            else:
+                self.create_oval(X - 4, 24, X + 4, 32, fill=Fondo,
+                                 outline=Pal["bordeFuerte"], width=1)
+            texto(self, X, 48, Rol, "datoFuerte",
+                  Pal["oro"] if (Rol in self.Hechos or Rol == self.Activo) else Pal["bajo"], "center")
+            texto(self, X, 58, Nombre, "dato", Pal["bajo"], "center")
+        if self.Activo:
+            texto(self, Ancho - 24, 32, self.Estado[:70], "dato", Pal["medio"], "e")
+        else:
+            texto(self, Ancho - 24, 32, "listo", "dato", Pal["bajo"], "e")
+
+
+class CompositorConsola(tk.Canvas):
+    def __init__(self, Master, AlEnviar=None, AlAdjuntar=None, AlDetener=None,
+                 AlTerminal=None, Terminal=False, AlNivelIA=None, NivelIA="medio",
+                 AlInternet=None, Internet=True, AlNotas=None, MostrarNotas=False,
+                 AlGeneracion=None, MostrarGeneracion=False,
+                 GeneracionActiva=False, AlRespaldo=None,
+                 RespaldoActivo=False, RespaldoDisponible=False):
+        self.paleta = tokens.Paleta()
+        Fondo = self.paleta["fondo"]
+        super().__init__(Master, height=128, bg=Fondo, highlightthickness=0, bd=0)
+        self.AlEnviar = AlEnviar
+        self.AlAdjuntar = AlAdjuntar
+        self.AlDetener = AlDetener
+        self.AlTerminal = AlTerminal
+        self.AlNivelIA = AlNivelIA
+        self.NivelIA = NivelIA if NivelIA in ("alto", "medio", "bajo") else "medio"
+        self.AlInternet = AlInternet
+        self.InternetActiva = bool(Internet)
+        self.AlNotas = AlNotas
+        self.MostrarNotas = bool(MostrarNotas)
+        self.AlGeneracion = AlGeneracion
+        self.MostrarGeneracion = bool(MostrarGeneracion)
+        self.GeneracionActiva = bool(GeneracionActiva)
+        self.AlRespaldo = AlRespaldo
+        self.RespaldoActivo = bool(RespaldoActivo)
+        self.RespaldoDisponible = bool(RespaldoDisponible)
+        self.TerminalActiva = bool(Terminal)
+        self.Habilitado = True
+        self.Generando = False
+        self.Campo = tk.Text(
+            self, height=1, wrap="word", bd=0, highlightthickness=0,
+            bg=self.paleta["superficie"], fg=self.paleta["texto"],
+            insertbackground=self.paleta["oro"], font=tokens.Fuente("cuerpo"),
+            padx=4, pady=4,
+        )
+        self._Ventana = self.create_window(20, 16, window=self.Campo,
+                                            anchor="nw", width=600, height=54)
+        self.bind("<Configure>", lambda E: self.redibujar())
+        self.tag_bind("comp:enviar", "<Button-1>", self._Enviar)
+        self.tag_bind("comp:adjuntar", "<Button-1>", self._Adjuntar)
+        self.tag_bind("comp:detener", "<Button-1>", self._Detener)
+        self.tag_bind("comp:terminal", "<Button-1>", self._Terminal)
+        self.tag_bind("comp:internet", "<Button-1>", self._Internet)
+        self.tag_bind("comp:notas", "<Button-1>", self._Notas)
+        self.tag_bind("comp:generacion", "<Button-1>", self._Generacion)
+        self.tag_bind("comp:respaldo", "<Button-1>", self._Respaldo)
+        for Nivel in ("alto", "medio", "bajo"):
+            self.tag_bind(f"comp:nivel:{Nivel}", "<Button-1>",
+                          lambda E, N=Nivel: self._Nivel(N))
+        self.tag_bind("comp:enviar", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:enviar", "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind("comp:adjuntar", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:adjuntar", "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind("comp:detener", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:detener", "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind("comp:terminal", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:terminal", "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind("comp:internet", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:internet", "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind("comp:notas", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:notas", "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind("comp:generacion", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:generacion", "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind("comp:respaldo", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:respaldo", "<Leave>", lambda E: self.configure(cursor=""))
+        for Nivel in ("alto", "medio", "bajo"):
+            self.tag_bind(f"comp:nivel:{Nivel}", "<Enter>",
+                          lambda E: self.configure(cursor="hand2"))
+            self.tag_bind(f"comp:nivel:{Nivel}", "<Leave>",
+                          lambda E: self.configure(cursor=""))
+        self.redibujar()
+
+    def habilitar(self, Activo):
+        self.Habilitado = bool(Activo)
+        self.redibujar()
+
+    def generando(self, Activo):
+        self.Generando = bool(Activo)
+        self.redibujar()
+
+    def _Detener(self, _Evento=None):
+        if callable(self.AlDetener):
+            self.AlDetener()
+        return "break"
+
+    def _Terminal(self, _Evento=None):
+        if callable(self.AlTerminal):
+            self.AlTerminal()
+        return "break"
+
+    def terminal(self, Activa):
+        self.TerminalActiva = bool(Activa)
+        self.redibujar()
+
+    def _Notas(self, _Evento=None):
+        if callable(self.AlNotas):
+            self.AlNotas()
+        return "break"
+
+    def _Respaldo(self, _Evento=None):
+        if callable(self.AlRespaldo):
+            self.AlRespaldo()
+        return "break"
+
+    def respaldo(self, Activo, Disponible):
+        self.RespaldoActivo = bool(Activo)
+        self.RespaldoDisponible = bool(Disponible)
+        self.redibujar()
+
+    def _Generacion(self, _Evento=None):
+        if callable(self.AlGeneracion):
+            self.AlGeneracion()
+        return "break"
+
+    def generacion(self, Mostrar, Activa):
+        self.MostrarGeneracion = bool(Mostrar)
+        self.GeneracionActiva = bool(Activa)
+        self.redibujar()
+
+    def notas_visible(self, Activa):
+        self.MostrarNotas = bool(Activa)
+        self.redibujar()
+
+    def _Internet(self, _Evento=None):
+        if callable(self.AlInternet):
+            self.AlInternet()
+        return "break"
+
+    def internet(self, Activa):
+        self.InternetActiva = bool(Activa)
+        self.redibujar()
+
+    def _Nivel(self, Nivel):
+        if callable(self.AlNivelIA):
+            self.AlNivelIA(Nivel)
+        return "break"
+
+    def nivel_ia(self, Nivel):
+        self.NivelIA = Nivel if Nivel in ("alto", "medio", "bajo") else "medio"
+        self.redibujar()
+
+    def _Enviar(self, _Evento=None):
+        if self.Habilitado and callable(self.AlEnviar):
+            self.AlEnviar()
+        return "break"
+
+    def _Adjuntar(self, _Evento=None):
+        if callable(self.AlAdjuntar):
+            self.AlAdjuntar()
+        return "break"
+
+    def redibujar(self):
+        Pal = tokens.Paleta()
+        self.paleta = Pal
+        self.configure(bg=Pal["fondo"])
+        self.Campo.configure(bg=Pal["superficie"], fg=Pal["texto"],
+                             insertbackground=Pal["oro"])
+        self.delete("comp")
+        Ancho = max(self.winfo_width(), 500)
+        rect_redondeado(self, 0, 6, Ancho, 108, 9, Pal["superficie"],
+                        Pal["borde"], 1, ("comp",))
+        linea(self, 18, 72, Ancho - 18, 72, Pal["borde"], Tags=("comp",))
+        self.create_text(18, 118, text="Shift+Enter salto de línea · Enter envía",
+                         anchor="w", fill=Pal["bajo"], font=tokens.Fuente("dato"),
+                         tags=("comp",))
+        if self.Generando:
+            self.create_oval(Ancho - 66, 28, Ancho - 26, 68, fill=Pal["rojo"],
+                             outline="", tags=("comp", "comp:detener"))
+            self.create_rectangle(Ancho - 55, 39, Ancho - 37, 57,
+                                  fill=Pal["superficie"], outline="",
+                                  tags=("comp", "comp:detener"))
+        else:
+            ColorEnviar = Pal["oro"] if self.Habilitado else Pal["desactivado"]
+            self.create_oval(Ancho - 66, 28, Ancho - 26, 68, fill=ColorEnviar,
+                             outline="", tags=("comp", "comp:enviar"))
+            ColorFlecha = Pal["oscuro"] if self.Habilitado else Pal["bajo"]
+            self.create_line(Ancho - 56, 48, Ancho - 36, 48, fill=ColorFlecha,
+                             width=1, tags=("comp", "comp:enviar"))
+            self.create_line(Ancho - 43, 41, Ancho - 36, 48, fill=ColorFlecha,
+                             width=1, tags=("comp", "comp:enviar"))
+            self.create_line(Ancho - 43, 55, Ancho - 36, 48, fill=ColorFlecha,
+                             width=1, tags=("comp", "comp:enviar"))
+        self.create_oval(Ancho - 108, 38, Ancho - 88, 58, outline=Pal["medio"],
+                         width=1, tags=("comp", "comp:adjuntar"))
+        self.create_line(Ancho - 98, 44, Ancho - 98, 52, fill=Pal["medio"],
+                         width=1, tags=("comp", "comp:adjuntar"))
+        self.create_line(Ancho - 102, 48, Ancho - 94, 48, fill=Pal["medio"],
+                         width=1, tags=("comp", "comp:adjuntar"))
+        TermActiva = self.TerminalActiva
+        ColorTerm = Pal["oscuro"] if TermActiva else Pal["bajo"]
+        rect_redondeado(
+            self, 18, 78, 136, 100, 11,
+            Pal["oro"] if TermActiva else Pal["superficie"],
+            Pal["oro"] if TermActiva else Pal["borde"], 1,
+            ("comp", "comp:terminal"))
+        self.create_oval(
+            27, 86, 33, 92, outline="",
+            fill=Pal["oscuro"] if TermActiva else Pal["bajo"],
+            tags=("comp", "comp:terminal"))
+        self.create_text(
+            38, 89, anchor="w", text="terminal", fill=ColorTerm,
+            font=tokens.Fuente("dato"), tags=("comp", "comp:terminal"))
+        self.create_text(
+            118, 89, anchor="e", text="on" if TermActiva else "off",
+            fill=ColorTerm, font=tokens.Fuente("dato"),
+            tags=("comp", "comp:terminal"))
+        self.create_text(150, 89, anchor="w", text="IA", fill=Pal["bajo"],
+                         font=tokens.Fuente("dato"), tags=("comp",))
+        XNivel = 166
+        for Nivel, Etiqueta in (("alto", "alto"), ("medio", "medio"),
+                                 ("bajo", "bajo")):
+            Activo = self.NivelIA == Nivel
+            AnchoNivel = 44 if Nivel != "medio" else 52
+            rect_redondeado(
+                self, XNivel, 78, XNivel + AnchoNivel, 100, 11,
+                Pal["oro"] if Activo else Pal["superficie"],
+                Pal["oro"] if Activo else Pal["borde"], 1,
+                ("comp", f"comp:nivel:{Nivel}"))
+            self.create_text(
+                XNivel + AnchoNivel / 2, 89, text=Etiqueta,
+                fill=Pal["oscuro"] if Activo else Pal["bajo"],
+                font=tokens.Fuente("dato"),
+                tags=("comp", f"comp:nivel:{Nivel}"))
+            XNivel += AnchoNivel + 4
+        InternetActiva = self.InternetActiva
+        ColorInternet = Pal["oscuro"] if InternetActiva else Pal["bajo"]
+        rect_redondeado(
+            self, 318, 78, 418, 100, 11,
+            Pal["verde"] if InternetActiva else Pal["superficie"],
+            Pal["verde"] if InternetActiva else Pal["borde"], 1,
+            ("comp", "comp:internet"))
+        self.create_oval(
+            327, 86, 333, 92, outline="",
+            fill=Pal["oscuro"] if InternetActiva else Pal["bajo"],
+            tags=("comp", "comp:internet"))
+        self.create_text(
+            338, 89, anchor="w", text="internet", fill=ColorInternet,
+            font=tokens.Fuente("dato"), tags=("comp", "comp:internet"))
+        if self.MostrarGeneracion:
+            rect_redondeado(
+                self, 540, 78, 650, 100, 11,
+                Pal["oro"] if self.GeneracionActiva else Pal["superficie"],
+                Pal["oro"] if self.GeneracionActiva else Pal["borde"], 1,
+                ("comp", "comp:generacion"))
+            self.create_text(
+                595, 89, text="generación",
+                fill=Pal["oscuro"] if self.GeneracionActiva else Pal["medio"],
+                font=tokens.Fuente("dato"),
+                tags=("comp", "comp:generacion"))
+        ColorResp = (Pal["oro"] if self.RespaldoActivo
+                     else (Pal["medio"] if self.RespaldoDisponible
+                           else Pal["bajo"]))
+        rect_redondeado(
+            self, 660, 78, 780, 100, 11,
+            Pal["oro"] if self.RespaldoActivo else Pal["superficie"],
+            ColorResp if self.RespaldoDisponible else Pal["borde"], 1,
+            ("comp", "comp:respaldo"))
+        EtiquetaResp = ("IA 2" if self.RespaldoActivo
+                        else ("IA 1" if self.RespaldoDisponible
+                              else "sin IA 2"))
+        self.create_text(
+            720, 89, text=EtiquetaResp,
+            fill=Pal["oscuro"] if self.RespaldoActivo else ColorResp,
+            font=tokens.Fuente("dato"), tags=("comp", "comp:respaldo"))
+        if self.MostrarNotas:
+            rect_redondeado(
+                self, 430, 78, 530, 100, 11,
+                Pal["superficie"], Pal["borde"], 1,
+                ("comp", "comp:notas"))
+            self.create_text(
+                480, 89, text="cuaderno", fill=Pal["medio"],
+                font=tokens.Fuente("dato"), tags=("comp", "comp:notas"))
+        self.coords(self._Ventana, 18, 16)
+        self.itemconfigure(self._Ventana, width=max(120, Ancho - 138), height=54)
+        self.tag_raise(self._Ventana)
