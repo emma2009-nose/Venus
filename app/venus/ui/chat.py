@@ -346,11 +346,8 @@ class VentanaMemoriza:
         Filas.append(("terminal", "Terminal " + (
             "activada" if self.TerminalActiva else "apagada"),
             True, self.TerminalActiva, self._AlternarTerminal))
-        Filas.append(("autorizacion",
-                      "Normal/Profesor: pedir permiso  ·  " +
-                      ("Sí" if self.AutorizacionTerminal else "No"),
-                      True, self.AutorizacionTerminal,
-                      self._AlternarAutorizacion))
+        Filas.append(("accion", "Terminal: siempre pide confirmación",
+                      False, True, None))
         Filas.append(("atajos", "Atajos de terminal",
                       self.TerminalActiva, False, self._EditarAtajos))
         if self.Modo == "venus":
@@ -1259,8 +1256,7 @@ class VentanaMemoriza:
                         from ia.codigo.agente_terminal import AgenteTerminal
                         AgenteT = AgenteTerminal(
                             AlProgreso=self._Progreso,
-                            Confirmar=(self._Confirmar
-                                       if self.AutorizacionTerminal else None),
+                            Confirmar=self._Confirmar,
                             Parar=self._Cancelar.is_set,
                             Ingles=Ingles, NivelIngles=NivelIngles,
                         )
@@ -1272,7 +1268,7 @@ class VentanaMemoriza:
                         from ia.codigo.agente_venus import AgenteVenus
                         Agente = AgenteVenus(
                             AlProgreso=self._Progreso,
-                            Confirmar=None,
+                            Confirmar=self._Confirmar,
                             Parar=self._Cancelar.is_set,
                             Padre=PadreId,
                             Terminal=self.TerminalActiva,
