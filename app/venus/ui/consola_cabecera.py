@@ -99,19 +99,16 @@ class CabeceraConsola(tk.Canvas):
         self.tag_bind("cab:perfil", "<Leave>",
                       lambda E: self._HoverPerfil(False))
         InglesOk = ((self.Modo == "normal" and self.Permitidos.get("normal"))
-                    or (self.Modo == "profesor" and self.Permitidos.get("profesor"))
-                    or (self.Modo == "venus" and self.Permitidos.get("venus")))
-        EtiquetaIdioma = ("ES" if not self.Ingles
-                          else f"EN · N{self.Nivel}")
-        ColorIdioma = (Pal["oro"] if self.Ingles else Pal["medio"])
-        if not InglesOk:
-            ColorIdioma = Pal["desactivado"]
-        rect_redondeado(
-            self, Ancho - 176, 18, Ancho - 70, 46, 8,
-            Pal["superficie"], Pal["borde"] if InglesOk else Pal["borde"], 1,
-            Tags=("cab:idioma",))
-        texto(self, Ancho - 123, 32, EtiquetaIdioma, "dato", ColorIdioma,
-              "center", Tags=("cab:idioma",))
+                    or (self.Modo == "profesor" and self.Permitidos.get("profesor")))
+        if InglesOk:
+            EtiquetaIdioma = ("ES" if not self.Ingles
+                              else f"EN · N{self.Nivel}")
+            ColorIdioma = Pal["oro"] if self.Ingles else Pal["medio"]
+            rect_redondeado(
+                self, Ancho - 176, 18, Ancho - 70, 46, 8,
+                Pal["superficie"], Pal["borde"], 1, Tags=("cab:idioma",))
+            texto(self, Ancho - 123, 32, EtiquetaIdioma, "dato", ColorIdioma,
+                  "center", Tags=("cab:idioma",))
         self.BotonMenu.configure(bg=Fondo, fg=Pal["medio"])
         self.BotonMenu.place(x=Ancho - 62, y=12, width=46, height=38)
         self.BotonMenu.lift()
@@ -120,7 +117,8 @@ class CabeceraConsola(tk.Canvas):
         for _Etiqueta, Clave in Pestañas:
             self._Enlazar(f"cab:modo:{Clave}",
                           (lambda C=Clave: self._Modo(C)) if self.Permitidos.get(Clave, True) else None)
-        self._Enlazar("cab:idioma", self._AbrirMenuIdioma if InglesOk else None)
+        if InglesOk:
+            self._Enlazar("cab:idioma", self._AbrirMenuIdioma)
         self._Enlazar("cab:perfil", self.AlPerfil)
 
     def _AbrirMenuIdioma(self):

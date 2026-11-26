@@ -64,6 +64,12 @@ class VentanaMemoriza:
         if Modo not in Modos:
             Modo = "generacion"
         self.Modo = Modo
+        if self.Modo == "venus" and self.ProfeIngles:
+            self.ProfeIngles = False
+            try:
+                self.BaseDatos.GuardarAjuste("modo_profesor_ingles", "0")
+            except Exception:
+                logging.exception("No se pudo desactivar el inglés en Venus")
         self.CampoEntrada = None
         self._PlaceholderActivo = False
         self._Registro = []
@@ -412,7 +418,7 @@ class VentanaMemoriza:
         Nombres = {"normal": "Normal", "generacion": "Generación",
                    "profesor": "Profesor", "venus": "Venus"}
         Texto = "Modo " + Nombres.get(self.Modo, self.Modo)
-        if self.Modo in ("normal", "profesor", "venus") and self.ProfeIngles:
+        if self.Modo in ("normal", "profesor") and self.ProfeIngles:
             Texto += f" · Inglés N{self.NivelIngles}"
         return Texto
 
@@ -675,6 +681,12 @@ class VentanaMemoriza:
                 self.BaseDatos.GuardarAjuste("modo_profesor_ingles", "0")
             except Exception:
                 logging.exception("No se pudo guardar el modo de trabajo")
+        if self.Modo == "venus" and self.ProfeIngles:
+            self.ProfeIngles = False
+            try:
+                self.BaseDatos.GuardarAjuste("modo_profesor_ingles", "0")
+            except Exception:
+                logging.exception("No se pudo desactivar el inglés en Venus")
         self._PintarBotonModo()
 
     def _PintarBotonModo(self):
@@ -735,6 +747,12 @@ class VentanaMemoriza:
         if not self._ModosPermitidos().get(Nuevo, False):
             return
         self.Modo = Nuevo
+        if self.Modo == "venus" and self.ProfeIngles:
+            self.ProfeIngles = False
+            try:
+                self.BaseDatos.GuardarAjuste("modo_profesor_ingles", "0")
+            except Exception:
+                logging.exception("No se pudo desactivar el inglés en Venus")
         try:
             self.BaseDatos.GuardarAjuste("modo_ia", self.Modo)
         except Exception:
@@ -954,7 +972,7 @@ class VentanaMemoriza:
         self._CapturasIniciales = 0
         self._PararVenus.clear()
         Ingles = (self.ProfeIngles
-                  if Modo in ("normal", "profesor", "venus") else False)
+                  if Modo in ("normal", "profesor") else False)
         NivelIngles = self.NivelIngles
         Historial = list(self._HistorialIA)
         try:
@@ -1024,7 +1042,7 @@ class VentanaMemoriza:
                             ModoOrq, Historial=Historial,
                             AlProgreso=self._Progreso, Ingles=Ingles,
                             NivelIngles=NivelIngles,
-                            PromptIngles=(Modo in ("normal", "profesor", "venus")))
+                            PromptIngles=(Modo in ("normal", "profesor")))
                         Respuesta = OrquestadorObj.Preguntar(Pregunta)
                         self._HistorialIA = OrquestadorObj.Historial
                 except ErrorConfiguracion as E:
