@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from . import control
 from .ai import ErrorIA, NodoIA
 from .proveedores import CargarTodas, Roles
+from .prompt_ingles import TextoIngles
 
 PROMPT = """Eres Venus (P), la IA principal de Venus, y tienes visión y control del equipo.
 Recibes una captura de pantalla y el objetivo del usuario.
@@ -54,7 +55,8 @@ Responde SIEMPRE con un único JSON, sin markdown ni texto adicional:
 
 class AgenteVenus:
     def __init__(self, AlProgreso=None, Confirmar=None, Parar=None, Padre=None,
-                 Terminal=False, Internet=True, CapturasIniciales=0):
+                 Terminal=False, Internet=True, CapturasIniciales=0,
+                 Ingles=False, NivelIngles=1):
         self.Padre = Padre
         self.Terminal = bool(Terminal)
         self.Internet = bool(Internet)
@@ -62,6 +64,8 @@ class AgenteVenus:
         self.UltimaCaptura = None
         self.CacheValida = False
         self.CapturasIniciales = max(0, min(4, int(CapturasIniciales or 0)))
+        self.Ingles = bool(Ingles)
+        self.NivelIngles = max(1, min(3, int(NivelIngles or 1)))
         self.AlProgreso = AlProgreso
         self.Confirmar = Confirmar
         self.Parar = Parar
@@ -273,7 +277,10 @@ class AgenteVenus:
                 self.UltimaCaptura = Captura
                 self.CacheValida = True
                 Capturas = [Captura]
-            Texto = (PROMPT + f"\n\n{ReglaTerminal}\n{ReglaInternet}\n"
+            ReglaIngles = ("\n\n[PROMPT DE INGLÉS ACTIVO]\n"
+                           + TextoIngles(self.NivelIngles)
+                           if self.Ingles else "")
+            Texto = (PROMPT + ReglaIngles + f"\n\n{ReglaTerminal}\n{ReglaInternet}\n"
                      f"OBJETIVO: {Objetivo}\n"
                      f"CAPTURAS: {len(Capturas)} imagen(es) en orden; la última "
                      f"es {Captura['ancho']}x{Captura['alto']} "
@@ -288,7 +295,10 @@ class AgenteVenus:
             Mensaje = {"role": "user", "content": Contenido}
             self._Avisar("Venus · mirando la pantalla…")
             try:
-                Salida = self.NodoP.Completar([Mensaje])
+                Extra = (("[PROMPT DE INGLÉS ACTIVO]\n"
+                          + TextoIngles(self.NivelIngles))
+                         if self.Ingles else None)
+                Salida = self.NodoP.Completar([Mensaje], SistemaExtra=Extra)
             except ErrorIA as Error:
                 return f"Venus no pudo analizar la captura: {Error}"
             Datos = self._Json(Salida)
@@ -301,7 +311,7 @@ class AgenteVenus:
                         "No escribas razonamiento. Devuelve SOLO un objeto JSON "
                         "con una de las acciones permitidas."
                     ),
-                }])
+                }], SistemaExtra=Extra)
                 Datos = self._Json(Reparacion)
                 if Datos is None:
                     logging.warning("Venus no devolvió JSON: %s", Salida[:800])

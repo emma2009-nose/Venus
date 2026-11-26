@@ -8,7 +8,7 @@ from .kit.lienzo import linea, punto, rect_redondeado, texto
 class CabeceraConsola(tk.Canvas):
     def __init__(self, Master, Modo, Ingles, Perfil, AlModo=None,
                  AlIngles=None, AlMenu=None, AlPerfil=None, AlCerrar=None,
-                 Permitidos=None):
+                 Permitidos=None, Nivel=1, AlIdioma=None):
         self.paleta = tokens.Paleta()
         Fondo = self._Fondo()
         super().__init__(Master, height=64, bg=Fondo, highlightthickness=0, bd=0)
@@ -17,6 +17,9 @@ class CabeceraConsola(tk.Canvas):
         self.Perfil = Perfil
         self.AlModo = AlModo
         self.AlIngles = AlIngles
+        self.AlIdioma = AlIdioma
+        self.Nivel = max(1, min(3, int(Nivel or 1)))
+        self._MenuIdioma = None
         self.AlMenu = AlMenu
         self.AlPerfil = AlPerfil
         self.AlCerrar = AlCerrar
@@ -37,10 +40,12 @@ class CabeceraConsola(tk.Canvas):
     def _Fondo(self):
         return self.paleta["superficie"] if self.paleta.get("tema") == "blueberry" else self.paleta["fondo"]
 
-    def Actualizar(self, Modo, Ingles, Perfil, Permitidos=None):
+    def Actualizar(self, Modo, Ingles, Perfil, Permitidos=None, Nivel=None):
         self.Modo = Modo
         self.Ingles = Ingles
         self.Perfil = Perfil
+        if Nivel is not None:
+            self.Nivel = max(1, min(3, int(Nivel or 1)))
         if Permitidos is not None:
             self.Permitidos = Permitidos
         self.redibujar()
@@ -94,13 +99,19 @@ class CabeceraConsola(tk.Canvas):
         self.tag_bind("cab:perfil", "<Leave>",
                       lambda E: self._HoverPerfil(False))
         InglesOk = ((self.Modo == "normal" and self.Permitidos.get("normal"))
-                    or (self.Modo == "profesor" and self.Permitidos.get("profesor")))
-        ColorES = (Pal["oro"] if not self.Ingles else Pal["bajo"]) if InglesOk else Pal["desactivado"]
-        ColorEN = (Pal["oro"] if self.Ingles else Pal["bajo"]) if InglesOk else Pal["desactivado"]
-        texto(self, Ancho - 154, 32, "ES", "dato", ColorES, "w",
-              Tags=("cab:en",))
-        texto(self, Ancho - 134, 32, "/ EN", "dato", ColorEN, "w",
-              Tags=("cab:en",))
+                    or (self.Modo == "profesor" and self.Permitidos.get("profesor"))
+                    or (self.Modo == "venus" and self.Permitidos.get("venus")))
+        EtiquetaIdioma = ("ES" if not self.Ingles
+                          else f"EN · N{self.Nivel}")
+        ColorIdioma = (Pal["oro"] if self.Ingles else Pal["medio"])
+        if not InglesOk:
+            ColorIdioma = Pal["desactivado"]
+        rect_redondeado(
+            self, Ancho - 176, 18, Ancho - 70, 46, 8,
+            Pal["superficie"], Pal["borde"] if InglesOk else Pal["borde"], 1,
+            Tags=("cab:idioma",))
+        texto(self, Ancho - 123, 32, EtiquetaIdioma, "dato", ColorIdioma,
+              "center", Tags=("cab:idioma",))
         self.BotonMenu.configure(bg=Fondo, fg=Pal["medio"])
         self.BotonMenu.place(x=Ancho - 62, y=12, width=46, height=38)
         self.BotonMenu.lift()
@@ -109,8 +120,54 @@ class CabeceraConsola(tk.Canvas):
         for _Etiqueta, Clave in Pestañas:
             self._Enlazar(f"cab:modo:{Clave}",
                           (lambda C=Clave: self._Modo(C)) if self.Permitidos.get(Clave, True) else None)
-        self._Enlazar("cab:en", self.AlIngles if InglesOk else None)
+        self._Enlazar("cab:idioma", self._AbrirMenuIdioma if InglesOk else None)
         self._Enlazar("cab:perfil", self.AlPerfil)
+
+    def _AbrirMenuIdioma(self):
+        if self._MenuIdioma is not None:
+            try:
+                if self._MenuIdioma.winfo_ismapped():
+                    self._MenuIdioma.unpost()
+                    return
+            except tk.TclError:
+                self._MenuIdioma = None
+        Pal = tokens.Paleta()
+        Menu = tk.Menu(
+            self, tearoff=0, bg=Pal["superficie"], fg=Pal["texto"],
+            activebackground=Pal["oro"], activeforeground=Pal["oscuro"],
+            bd=0, relief="flat")
+        Menu.add_command(
+            label="Español (normal)",
+            command=lambda: self._ElegirIdioma(False, self.Nivel))
+        Menu.add_separator()
+        for Nivel, Detalle in ((1, "~15% · conectores"),
+                               (2, "~40% · vocabulario diario"),
+                               (3, "~70% · frases y slang")):
+            Menu.add_command(
+                label=f"Nivel {Nivel} · {Detalle}",
+                command=lambda N=Nivel: self._ElegirIdioma(True, N))
+        self._MenuIdioma = Menu
+        try:
+            X = self.winfo_rootx() + max(0, self.winfo_width() - 176)
+            Y = self.winfo_rooty() + 48
+            Menu.tk_popup(X, Y)
+        except tk.TclError:
+            pass
+
+    def _ElegirIdioma(self, Ingles, Nivel):
+        self.Nivel = max(1, min(3, int(Nivel or 1)))
+        Menu = self._MenuIdioma
+        self._MenuIdioma = None
+        try:
+            if Menu is not None:
+                Menu.unpost()
+                Menu.destroy()
+        except tk.TclError:
+            pass
+        if callable(self.AlIdioma):
+            self.AlIdioma(bool(Ingles), self.Nivel)
+        elif callable(self.AlIngles):
+            self.AlIngles(bool(Ingles))
 
     def _Modo(self, Clave):
         if callable(self.AlModo):

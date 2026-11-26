@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from venus import rag
 
 from . import documento_web
+from .prompt_ingles import TextoIngles
 from .ai import ErrorIAConfiguracion, NodoIA
 from .proveedores import (
     Anotar, CargarTodas, Completa, ContextoCuadernos, TextoFaltantes,
@@ -56,12 +57,14 @@ def _Recortar(Texto, Limite):
 
 class Orquestador:
     def __init__(self, Modo="generacion", Historial=None, AlProgreso=None,
-                 Ingles=False):
+                 Ingles=False, PromptIngles=False, NivelIngles=1):
         if Modo == "ingles":
             Modo = "profesor"
             Ingles = True
         self.Modo = Modo if Modo in Modos else "generacion"
         self.Ingles = bool(Ingles) if self.Modo in ("normal", "profesor") else False
+        self.PromptIngles = bool(PromptIngles) and self.Ingles
+        self.NivelIngles = max(1, min(3, int(NivelIngles or 1)))
         self.Historial = [dict(M) for M in (Historial or [])]
         self.AlProgreso = AlProgreso
         self._Nodos = None
@@ -168,6 +171,9 @@ class Orquestador:
             Partes.append("[INSTRUCCIÓN DEL PASO]\n" + InstruccionesPaso[Paso])
         if Idioma:
             Partes.append(f"[IDIOMA: {Idioma}]")
+        if self.PromptIngles and Rol == "P":
+            Partes.append("[PROMPT DE INGLÉS ACTIVO]\n"
+                          + TextoIngles(self.NivelIngles))
         Partes.append("[PETICIÓN DEL USUARIO]\n" + _Recortar(Texto, 8000))
         if Contexto:
             Partes.append(Contexto)
@@ -187,7 +193,11 @@ class Orquestador:
         Nodo = self._Nodos[Rol]
         self._Avisar(f"{Rol} · {Paso.lower().replace('_', ' ')}…")
         try:
-            Salida = Nodo.Completar([{"role": "user", "content": Cuerpo}])
+            Extra = (("[PROMPT DE INGLÉS ACTIVO]\n"
+                      + TextoIngles(self.NivelIngles))
+                     if self.PromptIngles and Rol == "P" else None)
+            Salida = Nodo.Completar(
+                [{"role": "user", "content": Cuerpo}], SistemaExtra=Extra)
         except ErrorIAConfiguracion as E:
             logging.exception("Falló la IA %s en el paso %s", Rol, Paso)
             self._Avisar(f"{Rol} falló: {E}")

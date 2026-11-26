@@ -4,6 +4,7 @@ import re
 from . import control
 from .ai import ErrorIA, NodoIA
 from .proveedores import CargarTodas
+from .prompt_ingles import TextoIngles
 
 PROMPT = """Eres Venus (P). La terminal está activada y puedes ejecutar comandos.
 No tienes visión de pantalla ni control del ratón en este modo.
@@ -20,10 +21,13 @@ Responde SOLO JSON, sin texto extra:
 
 
 class AgenteTerminal:
-    def __init__(self, AlProgreso=None, Confirmar=None, Parar=None):
+    def __init__(self, AlProgreso=None, Confirmar=None, Parar=None, Ingles=False,
+                 NivelIngles=1):
         self.AlProgreso = AlProgreso
         self.Confirmar = Confirmar
         self.Parar = Parar
+        self.Ingles = bool(Ingles)
+        self.NivelIngles = max(1, min(3, int(NivelIngles or 1)))
         self.P = next((X for X in CargarTodas(ParaUso=True) if X.Rol == "P" and X.Lista()), None)
         self.Nodo = NodoIA(self.P) if self.P is not None else None
 
@@ -55,11 +59,18 @@ class AgenteTerminal:
         while True:
             if self._Parado():
                 return "Detenido por el usuario."
-            Texto = (PROMPT + f"\nOBJETIVO: {Objetivo}\n"
+            ReglaIngles = ("\n\n[PROMPT DE INGLÉS ACTIVO]\n"
+                           + TextoIngles(self.NivelIngles)
+                           if self.Ingles else "")
+            Texto = (PROMPT + ReglaIngles + f"\nOBJETIVO: {Objetivo}\n"
                      f"HISTORIAL:\n" + ("\n".join(Historial[-8:]) or "(inicio)"))
             self._Avisar("Venus · pensando el comando…")
             try:
-                Salida = self.Nodo.Completar([{"role": "user", "content": Texto}])
+                Extra = (("[PROMPT DE INGLÉS ACTIVO]\n"
+                          + TextoIngles(self.NivelIngles))
+                         if self.Ingles else None)
+                Salida = self.Nodo.Completar(
+                    [{"role": "user", "content": Texto}], SistemaExtra=Extra)
             except ErrorIA as Error:
                 return f"Venus no pudo responder: {Error}"
             Datos = self._Json(Salida)

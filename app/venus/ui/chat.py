@@ -48,6 +48,7 @@ class VentanaMemoriza:
         self.AbrirPerfiles = None
         self.VentanaMemoriza = None
         self.ProfeIngles = False
+        self.NivelIngles = 1
         try:
             Modo = self.BaseDatos.LeerAjuste("modo_ia") or "generacion"
             if Modo == "ingles":
@@ -56,6 +57,8 @@ class VentanaMemoriza:
             else:
                 self.ProfeIngles = (
                     self.BaseDatos.LeerAjuste("modo_profesor_ingles") == "1")
+                self.NivelIngles = max(1, min(3, int(
+                    self.BaseDatos.LeerAjuste("nivel_ingles") or 1)))
         except Exception:
             Modo = "generacion"
         if Modo not in Modos:
@@ -142,7 +145,8 @@ class VentanaMemoriza:
             EtiquetaPerfilActivo(), AlModo=self.AlternarModo,
             AlIngles=self.AlternarIngles, AlMenu=self._AbrirMenuCabecera,
             AlPerfil=self._AbrirPerfilCabecera, AlCerrar=self._CerrarChat,
-            Permitidos=self._ModosPermitidos(),
+            Permitidos=self._ModosPermitidos(), Nivel=self.NivelIngles,
+            AlIdioma=self.CambiarIdioma,
         )
         self.CabeceraConsola.pack(side=tk.TOP, fill=tk.X)
         self.PipelineConsola = PipelineConsola(self.VentanaMemoriza)
@@ -279,7 +283,7 @@ class VentanaMemoriza:
             if Cabecera is not None and Cabecera.winfo_exists():
                 Cabecera.Actualizar(
                     self.Modo, self.ProfeIngles, EtiquetaPerfilActivo(),
-                    self._ModosPermitidos())
+                    self._ModosPermitidos(), self.NivelIngles)
         except tk.TclError:
             pass
 
@@ -408,8 +412,8 @@ class VentanaMemoriza:
         Nombres = {"normal": "Normal", "generacion": "Generación",
                    "profesor": "Profesor", "venus": "Venus"}
         Texto = "Modo " + Nombres.get(self.Modo, self.Modo)
-        if self.Modo in ("normal", "profesor") and self.ProfeIngles:
-            Texto += " · Inglés"
+        if self.Modo in ("normal", "profesor", "venus") and self.ProfeIngles:
+            Texto += f" · Inglés N{self.NivelIngles}"
         return Texto
 
     def _AvisoFaltanIAs(self):
@@ -689,7 +693,7 @@ class VentanaMemoriza:
             if Cabecera is not None and Cabecera.winfo_exists():
                 Cabecera.Actualizar(
                     self.Modo, self.ProfeIngles, EtiquetaPerfilActivo(),
-                    self._ModosPermitidos())
+                    self._ModosPermitidos(), self.NivelIngles)
         except tk.TclError:
             pass
         Campo = getattr(self, "CampoEntrada", None)
@@ -737,11 +741,23 @@ class VentanaMemoriza:
             logging.exception("No se pudo guardar el modo de trabajo")
         self._PintarBotonModo()
 
-    def AlternarIngles(self):
-        self.ProfeIngles = not self.ProfeIngles
+    def AlternarIngles(self, Valor=None):
+        self.CambiarIdioma(
+            not self.ProfeIngles if Valor is None else bool(Valor),
+            self.NivelIngles)
+
+    def CambiarIdioma(self, Ingles, Nivel=None):
+        self.ProfeIngles = bool(Ingles)
+        if Nivel is not None:
+            try:
+                self.NivelIngles = max(1, min(3, int(Nivel)))
+            except (TypeError, ValueError):
+                self.NivelIngles = 1
         try:
             self.BaseDatos.GuardarAjuste(
                 "modo_profesor_ingles", "1" if self.ProfeIngles else "0")
+            self.BaseDatos.GuardarAjuste(
+                "nivel_ingles", str(self.NivelIngles))
         except Exception:
             logging.exception("No se pudo guardar la opción de inglés")
         self._PintarBotonModo()
@@ -937,7 +953,9 @@ class VentanaMemoriza:
         CapturasIniciales = self._CapturasIniciales
         self._CapturasIniciales = 0
         self._PararVenus.clear()
-        Ingles = self.ProfeIngles if Modo in ("normal", "profesor") else False
+        Ingles = (self.ProfeIngles
+                  if Modo in ("normal", "profesor", "venus") else False)
+        NivelIngles = self.NivelIngles
         Historial = list(self._HistorialIA)
         try:
             PadreId = f"x11:0x{self.VentanaMemoriza.winfo_id():x}"
@@ -978,6 +996,7 @@ class VentanaMemoriza:
                             Confirmar=(self._Confirmar
                                        if self.AutorizacionTerminal else None),
                             Parar=self._Cancelar.is_set,
+                            Ingles=Ingles, NivelIngles=NivelIngles,
                         )
                         Respuesta = AgenteT.Ejecutar(Pregunta)
                         self._HistorialIA.append({"role": "user", "content": Pregunta})
@@ -993,6 +1012,7 @@ class VentanaMemoriza:
                             Terminal=self.TerminalActiva,
                             Internet=self.InternetActiva,
                             CapturasIniciales=CapturasIniciales,
+                            Ingles=Ingles, NivelIngles=NivelIngles,
                         )
                         Respuesta = Agente.Ejecutar(Pregunta)
                         self._HistorialIA.append({"role": "user", "content": Pregunta})
@@ -1002,7 +1022,9 @@ class VentanaMemoriza:
                         ModoOrq = "normal" if Modo == "venus" else Modo
                         OrquestadorObj = Orquestador(
                             ModoOrq, Historial=Historial,
-                            AlProgreso=self._Progreso, Ingles=Ingles)
+                            AlProgreso=self._Progreso, Ingles=Ingles,
+                            NivelIngles=NivelIngles,
+                            PromptIngles=(Modo in ("normal", "profesor", "venus")))
                         Respuesta = OrquestadorObj.Preguntar(Pregunta)
                         self._HistorialIA = OrquestadorObj.Historial
                 except ErrorConfiguracion as E:

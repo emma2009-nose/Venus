@@ -97,9 +97,16 @@ class NodoIA:
             Prompts.reverse()
         return [{"role": "system", "content": P} for P in Prompts]
 
-    def Completar(self, Mensajes, MaxTokens=None):
-        """Devuelve el texto de la respuesta, pidiendo continuación si se corta."""
+    def Completar(self, Mensajes, MaxTokens=None, SistemaExtra=None):
+        """Devuelve el texto de la respuesta, pidiendo continuación si se corta.
+
+        SistemaExtra se añade después de los prompts de la IA para que una
+        instrucción de modo (por ejemplo, el prompt de inglés de Venus) tenga
+        prioridad sobre el prompt base.
+        """
         Sistema = self.MensajesSistema()
+        if SistemaExtra:
+            Sistema.append({"role": "system", "content": SistemaExtra})
         self.Turno += 1
         Conversacion = Sistema + [dict(M) for M in Mensajes]
         Tokens = MaxTokens or self.MaxTokens
