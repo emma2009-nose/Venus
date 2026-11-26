@@ -13,6 +13,8 @@ from ia.codigo import control as Controlador
 from ia.codigo.flujo import Modos, ErrorConfiguracion, Orquestador
 from ia.codigo.proveedores import (CargarTodas, Completa, EtiquetaPerfilActivo,
                                       TextoFaltantes)
+from ia.codigo.prompt_especial import TextoEspecial, TextoRazonamiento2
+from ia.codigo.clasificador import EsTecnico
 from ..config import (
     Apagado, BurbujaSistemaFondo, BurbujaUsuarioFondo, BurbujaVenusFondo,
     ColorSeleccion, ColorTexto, ColorTextoSeleccion, ColorUsuario, ColorVenus,
@@ -21,6 +23,7 @@ from ..config import (
 )
 from ..system import HayInternet
 from ..text import (
+    LimpiarDecorado,
     EtiquetaUsuario, LimpiarEtiquetas, NombreCortoManual, ParsearHistorial,
 )
 from .consola_cabecera import CabeceraConsola, CompositorConsola, PipelineConsola
@@ -78,6 +81,7 @@ class VentanaMemoriza:
         self.NivelIA = "medio"
         self.InternetActiva = True
         self.AutorizacionTerminal = True
+        self.MostrarRazonamiento = False
         self.AtajosTerminal = {}
         self.RespaldoActivo = False
         self.RespaldoDisponible = False
@@ -128,6 +132,8 @@ class VentanaMemoriza:
                 self.BaseDatos.LeerAjuste("internet_activa") != "0")
             self.AutorizacionTerminal = (
                 self.BaseDatos.LeerAjuste("autorizacion_terminal") != "0")
+            self.MostrarRazonamiento = (
+                self.BaseDatos.LeerAjuste("mostrar_razonamiento") == "1")
             Datos = json.loads(
                 self.BaseDatos.LeerAjuste("atajos_terminal") or "{}")
             self.AtajosTerminal = Datos if isinstance(Datos, dict) else {}
@@ -171,9 +177,13 @@ class VentanaMemoriza:
             AlTerminal=self._AlternarTerminal, Terminal=self.TerminalActiva,
             AlNivelIA=self._ElegirNivelIA, NivelIA=self.NivelIA,
             AlInternet=self._AlternarInternet, Internet=self.InternetActiva,
+            AlRazonamiento=self._AlternarRazonamiento,
+            RazonamientoActivo=self.MostrarRazonamiento,
             AlRespaldo=self._AlternarRespaldo,
             RespaldoActivo=self.RespaldoActivo,
             RespaldoDisponible=self.RespaldoDisponible,
+            AlResumir=self._UsarResumir,
+            AlExplicar=self._UsarExplicar,
             AlNotas=self._AbrirNotasProfesor,
             MostrarNotas=(self.Modo == "profesor"),
             AlGeneracion=self._AlternarGeneracion,
@@ -230,6 +240,11 @@ class VentanaMemoriza:
         self.Transcripcion.tag_configure(
             "sistema_nombre", foreground=Rosa,
             font=(FuenteLectura, max(8, TamanoFuente - 7), "bold"))
+        self.Transcripcion.tag_configure(
+            "razonamiento", foreground=Apagado, justify=tk.LEFT,
+            lmargin1=24, lmargin2=24, rmargin=90,
+            font=(FuenteLectura, max(8, TamanoFuente - 5), "italic"),
+            spacing1=4, spacing3=4)
         self.Transcripcion.tag_configure("gap", spacing1=6, spacing3=6)
 
         self._ActualizarZonasProtegidas()
@@ -549,6 +564,83 @@ class VentanaMemoriza:
             self.Compositor.respaldo(
                 self.RespaldoActivo, self.RespaldoDisponible)
 
+    def _AlternarRazonamiento(self):
+        self.MostrarRazonamiento = not self.MostrarRazonamiento
+        try:
+            self.BaseDatos.GuardarAjuste(
+                "mostrar_razonamiento", "1" if self.MostrarRazonamiento else "0")
+        except Exception:
+            logging.exception("No se pudo guardar el razonamiento")
+        if getattr(self, "Compositor", None) is not None:
+            self.Compositor.razonamiento(self.MostrarRazonamiento)
+
+    def _ExplicarRazonamiento(self, Pregunta, Respuesta):
+        from ia.codigo.ai import NodoIA
+        Proveedor = next((P for P in CargarTodas(ParaUso=True)
+                          if P.Rol == "P" and P.Lista()), None)
+        if Proveedor is None:
+            return ""
+        Peticion = (
+            "Eres Venus. Explica en español, en 4 a 6 frases claras, el "
+            "razonamiento que usaste para llegar a la respuesta. No repitas "
+            "la respuesta final. Ordena qué analizaste, qué decidiste y por "
+            "qué. Texto plano, sin Markdown.\n\n"
+            "[PREGUNTA]\n" + (Pregunta or "")[:3000] +
+            "\n\n[RESPUESTA]\n" + (Respuesta or "")[:6000])
+        try:
+            return LimpiarDecorado(
+                NodoIA(Proveedor).Completar(
+                    [{"role": "user", "content": Peticion}],
+                    MaxTokens=600))
+        except Exception:
+            logging.exception("No se pudo generar el razonamiento de Venus")
+            return ""
+
+    def _UltimoMensajeIA(self):
+        for Mensaje in reversed(self._HistorialIA or []):
+            if (Mensaje.get("role") == "assistant"
+                    and str(Mensaje.get("content", "")).strip()):
+                return str(Mensaje["content"]).strip()
+        for Quien, Texto in reversed(self._Registro or []):
+            if Quien == "Venus" and (Texto or "").strip():
+                return Texto.strip()
+        return ""
+
+    def _UsarBotonPrompt(self, Nombre, Visible=None, Extra=""):
+        Ultimo = self._UltimoMensajeIA()
+        if not Ultimo:
+            messagebox.showinfo(
+                "Venus", "Todavía no hay un mensaje de la IA para procesar.",
+                parent=self.VentanaMemoriza)
+            return
+        Visible = Visible or Nombre
+        TextoIA = (TextoEspecial(Nombre, Ultimo) + (Extra or "")
+                   + f"\n\n[MENSAJE DEL USUARIO]\n{Visible}")
+        self.Enviar(Visible, TextoIA=TextoIA, Visible=Visible)
+
+    def _UsarResumir(self):
+        self._UsarBotonPrompt("resumir")
+
+    def _UsarExplicar(self):
+        Ultimo = self._UltimoMensajeIA()
+        if not Ultimo:
+            messagebox.showinfo(
+                "Venus", "Todavía no hay un mensaje de la IA para procesar.",
+                parent=self.VentanaMemoriza)
+            return
+        Funcion = "explicar" if EsTecnico(Ultimo) else "random"
+        Extra = ""
+        if Funcion == "explicar":
+            Guia = TextoRazonamiento2()
+            if Guia:
+                Extra = ("\n\n[GUÍA DE RAZONAMIENTO2 — INYECCIÓN]\n"
+                         + Guia
+                         + "\n\n[COMPARACIÓN OBLIGATORIA]\n"
+                         "Antes de responder, compara internamente tu explicación "
+                         "y tu razonamiento con esta guía; corrige lo que no cumpla. "
+                         "No muestres la comparación.")
+        self._UsarBotonPrompt(Funcion, Visible="explicar", Extra=Extra)
+
     def _AlternarGeneracion(self):
         self.AlternarModo("venus" if self.Modo == "generacion" else "generacion")
 
@@ -828,7 +920,7 @@ class VentanaMemoriza:
         if self.Transcripcion is None:
             return
         if Quien != "User":
-            Texto = LimpiarEtiquetas(Texto)
+            Texto = LimpiarDecorado(LimpiarEtiquetas(Texto))
         if not (Texto or "").strip():
             return
         Repetir = bool(self._Registro) and self._Registro[-1][0] == Quien
@@ -843,8 +935,11 @@ class VentanaMemoriza:
         if not Repetir:
             self.Transcripcion.insert(tk.END, Nombre + "\n", (Base, f"{Base}_nombre"))
         if Razonamiento:
+            Razonamiento = LimpiarDecorado(Razonamiento)
             self.Transcripcion.insert(
-                tk.END, Razonamiento[:3000] + "\n", (Base,))
+                tk.END, "Pensando…\n", (Base, "razonamiento"))
+            self.Transcripcion.insert(
+                tk.END, Razonamiento[:3000].rstrip() + "\n", (Base, "razonamiento"))
         self.Transcripcion.insert(tk.END, Texto.rstrip() + "\n\n", (Base, "gap"))
         self.Transcripcion.configure(state=tk.DISABLED)
         self._DesplazarAlFinal()
@@ -914,28 +1009,34 @@ class VentanaMemoriza:
             Quien = "User" if Turno["role"] == "user" else "Venus"
             self.AgregarTexto(Quien, Turno["content"])
 
-    def Enviar(self):
+    def Enviar(self, Texto=None, TextoIA=None, Visible=None):
         if str(self.BotonEnviar["state"]) == "disabled":
             return
-        if self._PlaceholderActivo:
+        EsBoton = Texto is not None
+        if not EsBoton and self._PlaceholderActivo:
             return
-        Pregunta = self.CampoEntrada.get("1.0", "end-1c").strip()
+        Pregunta = (str(Texto).strip() if EsBoton
+                    else self.CampoEntrada.get("1.0", "end-1c").strip())
         if not Pregunta:
             return
         Aviso = self._AvisoFaltanIAs()
         if Aviso:
             messagebox.showwarning("Venus", Aviso, parent=self.VentanaMemoriza)
             return
-        EsTerminal = self._PareceTareaDeTerminal(Pregunta)
-        EsVisual = self._PareceTareaVisual(Pregunta)
-        UsarTerminal = (self.TerminalActiva and EsTerminal
+        PreguntaUsuario = Visible or Pregunta
+        PreguntaIA = TextoIA or Pregunta
+        Especial = TextoIA is not None
+        EsTerminal = (not Especial and self._PareceTareaDeTerminal(PreguntaIA))
+        EsVisual = (not Especial and self._PareceTareaVisual(PreguntaIA))
+        UsarTerminal = (not Especial and self.TerminalActiva and EsTerminal
                         and (self.Modo in ("normal", "profesor")
                              or (self.Modo == "venus" and not EsVisual)))
-        UsarAgente = (self.Modo == "venus" and not UsarTerminal
-                      and self._PareceTareaDeEquipo(Pregunta))
+        UsarAgente = (not Especial and self.Modo == "venus" and not UsarTerminal
+                      and self._PareceTareaDeEquipo(PreguntaIA))
         # El permiso de pantalla va pegado al Enviar: en modo Venus se pide en
         # el primer envío de la sesión, aunque la tarea no parezca visual.
-        PedirPantalla = (self.Modo == "venus" and not self._CapturaAutorizada)
+        PedirPantalla = (not Especial and self.Modo == "venus"
+                         and not self._CapturaAutorizada)
         if PedirPantalla and not self.ControlEquipo:
             Permitir = messagebox.askyesno(
                 "Venus · permiso de pantalla",
@@ -953,11 +1054,12 @@ class VentanaMemoriza:
             except Exception:
                 logging.exception("No se pudo guardar el permiso de control")
 
-        self.CampoEntrada.delete("1.0", tk.END)
-        self._AjustarAlturaEntrada()
-        if self.VentanaMemoriza.focus_get() is not self.CampoEntrada:
-            self._MostrarPlaceholder()
-        self.AgregarTexto("User", Pregunta)
+        if not EsBoton:
+            self.CampoEntrada.delete("1.0", tk.END)
+            self._AjustarAlturaEntrada()
+            if self.VentanaMemoriza.focus_get() is not self.CampoEntrada:
+                self._MostrarPlaceholder()
+        self.AgregarTexto("User", PreguntaUsuario)
         self._Solicitud += 1
         Solicitud = self._Solicitud
         self._Cancelar.clear()
@@ -984,6 +1086,7 @@ class VentanaMemoriza:
         def Tarea():
             EsAviso = False
             Respuesta = ""
+            Razonamiento = ""
             Autorizado = not PedirPantalla
             if PedirPantalla:
                 # Primer Enviar en modo Venus: el aviso de pantalla del sistema
@@ -1016,8 +1119,8 @@ class VentanaMemoriza:
                             Parar=self._Cancelar.is_set,
                             Ingles=Ingles, NivelIngles=NivelIngles,
                         )
-                        Respuesta = AgenteT.Ejecutar(Pregunta)
-                        self._HistorialIA.append({"role": "user", "content": Pregunta})
+                        Respuesta = AgenteT.Ejecutar(PreguntaIA)
+                        self._HistorialIA.append({"role": "user", "content": PreguntaUsuario})
                         self._HistorialIA.append(
                             {"role": "assistant", "content": Respuesta})
                     elif Modo == "venus" and UsarAgente:
@@ -1032,8 +1135,8 @@ class VentanaMemoriza:
                             CapturasIniciales=CapturasIniciales,
                             Ingles=Ingles, NivelIngles=NivelIngles,
                         )
-                        Respuesta = Agente.Ejecutar(Pregunta)
-                        self._HistorialIA.append({"role": "user", "content": Pregunta})
+                        Respuesta = Agente.Ejecutar(PreguntaIA)
+                        self._HistorialIA.append({"role": "user", "content": PreguntaUsuario})
                         self._HistorialIA.append(
                             {"role": "assistant", "content": Respuesta})
                     else:
@@ -1043,8 +1146,13 @@ class VentanaMemoriza:
                             AlProgreso=self._Progreso, Ingles=Ingles,
                             NivelIngles=NivelIngles,
                             PromptIngles=(Modo in ("normal", "profesor")))
-                        Respuesta = OrquestadorObj.Preguntar(Pregunta)
+                        Respuesta = OrquestadorObj.Preguntar(PreguntaIA)
                         self._HistorialIA = OrquestadorObj.Historial
+                        if Especial and self._HistorialIA:
+                            for Mensaje in reversed(self._HistorialIA):
+                                if Mensaje.get("role") == "user":
+                                    Mensaje["content"] = PreguntaUsuario
+                                    break
                 except ErrorConfiguracion as E:
                     Respuesta, EsAviso = str(E), True
                 except Exception as E:
@@ -1052,10 +1160,14 @@ class VentanaMemoriza:
                     Respuesta, EsAviso = f"Error inesperado: {E}", True
             if self._Cancelar.is_set() or Solicitud != self._Solicitud:
                 return
+            if (self.MostrarRazonamiento and not EsAviso
+                    and (Respuesta or "").strip()):
+                self._Progreso("Venus · preparando el razonamiento…")
+                Razonamiento = self._ExplicarRazonamiento(PreguntaIA, Respuesta)
             try:
                 self.VentanaPadre.after(
                     0, lambda: self.MostrarRespuesta(
-                        Respuesta, "", EsAviso, Solicitud))
+                        Respuesta, Razonamiento, EsAviso, Solicitud))
             except (RuntimeError, tk.TclError):
                 logging.info("La app se cerró antes de recibir la respuesta")
 

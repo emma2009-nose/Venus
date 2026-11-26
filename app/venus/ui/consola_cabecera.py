@@ -288,7 +288,9 @@ class CompositorConsola(tk.Canvas):
                  AlInternet=None, Internet=True, AlNotas=None, MostrarNotas=False,
                  AlGeneracion=None, MostrarGeneracion=False,
                  GeneracionActiva=False, AlRespaldo=None,
-                 RespaldoActivo=False, RespaldoDisponible=False):
+                 RespaldoActivo=False, RespaldoDisponible=False,
+                 AlResumir=None, AlExplicar=None,
+                 AlRazonamiento=None, RazonamientoActivo=False):
         self.paleta = tokens.Paleta()
         Fondo = self.paleta["fondo"]
         super().__init__(Master, height=128, bg=Fondo, highlightthickness=0, bd=0)
@@ -308,6 +310,10 @@ class CompositorConsola(tk.Canvas):
         self.AlRespaldo = AlRespaldo
         self.RespaldoActivo = bool(RespaldoActivo)
         self.RespaldoDisponible = bool(RespaldoDisponible)
+        self.AlResumir = AlResumir
+        self.AlExplicar = AlExplicar
+        self.AlRazonamiento = AlRazonamiento
+        self.RazonamientoActivo = bool(RazonamientoActivo)
         self.TerminalActiva = bool(Terminal)
         self.Habilitado = True
         self.Generando = False
@@ -328,6 +334,9 @@ class CompositorConsola(tk.Canvas):
         self.tag_bind("comp:notas", "<Button-1>", self._Notas)
         self.tag_bind("comp:generacion", "<Button-1>", self._Generacion)
         self.tag_bind("comp:respaldo", "<Button-1>", self._Respaldo)
+        self.tag_bind("comp:razonamiento", "<Button-1>", self._Razonamiento)
+        self.tag_bind("comp:resumir", "<Button-1>", self._Resumir)
+        self.tag_bind("comp:explicar", "<Button-1>", self._Explicar)
         for Nivel in ("alto", "medio", "bajo"):
             self.tag_bind(f"comp:nivel:{Nivel}", "<Button-1>",
                           lambda E, N=Nivel: self._Nivel(N))
@@ -347,6 +356,12 @@ class CompositorConsola(tk.Canvas):
         self.tag_bind("comp:generacion", "<Leave>", lambda E: self.configure(cursor=""))
         self.tag_bind("comp:respaldo", "<Enter>", lambda E: self.configure(cursor="hand2"))
         self.tag_bind("comp:respaldo", "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind("comp:razonamiento", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:razonamiento", "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind("comp:resumir", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:resumir", "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind("comp:explicar", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:explicar", "<Leave>", lambda E: self.configure(cursor=""))
         for Nivel in ("alto", "medio", "bajo"):
             self.tag_bind(f"comp:nivel:{Nivel}", "<Enter>",
                           lambda E: self.configure(cursor="hand2"))
@@ -390,6 +405,25 @@ class CompositorConsola(tk.Canvas):
         self.RespaldoActivo = bool(Activo)
         self.RespaldoDisponible = bool(Disponible)
         self.redibujar()
+
+    def _Razonamiento(self, _Evento=None):
+        if callable(self.AlRazonamiento):
+            self.AlRazonamiento()
+        return "break"
+
+    def razonamiento(self, Activo):
+        self.RazonamientoActivo = bool(Activo)
+        self.redibujar()
+
+    def _Resumir(self, _Evento=None):
+        if callable(self.AlResumir):
+            self.AlResumir()
+        return "break"
+
+    def _Explicar(self, _Evento=None):
+        if callable(self.AlExplicar):
+            self.AlExplicar()
+        return "break"
 
     def _Generacion(self, _Evento=None):
         if callable(self.AlGeneracion):
@@ -470,27 +504,36 @@ class CompositorConsola(tk.Canvas):
                          width=1, tags=("comp", "comp:adjuntar"))
         self.create_line(Ancho - 102, 48, Ancho - 94, 48, fill=Pal["medio"],
                          width=1, tags=("comp", "comp:adjuntar"))
+        rect_redondeado(
+            self, 18, 78, 126, 100, 11,
+            Pal["oro"] if self.RazonamientoActivo else Pal["superficie"],
+            Pal["oro"] if self.RazonamientoActivo else Pal["borde"], 1,
+            ("comp", "comp:razonamiento"))
+        self.create_text(
+            72, 89, text="razonamiento",
+            fill=Pal["oscuro"] if self.RazonamientoActivo else Pal["medio"],
+            font=tokens.Fuente("dato"), tags=("comp", "comp:razonamiento"))
         TermActiva = self.TerminalActiva
         ColorTerm = Pal["oscuro"] if TermActiva else Pal["bajo"]
         rect_redondeado(
-            self, 18, 78, 136, 100, 11,
+            self, 410, 78, 528, 100, 11,
             Pal["oro"] if TermActiva else Pal["superficie"],
             Pal["oro"] if TermActiva else Pal["borde"], 1,
             ("comp", "comp:terminal"))
         self.create_oval(
-            27, 86, 33, 92, outline="",
+            419, 86, 425, 92, outline="",
             fill=Pal["oscuro"] if TermActiva else Pal["bajo"],
             tags=("comp", "comp:terminal"))
         self.create_text(
-            38, 89, anchor="w", text="terminal", fill=ColorTerm,
+            430, 89, anchor="w", text="terminal", fill=ColorTerm,
             font=tokens.Fuente("dato"), tags=("comp", "comp:terminal"))
         self.create_text(
-            118, 89, anchor="e", text="on" if TermActiva else "off",
+            510, 89, anchor="e", text="on" if TermActiva else "off",
             fill=ColorTerm, font=tokens.Fuente("dato"),
             tags=("comp", "comp:terminal"))
-        self.create_text(150, 89, anchor="w", text="IA", fill=Pal["bajo"],
+        self.create_text(138, 89, anchor="w", text="IA", fill=Pal["bajo"],
                          font=tokens.Fuente("dato"), tags=("comp",))
-        XNivel = 166
+        XNivel = 154
         for Nivel, Etiqueta in (("alto", "alto"), ("medio", "medio"),
                                  ("bajo", "bajo")):
             Activo = self.NivelIA == Nivel
@@ -509,16 +552,16 @@ class CompositorConsola(tk.Canvas):
         InternetActiva = self.InternetActiva
         ColorInternet = Pal["oscuro"] if InternetActiva else Pal["bajo"]
         rect_redondeado(
-            self, 318, 78, 418, 100, 11,
+            self, 306, 78, 406, 100, 11,
             Pal["verde"] if InternetActiva else Pal["superficie"],
             Pal["verde"] if InternetActiva else Pal["borde"], 1,
             ("comp", "comp:internet"))
         self.create_oval(
-            327, 86, 333, 92, outline="",
+            315, 86, 321, 92, outline="",
             fill=Pal["oscuro"] if InternetActiva else Pal["bajo"],
             tags=("comp", "comp:internet"))
         self.create_text(
-            338, 89, anchor="w", text="internet", fill=ColorInternet,
+            326, 89, anchor="w", text="internet", fill=ColorInternet,
             font=tokens.Fuente("dato"), tags=("comp", "comp:internet"))
         if self.MostrarGeneracion:
             rect_redondeado(
@@ -546,13 +589,23 @@ class CompositorConsola(tk.Canvas):
             720, 89, text=EtiquetaResp,
             fill=Pal["oscuro"] if self.RespaldoActivo else ColorResp,
             font=tokens.Fuente("dato"), tags=("comp", "comp:respaldo"))
+        for Nombre, Inicio, Fin in (
+                ("resumir", 786, 852), ("explicar", 860, 930)):
+            rect_redondeado(
+                self, Inicio, 78, Fin, 100, 11,
+                Pal["superficie"], Pal["borde"], 1,
+                ("comp", f"comp:{Nombre}"))
+            self.create_text(
+                (Inicio + Fin) / 2, 89, text=Nombre,
+                fill=Pal["medio"],
+                font=tokens.Fuente("dato"), tags=("comp", f"comp:{Nombre}"))
         if self.MostrarNotas:
             rect_redondeado(
-                self, 430, 78, 530, 100, 11,
+                self, 540, 78, 650, 100, 11,
                 Pal["superficie"], Pal["borde"], 1,
                 ("comp", "comp:notas"))
             self.create_text(
-                480, 89, text="cuaderno", fill=Pal["medio"],
+                595, 89, text="cuaderno", fill=Pal["medio"],
                 font=tokens.Fuente("dato"), tags=("comp", "comp:notas"))
         self.coords(self._Ventana, 18, 16)
         self.itemconfigure(self._Ventana, width=max(120, Ancho - 138), height=54)

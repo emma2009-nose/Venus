@@ -22,6 +22,17 @@ LineaClasificacion = re.compile(
 )
 
 
+def LimpiarDecorado(Texto):
+    """Quita decorado Markdown que el usuario no quiere ver."""
+    if not Texto:
+        return Texto
+    Texto = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", Texto)
+    Texto = re.sub(r"(?m)^\s*>\s?", "", Texto)
+    Texto = Texto.replace("**", "").replace("__", "").replace("~~", "")
+    Texto = re.sub(r"`([^`\n]+)`", r"\1", Texto)
+    return re.sub(r"\n{3,}", "\n\n", Texto).strip()
+
+
 def LimpiarEtiquetas(Texto):
     """Quita lineas tipo 'Método: ...' o 'Seguridad: ...' de un mensaje."""
     if not Texto:
