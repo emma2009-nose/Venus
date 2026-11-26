@@ -1,0 +1,17 @@
+Hola, necesito que adaptemos este proyecto (Venus y el módulo de IA) para que sea 100% multiplataforma y autónomo (que funcione sin problemas en Windows, macOS y Ubuntu/Linux) al empaquetarlo en un único ejecutable (por ejemplo, con PyInstaller), sin que el usuario final tenga que instalar ninguna herramienta externa o dependencia de sistema (como xdotool o utilidades específicas de Wayland).
+
+Por favor, revisa y aplica los siguientes cambios en el código:
+
+1. Captura de pantalla y Wayland:
+- Reemplaza o aísla la lógica dependiente exclusivamente de Linux/Wayland (en archivos como `ia/codigo/captura_wayland.py` y `ia/codigo/captura_screencast.py`[cite: 1]) para que utilice una solución multiplataforma basada en librerías de Python puras (como `mss`) o maneje condicionales limpios con `sys.platform`.
+
+2. Control del sistema:
+- Adapta `ia/codigo/control.py`[cite: 1] para que simule clics y teclado usando librerías empaquetables (como `pyautogui` o `pynput`) en lugar de comandos externos de terminal que se rompen al compilar la app.
+
+3. Rutas seguras:
+- Asegúrate de que todas las rutas de archivos (como la base de datos en `venus/database.py`, los prompts en `ia/prompts/`, configuraciones, etc.[cite: 1, 2]) utilicen estrictamente `pathlib.Path` para que funcionen perfectamente sin importar dónde se descomprima o ejecute el binario final en Windows, Mac o Linux.
+
+4. Robustez en la UI (Modo Venus):
+- Envuelve las llamadas a funciones del sistema operativo o agentes en bloques `try-except` dentro de las vistas de Venus (`venus/ui/`)[cite: 2] para que, si alguna función de control o captura no estuviera disponible en un sistema operativo particular, la interfaz gráfica nunca sufra un crasheo ni cierre la aplicación abruptamente.
+
+Por favor, ayúdame a refactorizar el código con estas pautas de manera limpia y ordenada.

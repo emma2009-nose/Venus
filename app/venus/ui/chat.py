@@ -73,6 +73,7 @@ class VentanaMemoriza:
         self.RespaldoActivo = False
         self.RespaldoDisponible = False
         self._CapturasIniciales = 0
+        self._CapturaAutorizada = False
         self._ManualesAuto = {}
         self._IdConversacion = None
 
@@ -101,6 +102,7 @@ class VentanaMemoriza:
         self._PararVenus = threading.Event()
         self._Cancelar = threading.Event()
         self._Solicitud = 0
+        self._CapturaAutorizada = False
 
         Aviso = self._AvisoFaltanIAs()
         if Aviso:
@@ -897,12 +899,17 @@ class VentanaMemoriza:
                              or (self.Modo == "venus" and not EsVisual)))
         UsarAgente = (self.Modo == "venus" and not UsarTerminal
                       and self._PareceTareaDeEquipo(Pregunta))
-        if (UsarAgente or UsarTerminal) and self.Modo == "venus" and not self.ControlEquipo:
+        # El permiso de pantalla va pegado al Enviar: en modo Venus se pide en
+        # el primer envío de la sesión, aunque la tarea no parezca visual.
+        PedirPantalla = (self.Modo == "venus" and not self._CapturaAutorizada)
+        if PedirPantalla and not self.ControlEquipo:
             Permitir = messagebox.askyesno(
-                "Venus · visión y control",
-                "El modo Venus necesita ver la pantalla y controlar el ratón y el "
-                "teclado.\n\nGNOME te pedirá compartir la pantalla una vez.\n\n"
-                "¿Permitir?",
+                "Venus · permiso de pantalla",
+                "El modo Venus necesita ver la pantalla (y controlar el ratón y "
+                "el teclado cuando haga falta).\n\n"
+                "Al enviar, el sistema te pedirá compartir la pantalla una vez. "
+                "Este permiso es exclusivo del modo Venus.\n\n"
+                "¿Continuar?",
                 parent=self.VentanaMemoriza)
             if not Permitir:
                 return
@@ -932,13 +939,37 @@ class VentanaMemoriza:
         self._PararVenus.clear()
         Ingles = self.ProfeIngles if Modo in ("normal", "profesor") else False
         Historial = list(self._HistorialIA)
+        try:
+            PadreId = f"x11:0x{self.VentanaMemoriza.winfo_id():x}"
+        except Exception:
+            PadreId = ""
         self.VentanaMemoriza.title("Venus · trabajando…")
 
         def Tarea():
             EsAviso = False
-            if not HayInternet():
+            Respuesta = ""
+            Autorizado = not PedirPantalla
+            if PedirPantalla:
+                # Primer Enviar en modo Venus: el aviso de pantalla del sistema
+                # sale ahora, antes de llamar a ninguna IA.
+                self._Progreso("Venus · pidiendo permiso para ver la pantalla…")
+                try:
+                    Controlador.AutorizarCaptura(PadreId)
+                    self._CapturaAutorizada = True
+                    Autorizado = True
+                except Exception as Error:
+                    logging.warning("No se autorizó la captura de pantalla: %s", Error)
+                    Respuesta = (
+                        "No se autorizó la captura de pantalla.\n\n"
+                        "El modo Venus necesita ver la pantalla. Vuelve a enviar "
+                        "y elige «Compartir» o «Permitir» en el aviso del sistema. "
+                        "Si prefieres no compartirla, cambia a otro modo.")
+                    EsAviso = True
+            if self._Cancelar.is_set() or Solicitud != self._Solicitud:
+                return
+            if Autorizado and not HayInternet():
                 Respuesta, EsAviso = MensajeSinInternet, True
-            else:
+            elif Autorizado:
                 try:
                     if UsarTerminal:
                         from ia.codigo.agente_terminal import AgenteTerminal
@@ -954,10 +985,6 @@ class VentanaMemoriza:
                             {"role": "assistant", "content": Respuesta})
                     elif Modo == "venus" and UsarAgente:
                         from ia.codigo.agente_venus import AgenteVenus
-                        try:
-                            PadreId = f"x11:0x{self.VentanaMemoriza.winfo_id():x}"
-                        except Exception:
-                            PadreId = ""
                         Agente = AgenteVenus(
                             AlProgreso=self._Progreso,
                             Confirmar=None,

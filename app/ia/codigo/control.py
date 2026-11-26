@@ -334,6 +334,18 @@ def CerrarServicio():
     _CerrarServicio()
 
 
+def AutorizarCaptura(Padre=None):
+    """Pide el permiso de pantalla haciendo una captura descartable.
+
+    El modo Venus la llama en el primer Enviar para que el aviso del sistema
+    (GNOME pide compartir la pantalla; macOS lo pide al capturar) aparezca
+    pegado a esa acción y no interrumpa al agente a mitad de la tarea. Lanza
+    RuntimeError si el usuario cancela o el sistema no responde.
+    """
+    CapturarPantalla(Padre)
+    return True
+
+
 def CapturarPantalla(Padre=None):
     Imagen, ImageGrab = _Pil()
     Ruta = Path(tempfile.gettempdir()) / f"venus_captura_{os.getpid()}.png"

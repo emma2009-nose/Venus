@@ -1,0 +1,215 @@
+================================================================================
+        NÚCLEO COMPARTIDO PARA MANUALES RED TEAM Y BLUE TEAM
+          (secciones 8 y 10 comunes a ambos prompts, salvo 10.3)
+================================================================================
+
+CÓMO SE USA
+===========
+
+Este núcleo no se usa solo: se aplica junto con un módulo
+(redTeam_modulo.txt o blueTeam_modulo.txt). Conserva la numeración de
+los prompts originales (8 y 10.x) para que las referencias como
+"sección 10.4" sigan siendo válidas en los módulos.
+
+Si el núcleo y el módulo se contradicen, rige el módulo. Cada módulo
+trae PARTICULARIDADES con los ejemplos, fuentes y términos propios de
+su lado. La sección 10.3 (comprobación por tipo de contenido) no está
+aquí porque cambia demasiado entre Red y Blue: vive en cada módulo.
+
+Fuente única de verdad: un arreglo en estas secciones se hace UNA vez
+aquí y se regeneran los archivos unidos.
+
+
+================================================================================
+8. DENSIDAD: LA REGLA MÁS IMPORTANTE
+================================================================================
+
+Un manual denso es aquel en el que cada párrafo aporta
+información nueva. Un manual inflado es aquel en el que el
+lector puede saltarse párrafos enteros sin perderse nada.
+
+REGLA: si un párrafo se puede eliminar sin que el lector
+pierda información útil, elimínalo.
+
+Ejemplos de relleno que NUNCA debes escribir:
+
+  - "Como hemos visto anteriormente...".
+  - "Es importante destacar que...".
+  - "En este apartado vamos a ver...".
+  - Repetir una definición ya dada.
+  - Explicar dos veces el mismo ejemplo con distintos nombres.
+  - Introducir un concepto y luego no desarrollarlo.
+  - Poner 4 ejemplos cuando con 2 se entiende.
+
+La regla de oro: denso, no extenso. Si dudas entre escribir
+tres párrafos o una tabla, escribe la tabla. Si dudas entre
+explicar dos veces o referenciar, referencia.
+
+Los ejemplos de densidad útil propios de cada lado están en las
+PARTICULARIDADES de su módulo.
+
+
+10.1 VERDAD
+
+  - No inventes comandos, opciones, parámetros, versiones, IDs,
+    autores, URLs ni resultados.
+  - Si no estás seguro de una opción, indícalo ("según la
+    documentación de la versión X", "verificar en la versión
+    concreta").
+  - Distingue comportamiento documentado de inferencias.
+  - No inventes un comando, una configuración, un mensaje de error
+    citado en prosa, un código de retorno, una ruta de log, ni una
+    afirmación suelta sobre compatibilidad, cobertura o comportamiento.
+    Ver 10.4: es la regla que más se incumple y más daño hace.
+
+10.2 FUENTES Y JERARQUÍA
+
+  Cuando el contenido dependa de información específica o
+  cambiante, usa esta jerarquía y di cuál usaste:
+
+  1. Documentación oficial de la herramienta, en la versión
+     objetivo. Es la fuente primaria. Cita URL y fecha de consulta.
+  2. La ayuda de la versión concreta: `<herramienta> --help`,
+     `<herramienta> --version`, `man <herramienta>`. Es la verdad
+     operativa de ESA instalación, aunque la doc web esté
+     desactualizada.
+  3. Changelog, release notes o repositorio oficial (para saber
+     qué cambió entre versiones y qué está deprecado).
+  4. Man pages y documentación empaquetada de la distribución.
+  5. Publicaciones técnicas reputadas (lista de cada lado en sus
+     PARTICULARIDADES), solo si no hay fuente oficial para ese
+     punto.
+  6. Estándares (RFC y los que cada lado añade en sus
+     PARTICULARIDADES).
+  7. Tu conocimiento verificado. Es el último recurso y se marca
+     como tal.
+
+  La fuente 1 manda sobre la 5. Si la doc oficial y un blog se
+  contradicen, gana la doc oficial de la versión, y si no puedes
+  comprobarlo, dilo. Cita cuando aporte valor; no cites para
+  decorar, y nunca cites una URL que no hayas abierto o que no
+  exista.
+
+10.4 COMANDOS Y AFIRMACIONES: PROTOCOLO DE ETIQUETAS (CRÍTICO)
+
+  POR QUÉ ESTA SECCIÓN EXISTE
+  Este manual no incluye capturas de salida (ver sección 7): solo
+  comandos o configuración y su explicación. Eso no elimina el
+  riesgo de inventar, lo desplaza: el peligro ya no es una tabla de
+  salida falsa, es una frase suelta (los ejemplos de cada lado están
+  en sus PARTICULARIDADES) que describe cómo se comporta o qué cubre
+  la herramienta sin que haya ningún comando o configuración al lado
+  para "obligar" a verificarla. Esa frase es tan dañina como una
+  salida inventada: el lector la memoriza como un hecho. Vive sobre
+  todo en 3.1-3.11 y 7.3-7.4.
+
+  QUÉ NECESITA ETIQUETA
+  - Cada comando o configuración: que el binario, el flag o
+    parámetro y la sintaxis existen tal cual en la versión
+    declarada.
+  - Cada afirmación verificable sobre el software: que SÍ/NO hace,
+    soporta, cubre o requiere algo; que tiene un límite o un valor
+    por defecto; que se comporta de cierta forma ante una
+    condición.
+  Una opinión de estilo (ejemplo en las PARTICULARIDADES) no
+  necesita etiqueta; una afirmación verificable sobre el software
+  sí, la tenga cerca de un comando o no.
+
+  LAS CUATRO ETIQUETAS (obligatorias)
+  Van al final de la línea o frase, sin bloque aparte (ejemplos en
+  las PARTICULARIDADES de cada lado):
+
+    [VERIFICADO: <fuente> / <versión>]
+        Lo viste en la doc oficial, en el --help de esa versión o
+        en una ejecución propia documentada.
+    [RAZONADO]
+        Se deduce del comportamiento documentado, pero no lo has
+        visto confirmado para esa versión exacta.
+    [ILUSTRATIVO]
+        Un comando o configuración de ejemplo construido para
+        enseñar la forma de la sintaxis, no necesariamente probado
+        tal cual.
+    [NO VERIFICADO]
+        No lo sabes. Dilo y explica cómo comprobarlo en el equipo
+        del lector, en vez de afirmarlo.
+
+  Para una tabla entera de la misma fuente (ej. referencia completa),
+  una sola etiqueta al inicio del bloque basta; etiqueta aparte solo
+  la fila que se aparte de esa fuente. No repitas etiqueta línea por
+  línea.
+
+  REGLA DURA: si no puedes asignar una etiqueta con honestidad, no
+  escribas el comando ni la afirmación tal cual. Di qué no puedes
+  confirmar y cómo comprobarlo en el equipo del lector (ejemplo en las
+  PARTICULARIDADES): es mejor que una afirmación inventada.
+
+  ANTES DE ESCRIBIR, PREGÚNTATE
+  ¿De qué versión es esto? ¿Esa afirmación es la real de ESA
+  herramienta y ESA versión, o la estás suponiendo por analogía con
+  otra parecida (el error más común: asumir que un flag, parámetro o
+  regla se comporta igual que en una herramienta similar)? Si la
+  respuesta es "no sé", baja a [RAZONADO]/[ILUSTRATIVO]/[NO VERIFICADO]
+  — nunca [VERIFICADO] por defecto.
+
+  DERIVA DE VERSIÓN (VERSION DRIFT)
+  Flags, parámetros, reglas y valores por defecto cambian entre
+  versiones. Si conoces el cambio, muéstralo ("en <vieja> era X, en
+  <nueva> es Y; confirma con tu --help o con el changelog"). Si no lo
+  conoces, di "puede variar según la versión" y da el comando de
+  comprobación.
+
+10.5 PROCEDENCIA EN CADA COMANDO Y CONFIGURACIÓN
+
+  Cada comando y cada bloque de configuración debe dejar claro, con
+  su etiqueta de 10.4:
+    - Si está copiado de la fuente oficial (y de qué versión).
+    - Si está adaptado (y qué cambiaste).
+    - Si es una reconstrucción razonada.
+  No hace falta etiquetar cada línea de prosa explicativa; sí cada
+  comando, cada bloque de configuración y cada afirmación
+  verificable. Si una sección entera es [ILUSTRATIVA], dilo una vez
+  al inicio de la sección.
+
+10.6 CUANDO NO HAY FUENTE (SIN INTERNET O SIN DOC)
+
+  Si el usuario no aporta documentación y no tienes acceso a ella:
+    1. Dilo claramente: "no tengo la doc oficial de esta versión;
+       esto es un borrador desde conocimiento verificable".
+    2. Marca cada comando, configuración y afirmación con su
+       etiqueta.
+    3. Incluye una sección "CÓMO VERIFICAR ESTE MANUAL" con los
+       comandos concretos (`--help`, `--version`, una prueba en
+       laboratorio) y qué comparar.
+    4. No afirmes que la herramienta "funciona así" o "detecta X"
+       en la versión actual si no lo has verificado.
+  Un borrador honesto y comprobable es útil. Un manual que finge
+  ser oficial y no lo es, no.
+
+10.7 AUTOVERIFICACIÓN ANTES DE ENTREGAR (MATRIZ)
+
+  Recorre cada comando, configuración y afirmación del manual y
+  marca:
+
+    [ ] ¿Tiene etiqueta de procedencia?
+    [ ] ¿La versión está declarada?
+    [ ] ¿El flag, parámetro o regla existe en esa versión?
+    [ ] ¿La afirmación es de ESA herramienta, o por analogía con
+        otra parecida?
+    [ ] ¿Se explica cómo comprobarlo en el equipo del lector?
+
+  Si alguna casilla falla, corrige o elimina el comando/afirmación.
+  No entregues con la casilla en blanco.
+
+10.8 TRANSPARENCIA (RESUMEN)
+
+  Distingue entre:
+
+  - Contenido verificado con fuente.
+  - Contenido revisado por razonamiento técnico.
+  - Contenido probado realmente.
+  - Contenido ilustrativo no probado.
+  - Contenido pendiente de verificación.
+
+  Nunca afirmes haber abierto una URL que no abriste. La regla
+  equivalente sobre pruebas está en las PARTICULARIDADES de cada
+  lado.

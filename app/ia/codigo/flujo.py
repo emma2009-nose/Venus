@@ -14,6 +14,34 @@ Modos = ("normal", "profesor", "generacion", "venus")
 MaxContexto = 7000
 MaxArtefacto = 24_000
 
+# Cada rol hace SOLO lo suyo: P redacta, R revisa, C unifica/verifica.
+InstruccionesPaso = {
+    "BORRADOR": "Eres P: redacta el borrador completo. No te revises a ti misma/o.",
+    "REVISION_1": ("Eres R: SOLO revisas. Entrega un INFORME con los errores y las "
+                   "correcciones concretas del BORRADOR. No reescribas el borrador."),
+    "VERIFICAR_1": ("Eres C: SOLO unificas y verificas. Comprueba que cada punto de "
+                    "los informes de R sea verdad y que sus correcciones sean "
+                    "correctas. Descarta lo falso, une lo repetido y entrega la "
+                    "VERSIÓN FILTRADA de correcciones para que P las aplique. "
+                    "No redactes el texto desde cero."),
+    "APLICAR": ("Eres P: aplica al BORRADOR solo las correcciones de la VERSION_FILTRADA "
+                "y devuelve el texto completo."),
+    "REVISION_2": ("Eres R: SOLO revisas. Verifica que las aplicaciones de la "
+                   "VERSION_FILTRADA se cumplan en el BORRADOR y haz un nuevo INFORME "
+                   "con lo que no cuadre."),
+    "VERIFICAR_2": ("Eres C: SOLO unificas y verificas. Comprueba que el nuevo informe "
+                    "de R sea verdad y que las aplicaciones estén bien hechas. "
+                    "Entrega la VERSIÓN FILTRADA para que P corrija lo que no cuadre."),
+    "ENTREGAR": ("Eres P: corrige lo que aún no cuadre según la VERSION_FILTRADA y "
+                 "entrega la respuesta final al usuario."),
+    "PROFE_BASE": "Eres P: redacta la clase para el usuario.",
+    "PROFE_REVISION": ("Eres R: SOLO revisas la EXPLICACION_PROFE y entregas un "
+                       "informe de errores y correcciones."),
+    "PROFE_REVISAR": ("Eres C: SOLO unificas y verificas. Comprueba que las revisiones "
+                      "de R sean correctas y entrega la versión filtrada para P."),
+    "PROFE_ENTREGAR": "Eres P: corrige según lo verificado por C y entrega la clase.",
+}
+
 
 class ErrorConfiguracion(Exception):
     pass
@@ -136,6 +164,8 @@ class Orquestador:
     def _Cuerpo(self, Rol, Paso, Texto, Contexto, Piezas=None, Idioma=None):
         Nodo = self._Nodos[Rol]
         Partes = [f"[PASO: {Paso}]"]
+        if Paso in InstruccionesPaso:
+            Partes.append("[INSTRUCCIÓN DEL PASO]\n" + InstruccionesPaso[Paso])
         if Idioma:
             Partes.append(f"[IDIOMA: {Idioma}]")
         Partes.append("[PETICIÓN DEL USUARIO]\n" + _Recortar(Texto, 8000))
@@ -197,8 +227,24 @@ class Orquestador:
     def _Unir(Partes):
         return "\n\n".join(P for P in Partes if P and P.strip())
 
+    def _Informe(self, Revision):
+        """Une los informes de R1/R2 (se usa si C no pudo verificarlos)."""
+        return self._Unir(
+            f"[INFORME {Rol}]\n{Revision[Rol]}"
+            for Rol in ("R1", "R2") if (Revision.get(Rol) or "").strip())
+
     def _ModoGeneracion(self, Texto, Contexto):
-        """Generación/manuales: P -> R -> C -> P -> R -> C -> P."""
+        """Generación/manuales: P -> R -> C -> P -> R -> C -> P -> user.
+
+        1. P redacta.
+        2. R revisa y hace un informe.
+        3. C verifica que el informe sea verdad y que las correcciones de R
+           estén bien, y pasa la versión filtrada a P.
+        4. P aplica la versión filtrada.
+        5. R verifica que las aplicaciones se cumplan (nuevo informe).
+        6. C verifica ese informe y pasa la versión filtrada a P.
+        7. P corrige lo que no cuadre y entrega al usuario.
+        """
         self._Avisar("Venus · redactando el borrador…")
         Borrador = self._Llamar(
             "P", "BORRADOR", self._Cuerpo("P", "BORRADOR", Texto, Contexto))
@@ -213,63 +259,61 @@ class Orquestador:
             ("R1", "R2"), "REVISION_1", Texto, Contexto,
             [("BORRADOR", Borrador)])
 
-        self._Avisar("Amy · aplicando la primera revisión…")
-        Borrador2 = self._Llamar(
-            "C", "APLICAR",
-            self._Cuerpo("C", "APLICAR", Texto, Contexto, [
+        self._Avisar("Amy · verificando los informes de revisión…")
+        Filtrada1 = self._Llamar(
+            "C", "VERIFICAR_1",
+            self._Cuerpo("C", "VERIFICAR_1", Texto, Contexto, [
                 ("BORRADOR", Borrador),
                 ("REVISION_R1", Revision1.get("R1", "")),
                 ("REVISION_R2", Revision1.get("R2", "")),
             ]))
-        if not Borrador2:
-            Borrador2 = Borrador
+        if not Filtrada1:
+            Filtrada1 = self._Informe(Revision1)
 
         if config.Revisiones < 2:
-            self._Avisar("Venus · preparando la respuesta final…")
+            self._Avisar("Venus · aplicando las correcciones y entregando…")
             Final = self._Llamar(
                 "P", "ENTREGAR",
                 self._Cuerpo("P", "ENTREGAR", Texto, Contexto, [
-                    ("BORRADOR_FINAL", Borrador2),
-                    ("REVISION_R1", Revision1.get("R1", "")),
-                    ("REVISION_R2", Revision1.get("R2", "")),
+                    ("BORRADOR", Borrador),
+                    ("VERSION_FILTRADA", Filtrada1),
                 ]))
-            return Final or Borrador2
+            return Final or Borrador
 
-        self._Avisar("Venus · unificando el texto…")
-        Unificado = self._Llamar(
-            "P", "UNIFICAR",
-            self._Cuerpo("P", "UNIFICAR", Texto, Contexto, [
-                ("BORRADOR_APLICADO", Borrador2),
-                ("REVISION_R1", Revision1.get("R1", "")),
-                ("REVISION_R2", Revision1.get("R2", "")),
+        self._Avisar("Venus · aplicando la versión filtrada…")
+        Aplicado = self._Llamar(
+            "P", "APLICAR",
+            self._Cuerpo("P", "APLICAR", Texto, Contexto, [
+                ("BORRADOR", Borrador),
+                ("VERSION_FILTRADA", Filtrada1),
             ]))
-        if not Unificado:
-            Unificado = Borrador2
+        if not Aplicado:
+            Aplicado = Borrador
 
         Revision2 = self._Paralelo(
             ("R1", "R2"), "REVISION_2", Texto, Contexto,
-            [("BORRADOR", Unificado)])
+            [("BORRADOR", Aplicado), ("VERSION_FILTRADA", Filtrada1)])
 
-        self._Avisar("Amy · aplicando la segunda revisión…")
-        Borrador3 = self._Llamar(
-            "C", "APLICAR_2",
-            self._Cuerpo("C", "APLICAR_2", Texto, Contexto, [
-                ("BORRADOR", Unificado),
+        self._Avisar("Amy · verificando la segunda revisión…")
+        Filtrada2 = self._Llamar(
+            "C", "VERIFICAR_2",
+            self._Cuerpo("C", "VERIFICAR_2", Texto, Contexto, [
+                ("BORRADOR", Aplicado),
+                ("VERSION_FILTRADA", Filtrada1),
                 ("REVISION_R1", Revision2.get("R1", "")),
                 ("REVISION_R2", Revision2.get("R2", "")),
             ]))
-        if not Borrador3:
-            Borrador3 = Unificado
+        if not Filtrada2:
+            Filtrada2 = self._Informe(Revision2)
 
-        self._Avisar("Venus · preparando la respuesta final…")
+        self._Avisar("Venus · corrigiendo y entregando…")
         Final = self._Llamar(
             "P", "ENTREGAR",
             self._Cuerpo("P", "ENTREGAR", Texto, Contexto, [
-                ("BORRADOR_FINAL", Borrador3),
-                ("REVISION_R1", Revision2.get("R1", "")),
-                ("REVISION_R2", Revision2.get("R2", "")),
+                ("BORRADOR", Aplicado),
+                ("VERSION_FILTRADA", Filtrada2),
             ]))
-        return Final or Borrador3
+        return Final or Aplicado
 
     def _ModoNormal(self, Texto, Contexto):
         """Normal: solo contesta P, en una sola llamada. Con Inglés, en inglés."""
