@@ -12,9 +12,20 @@ from .dialogs import PedirTextoDialogo
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
 
-PROMPT = """Eres Venus. Revisa este texto que el usuario copió a mano.
-Busca errores de copia, ortografía, palabras cambiadas, saltos o fragmentos
-que no tengan sentido. No inventes errores.
+PROMPT = """Eres Venus (P), la revisora. Revisa el texto sin inventar nada.
+
+Aplica criterios reales de revisión:
+- De 4.txt: no afirmes sin verificar, no simules, valida cada hallazgo y no
+  inventes APIs, nombres, cifras ni datos.
+- De buscar2.txt: no inventes fuentes, citas ni hechos; si no hay evidencia,
+  dilo y no lo reportes como error.
+- Solo reporta un error si puedes mostrar el fragmento exacto que aparece en
+  el texto. Si el fragmento no existe, no es un error.
+- No confundas palabras parecidas ni corrijas por sonido.
+- No marques como error una palabra válida, un nombre propio, un término
+  técnico o una cifra que tenga sentido en contexto.
+- Si no hay errores demostrables, devuelve la lista vacía.
+- No cambies el sentido del texto ni propongas reescrituras completas.
 
 Devuelve SOLO JSON:
 {"errores":[{"linea":1,"texto":"fragmento exacto","sugerencia":"cómo debería ser","explicacion":"qué está mal"}],"resumen":"..."}
@@ -378,7 +389,7 @@ class VentanaNotasProfesor:
 
     def _RevisarEnHilo(self, Texto):
         try:
-            Proveedor = next((P for P in CargarTodas()
+            Proveedor = next((P for P in CargarTodas(ParaUso=True)
                               if P.Rol == "P" and P.Lista()), None)
             if Proveedor is None:
                 raise RuntimeError("Falta Venus (P) configurada.")
@@ -414,29 +425,42 @@ class VentanaNotasProfesor:
             messagebox.showinfo("Cuaderno", Salida.strip()[:2000],
                                 parent=self.Ventana)
             return
-        if not Errores:
-            messagebox.showinfo("Cuaderno", "No encontré errores claros.",
-                                parent=self.Ventana)
-            return
-        Lineas = []
+        TextoActual = self.Texto.get("1.0", "end-1c")
+        LineasTexto = TextoActual.splitlines()
+        Vistos = set()
+        Validos = []
         for Error in Errores:
             if not isinstance(Error, dict):
                 continue
-            try:
-                Linea = int(Error.get("linea", 0))
-            except (TypeError, ValueError):
-                Linea = 0
-            try:
-                TotalLineas = int(self.Texto.index("end-1c").split(".")[0])
-            except (tk.TclError, ValueError):
-                TotalLineas = 1
-            if Linea > 0:
-                Linea = max(1, min(TotalLineas, Linea))
-                self.Texto.tag_add("error", f"{Linea}.0", f"{Linea}.end")
+            Fragmento = str(Error.get("texto", "")).strip()
+            Sugerencia = str(Error.get("sugerencia", "")).strip()
+            if not Fragmento or not Sugerencia:
+                continue
+            # El fragmento debe existir de verdad en el texto.
+            Ubicacion = TextoActual.find(Fragmento)
+            if Ubicacion < 0:
+                continue
+            LineaReal = TextoActual.count("\n", 0, Ubicacion) + 1
+            LineaTexto = LineasTexto[LineaReal - 1] if LineasTexto else ""
+            if Fragmento not in LineaTexto:
+                continue
+            Clave = (Fragmento, Sugerencia)
+            if Clave in Vistos:
+                continue
+            Vistos.add(Clave)
+            Validos.append((LineaReal, Fragmento, Sugerencia,
+                            str(Error.get("explicacion", "")).strip()))
+        if not Validos:
+            messagebox.showinfo("Cuaderno", "No encontré errores demostrables.",
+                                parent=self.Ventana)
+            return
+        Lineas = []
+        for Linea, Fragmento, Sugerencia, Explicacion in Validos:
+            self.Texto.tag_add("error", f"{Linea}.0", f"{Linea}.end")
             Lineas.append(
-                f"Línea {Linea or '?'}: {Error.get('texto', '')}\n"
-                f"  → {Error.get('sugerencia', '')}\n"
-                f"  {Error.get('explicacion', '')}"
+                f"Línea {Linea}: {Fragmento}\n"
+                f"  → {Sugerencia}\n"
+                f"  {Explicacion}"
             )
         self._MostrarResultados(Lineas)
 

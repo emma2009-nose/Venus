@@ -31,11 +31,21 @@ Roles = {
     5: {
         "clave": "P2",
         "nombre": "Venus 2",
-        "descripcion": "Respaldo de Venus (no aparece en el mapa)",
+        "descripcion": "IA adicional 2 (no aparece en el mapa)",
+    },
+    6: {
+        "clave": "P3",
+        "nombre": "Venus 3",
+        "descripcion": "IA adicional 3 (no aparece en el mapa)",
+    },
+    7: {
+        "clave": "P4",
+        "nombre": "Venus 4",
+        "descripcion": "IA adicional 4 (no aparece en el mapa)",
     },
 }
 
-Ids = (1, 2, 3, 4, 5)
+Ids = (1, 2, 3, 4, 5, 6, 7)
 IdsObligatorios = (1, 2, 4)
 MaximoCuaderno = 200_000
 Leeme = """CARPETAS DE LAS 4 IAs
@@ -47,7 +57,9 @@ Cada IA de Venus tiene su carpeta, sus prompts y su cuaderno:
   2/  R1  Lost (Revisora 1)
   3/  R2  Vape (Revisora 2; OPCIONAL: si no la configuras, revisa solo Lost)
   4/  P   Venus (Principal; la que te responde)
-  5/  P2  Venus 2 (respaldo opcional; no aparece en el mapa)
+  5/  P2  Venus 2 (IA adicional 2; no aparece en el mapa)
+  6/  P3  Venus 3 (IA adicional 3; no aparece en el mapa)
+  7/  P4  Venus 4 (IA adicional 4; no aparece en el mapa)
 
 Dentro de cada carpeta:
 
@@ -157,6 +169,7 @@ class Proveedor:
     Id: int
     Rol: str
     Nombre: str
+    Alias: str = ""
     BaseUrl: str = ""
     ApiKey: str = ""
     Modelo: str = ""
@@ -178,6 +191,7 @@ def _Defecto(IdIA):
     Rol = Roles[IdIA]
     return {
         "rol": Rol["clave"],
+        "alias": "",
         "base_url": "",
         "api_key": "",
         "modelo": "",
@@ -264,6 +278,8 @@ ModelosOllama = {
     3: "",
     4: "deepseek-r1:8b",
     5: "",
+    6: "",
+    7: "",
 }
 
 
@@ -289,6 +305,7 @@ def _ConfigAOllama(Modelo):
 
 def _JsonDeProveedor(Proveedor):
     return {
+        "alias": Proveedor.Alias,
         "base_url": Proveedor.BaseUrl,
         "api_key": Proveedor.ApiKey,
         "modelo": Proveedor.Modelo,
@@ -325,6 +342,7 @@ def _ProveedorDesdeDict(IdIA, Datos):
         Id=IdIA,
         Rol=Rol["clave"],
         Nombre=Rol["nombre"],
+        Alias=str(Datos.get("alias", "")).strip(),
         BaseUrl=str(Datos.get("base_url", "")).strip(),
         ApiKey=str(Datos.get("api_key", "")).strip(),
         Modelo=str(Datos.get("modelo", "")).strip(),
@@ -530,7 +548,7 @@ def LeerConfig(IdIA):
 
 
 def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
-                  BaseUrlRespaldo=None, ApiKeyRespaldo=None,
+                  Alias=None, BaseUrlRespaldo=None, ApiKeyRespaldo=None,
                   ModeloRespaldo=None, Habilitada=None, MaxTokens=None,
                   Razonamiento=None, Tipo=None, Modo=None):
     """Guarda la config en el modo activo. api_key=None conserva la clave."""
@@ -543,6 +561,7 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
     Ias = Perfil.get("ias") if isinstance(Perfil.get("ias"), dict) else {}
     Actual = _ProveedorDesdeDict(IdIA, Ias.get(str(IdIA), {}))
     Datos = _Defecto(IdIA)
+    Datos["alias"] = Actual.Alias if Alias is None else str(Alias).strip()
     Datos["base_url"] = Actual.BaseUrl if BaseUrl is None else str(BaseUrl).strip()
     Datos["api_key"] = Actual.ApiKey if ApiKey is None else str(ApiKey).strip()
     Datos["modelo"] = Actual.Modelo if Modelo is None else str(Modelo).strip()
@@ -567,6 +586,7 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
     if Datos["modo"] not in ("auto", "alto", "medio", "bajo"):
         Datos["modo"] = "auto"
     Ias[str(IdIA)] = {
+        "alias": Datos["alias"],
         "base_url": Datos["base_url"],
         "api_key": Datos["api_key"],
         "modelo": Datos["modelo"],
@@ -589,26 +609,39 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
     return Ias[str(IdIA)]
 
 
+Extras = (5, 6, 7)
+
+
 def CargarTodas(ParaUso=False):
     Lista = [LeerConfig(IdIA) for IdIA in Ids]
     if not ParaUso:
         return Lista
+    Principal = next((P for P in Lista if P.Rol == "P"), None)
+    if Principal is None:
+        return [P for P in Lista if P.Id not in Extras]
     try:
         from venus.database import BaseDatos
-        Usar = BaseDatos().LeerAjuste("modelo_respaldo") == "1"
+        DB = BaseDatos()
+        Activa = (DB.LeerAjuste("ia_activa") or "").strip()
+        if not Activa and DB.LeerAjuste("modelo_respaldo") == "1":
+            Activa = "5"
     except Exception:
-        Usar = False
-    if not Usar:
-        return [P for P in Lista if P.Id != 5]
-    Principal = next((P for P in Lista if P.Rol == "P"), None)
-    Respaldo = next((P for P in Lista if P.Rol == "P2" and P.Lista()), None)
-    if Principal is None or Respaldo is None:
-        return [P for P in Lista if P.Id != 5]
-    from dataclasses import replace
-    Efectivo = replace(
-        Respaldo, Id=Principal.Id, Rol="P", Nombre=Principal.Nombre)
-    return [Efectivo if P.Id == Principal.Id else P
-            for P in Lista if P.Id != 5]
+        Activa = ""
+    try:
+        IdActiva = int(Activa) if Activa else Principal.Id
+    except ValueError:
+        IdActiva = Principal.Id
+    if IdActiva in Extras:
+        Extra = next((P for P in Lista
+                      if P.Id == IdActiva and P.Lista()), None)
+        if Extra is not None:
+            from dataclasses import replace
+            Efectivo = replace(
+                Extra, Id=Principal.Id, Rol="P",
+                Nombre=(Extra.Alias or Principal.Nombre))
+            return [Efectivo if P.Id == Principal.Id else P
+                    for P in Lista if P.Id not in Extras]
+    return [P for P in Lista if P.Id not in Extras]
 
 
 def Faltantes(Obligatorias=None):

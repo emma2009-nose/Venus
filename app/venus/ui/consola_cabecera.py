@@ -290,7 +290,8 @@ class CompositorConsola(tk.Canvas):
                  GeneracionActiva=False, AlRespaldo=None,
                  RespaldoActivo=False, RespaldoDisponible=False,
                  AlResumir=None, AlExplicar=None,
-                 AlRazonamiento=None, RazonamientoActivo=False):
+                 AlRazonamiento=None, RazonamientoActivo=False,
+                 EtiquetaIA=None):
         self.paleta = tokens.Paleta()
         Fondo = self.paleta["fondo"]
         super().__init__(Master, height=128, bg=Fondo, highlightthickness=0, bd=0)
@@ -314,6 +315,7 @@ class CompositorConsola(tk.Canvas):
         self.AlExplicar = AlExplicar
         self.AlRazonamiento = AlRazonamiento
         self.RazonamientoActivo = bool(RazonamientoActivo)
+        self.EtiquetaIA = EtiquetaIA
         self.TerminalActiva = bool(Terminal)
         self.Habilitado = True
         self.Generando = False
@@ -402,6 +404,12 @@ class CompositorConsola(tk.Canvas):
         return "break"
 
     def respaldo(self, Activo, Disponible):
+        self.RespaldoActivo = bool(Activo)
+        self.RespaldoDisponible = bool(Disponible)
+        self.redibujar()
+
+    def etiqueta_ia(self, Etiqueta, Activo, Disponible):
+        self.EtiquetaIA = Etiqueta
         self.RespaldoActivo = bool(Activo)
         self.RespaldoDisponible = bool(Disponible)
         self.redibujar()
@@ -582,9 +590,11 @@ class CompositorConsola(tk.Canvas):
             Pal["oro"] if self.RespaldoActivo else Pal["superficie"],
             ColorResp if self.RespaldoDisponible else Pal["borde"], 1,
             ("comp", "comp:respaldo"))
-        EtiquetaResp = ("IA 2" if self.RespaldoActivo
-                        else ("IA 1" if self.RespaldoDisponible
-                              else "sin IA 2"))
+        EtiquetaResp = (self.EtiquetaIA or
+                        ("IA 2" if self.RespaldoActivo
+                         else ("IA 1" if self.RespaldoDisponible
+                               else "IA 1")))
+        EtiquetaResp += "  ▾"
         self.create_text(
             720, 89, text=EtiquetaResp,
             fill=Pal["oscuro"] if self.RespaldoActivo else ColorResp,

@@ -85,6 +85,9 @@ class VentanaMemoriza:
         self.AtajosTerminal = {}
         self.RespaldoActivo = False
         self.RespaldoDisponible = False
+        self.IAactiva = 4
+        self.IAsExtra = []
+        self._MenuIA = None
         self._CapturasIniciales = 0
         self._CapturaAutorizada = False
         self._ManualesAuto = {}
@@ -137,11 +140,24 @@ class VentanaMemoriza:
             Datos = json.loads(
                 self.BaseDatos.LeerAjuste("atajos_terminal") or "{}")
             self.AtajosTerminal = Datos if isinstance(Datos, dict) else {}
-            self.RespaldoActivo = (
-                self.BaseDatos.LeerAjuste("modelo_respaldo") == "1")
-            P2 = next((X for X in CargarTodas()
-                       if X.Rol == "P2" and X.Lista()), None)
-            self.RespaldoDisponible = bool(P2)
+            self.IAsExtra = [X for X in CargarTodas()
+                             if X.Id in (5, 6, 7)]
+            self.RespaldoDisponible = any(X.Lista() for X in self.IAsExtra)
+            Activa = (self.BaseDatos.LeerAjuste("ia_activa") or "").strip()
+            if not Activa and self.BaseDatos.LeerAjuste("modelo_respaldo") == "1":
+                Activa = "5"
+            try:
+                self.IAactiva = int(Activa) if Activa else 4
+            except ValueError:
+                self.IAactiva = 4
+            if self.IAactiva not in (4, 5, 6, 7):
+                self.IAactiva = 4
+            if self.IAactiva != 4:
+                Extra = next((X for X in self.IAsExtra
+                              if X.Id == self.IAactiva and X.Lista()), None)
+                if Extra is None:
+                    self.IAactiva = 4
+            self.RespaldoActivo = (self.IAactiva != 4)
         except Exception:
             logging.exception("No se pudieron leer las preferencias del chat")
         Controlador.InternetActiva = self.InternetActiva
@@ -179,9 +195,10 @@ class VentanaMemoriza:
             AlInternet=self._AlternarInternet, Internet=self.InternetActiva,
             AlRazonamiento=self._AlternarRazonamiento,
             RazonamientoActivo=self.MostrarRazonamiento,
-            AlRespaldo=self._AlternarRespaldo,
+            AlRespaldo=self._AbrirMenuIA,
             RespaldoActivo=self.RespaldoActivo,
             RespaldoDisponible=self.RespaldoDisponible,
+            EtiquetaIA=f"IA {self._NumeroIA(self.IAactiva)}",
             AlResumir=self._UsarResumir,
             AlExplicar=self._UsarExplicar,
             AlNotas=self._AbrirNotasProfesor,
@@ -282,12 +299,17 @@ class VentanaMemoriza:
     def ConfigCambiada(self):
         """La configuración de APIs/modelos/modo cambió: se relee al enviar."""
         try:
-            P2 = next((X for X in CargarTodas()
-                       if X.Rol == "P2" and X.Lista()), None)
-            self.RespaldoDisponible = bool(P2)
-            if getattr(self, "Compositor", None) is not None:
-                self.Compositor.respaldo(
-                    self.RespaldoActivo, self.RespaldoDisponible)
+            self.IAsExtra = [X for X in CargarTodas()
+                             if X.Id in (5, 6, 7)]
+            self.RespaldoDisponible = any(X.Lista() for X in self.IAsExtra)
+            if self.IAactiva != 4:
+                Extra = next((X for X in self.IAsExtra
+                              if X.Id == self.IAactiva and X.Lista()), None)
+                if Extra is None:
+                    self.IAactiva = 4
+                    self.RespaldoActivo = False
+                    self.BaseDatos.GuardarAjuste("ia_activa", "4")
+            self._ActualizarEtiquetaIA()
         except Exception:
             pass
         self._AsegurarModo()
@@ -335,7 +357,7 @@ class VentanaMemoriza:
             Filas.append(("accion", "Capturar pantalla(s)",
                           True, False, self._CapturarSerie))
         # IA 2 (respaldo) se puede editar desde cualquier modo.
-        Filas.append(("accion", "Configurar IA 2",
+        Filas.append(("accion", "Configurar IAs adicionales",
                       True, False, self._ConfigurarRespaldo))
         Filas.append(("sep",))
         Filas.append(("accion", "Historial", True, False,
@@ -544,25 +566,148 @@ class VentanaMemoriza:
             "con todas ellas para responder.")
         self.Enviar()
 
+    @staticmethod
+    def _NumeroIA(Id):
+        return 1 if Id == 4 else Id - 3
+
+    def _EtiquetaIA(self):
+        return f"IA {self._NumeroIA(self.IAactiva)}"
+
     def _ConfigurarRespaldo(self):
+        self._ConfigurarExtra(5)
+
+    def _ConfigurarExtra(self, Id):
         from .config_ias import VentanaConfigIA
         VentanaConfigIA(
             self.VentanaMemoriza, self.BaseDatos,
-            AlGuardar=self.ConfigCambiada, Obligatoria=False, SoloId=5)
+            AlGuardar=self.ConfigCambiada, Obligatoria=False, SoloId=Id)
 
-    def _AlternarRespaldo(self):
-        if not self.RespaldoDisponible:
-            self._ConfigurarRespaldo()
+    def _ElegirIA(self, Id):
+        if Id not in (4, 5, 6, 7):
             return
-        self.RespaldoActivo = not self.RespaldoActivo
+        if Id != 4:
+            Extra = next((X for X in CargarTodas()
+                          if X.Id == Id and X.Lista()), None)
+            if Extra is None:
+                self._ConfigurarExtra(Id)
+                return
+        self.IAactiva = Id
+        self.RespaldoActivo = (Id != 4)
         try:
+            self.BaseDatos.GuardarAjuste("ia_activa", str(Id))
             self.BaseDatos.GuardarAjuste(
-                "modelo_respaldo", "1" if self.RespaldoActivo else "0")
+                "modelo_respaldo", "0" if Id == 4 else "1")
         except Exception:
-            logging.exception("No se pudo guardar el modelo de respaldo")
+            logging.exception("No se pudo guardar la IA activa")
+        self._ActualizarEtiquetaIA()
+
+    def _ActualizarEtiquetaIA(self):
         if getattr(self, "Compositor", None) is not None:
-            self.Compositor.respaldo(
-                self.RespaldoActivo, self.RespaldoDisponible)
+            self.Compositor.etiqueta_ia(
+                self._EtiquetaIA(), self.RespaldoActivo,
+                self.RespaldoDisponible)
+
+    def _AbrirMenuIA(self):
+        if self._MenuIA is not None and self._MenuIA.winfo_exists():
+            self._CerrarMenuIA()
+            return
+        Pal = tokens.Paleta()
+        C = tk.Canvas(
+            self.VentanaMemoriza, bg=Pal["superficie"],
+            highlightthickness=1, highlightbackground=Pal["borde"], bd=0)
+        self._MenuIA = C
+        Proveedores = {P.Id: P for P in CargarTodas()}
+        Filas = []
+        for Id in (4, 5, 6, 7):
+            P = Proveedores.get(Id)
+            Numero = self._NumeroIA(Id)
+            if Id == 4:
+                Nombre = (P.Alias or P.Nombre) if P is not None else "Venus"
+                Filas.append((f"IA 1 · {Nombre}", self.IAactiva == 4,
+                              lambda: self._ElegirIA(4)))
+            elif P is not None and P.Lista():
+                Nombre = P.Alias or P.Nombre
+                Filas.append((f"IA {Numero} · {Nombre}", self.IAactiva == Id,
+                              lambda I=Id: self._ElegirIA(I)))
+            else:
+                Filas.append((f"IA {Numero} · configurar…", self.IAactiva == Id,
+                              lambda I=Id: self._ConfigurarExtra(I)))
+        Filas.append(None)
+        for Id in (5, 6, 7):
+            Filas.append((f"Configurar y renombrar IA {self._NumeroIA(Id)}…",
+                          False, lambda I=Id: self._ConfigurarExtra(I)))
+        Ancho = 330
+        Alto = 12 + sum(9 if F is None else 32 for F in Filas) + 12
+        try:
+            X = self.Compositor.winfo_x() + 660
+            Y = self.Compositor.winfo_y() + 64 - Alto
+            X = max(8, min(X, self.VentanaMemoriza.winfo_width() - Ancho - 8))
+            Y = max(8, Y)
+        except tk.TclError:
+            X, Y = 100, 400
+        C.place(x=X, y=Y, width=Ancho, height=Alto)
+        C.tk.call("raise", C._w)
+        rect_redondeado(C, 0, 0, Ancho, Alto, 9, Pal["superficie"],
+                        Pal["borde"], 1)
+        YFila = 12
+        for Indice, Fila in enumerate(Filas):
+            if Fila is None:
+                linea(C, 14, YFila + 4, Ancho - 14, YFila + 4, Pal["borde"])
+                YFila += 9
+                continue
+            Etiqueta, Marcado, Comando = Fila
+            Tag = f"iamenu:{Indice}"
+            C.create_rectangle(4, YFila, Ancho - 4, YFila + 28,
+                               fill=Pal["superficie"], outline="", tags=(Tag,))
+            C.create_text(16, YFila + 14, anchor="w", text=Etiqueta,
+                          fill=Pal["oro"] if Marcado else Pal["texto"],
+                          font=tokens.Fuente("pequeno"), tags=(Tag,))
+            if Marcado:
+                C.create_text(Ancho - 18, YFila + 14, anchor="e", text="✓",
+                              fill=Pal["oro"], font=tokens.Fuente("pequeno"),
+                              tags=(Tag,))
+            C.tag_bind(Tag, "<Button-1>",
+                       lambda E, Co=Comando: self._EjecutarMenuIA(Co))
+            C.tag_bind(Tag, "<Enter>",
+                       lambda E, T=Tag: self._HoverMenuIA(T, True))
+            C.tag_bind(Tag, "<Leave>",
+                       lambda E, T=Tag: self._HoverMenuIA(T, False))
+            YFila += 32
+        C.bind("<Escape>", lambda E: self._CerrarMenuIA())
+        C.focus_set()
+        self.VentanaMemoriza.bind(
+            "<Button-1>", self._ClicFueraMenuIA, add="+")
+
+    def _EjecutarMenuIA(self, Comando):
+        self._CerrarMenuIA()
+        Comando()
+        return "break"
+
+    def _HoverMenuIA(self, Tag, Activo):
+        if self._MenuIA is None:
+            return
+        Pal = tokens.Paleta()
+        for Item in self._MenuIA.find_withtag(Tag):
+            if self._MenuIA.type(Item) == "rectangle":
+                self._MenuIA.itemconfigure(
+                    Item, fill=Pal["borde"] if Activo else Pal["superficie"])
+        self._MenuIA.configure(cursor="hand2" if Activo else "")
+
+    def _ClicFueraMenuIA(self, Evento=None):
+        if self._MenuIA is None:
+            return
+        Widget = getattr(Evento, "widget", None)
+        if Widget is self._MenuIA or Widget is self.Compositor:
+            return
+        self._CerrarMenuIA()
+
+    def _CerrarMenuIA(self):
+        if self._MenuIA is not None:
+            try:
+                self._MenuIA.destroy()
+            except tk.TclError:
+                pass
+            self._MenuIA = None
 
     def _AlternarRazonamiento(self):
         self.MostrarRazonamiento = not self.MostrarRazonamiento

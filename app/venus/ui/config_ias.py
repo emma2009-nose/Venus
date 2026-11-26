@@ -135,12 +135,14 @@ class VentanaConfigIA:
         self._Editor = None
         self.PerfilActual = LeerPerfilActivo()
         self._PerfilVar = None
+        self._VarAlias = None
         self._EtiquetasPerfil = {}
         self._EtiquetaPorNombre = {}
 
         self.VentanaConfig = tk.Toplevel(VentanaPadre)
         self.VentanaConfig.title(
-            "Venus 2 · IA de respaldo" if SoloId else "Venus · IAs")
+            (f"{Roles[SoloId]['nombre']} · IA adicional"
+             if SoloId else "Venus · IAs"))
         self.VentanaConfig.resizable(False, False)
         self.VentanaConfig.configure(bg=Fondo)
         # Con grab_set, si la ventana se quedara detrás del padre, la app
@@ -191,6 +193,21 @@ class VentanaConfigIA:
             wraplength=940, justify=tk.LEFT,
         ).pack(pady=(2, 8))
 
+        if self.SoloId:
+            FilaAlias = tk.Frame(self.VentanaConfig, bg=Fondo)
+            FilaAlias.pack(pady=(0, 6))
+            tk.Label(
+                FilaAlias, text="Nombre visible:", font=(FuenteLectura, 9, "bold"),
+                fg=ColorTexto, bg=Fondo,
+            ).pack(side=tk.LEFT, padx=(0, 8))
+            self._VarAlias = tk.StringVar(
+                master=self.VentanaConfig,
+                value=Roles[self.SoloId]["nombre"])
+            tk.Entry(
+                FilaAlias, textvariable=self._VarAlias,
+                font=(FuenteMono, 9), width=28,
+            ).pack(side=tk.LEFT)
+
         if not self.SoloId:
             self._MarcoPerfiles = tk.Frame(self.VentanaConfig, bg=Fondo)
             self._MarcoPerfiles.pack(pady=(0, 6))
@@ -237,6 +254,23 @@ class VentanaConfigIA:
         Pie = tk.Frame(self.VentanaConfig, bg=Fondo)
         Pie.pack(padx=14, pady=(2, 10), fill=tk.X)
 
+        if self.SoloId:
+            FilaIAs = tk.Frame(Pie, bg=Fondo)
+            FilaIAs.pack(fill=tk.X, pady=(0, 6))
+            tk.Label(
+                FilaIAs, text="IAs de Venus:", font=(FuenteLectura, 9, "bold"),
+                fg=ColorTexto, bg=Fondo,
+            ).pack(side=tk.LEFT, padx=(0, 8))
+            Proveedores = {P.Id: P for P in CargarTodas()}
+            for Id in (4, 5, 6, 7):
+                Proveedor = Proveedores.get(Id)
+                Nombre = ((Proveedor.Alias or Proveedor.Nombre)
+                          if Proveedor is not None else f"IA {Id - 3 if Id > 4 else 1}")
+                self._Boton(
+                    FilaIAs, f"IA {self._NumeroIA(Id)} · {Nombre}",
+                    lambda I=Id: self._CambiarIAConfig(I), Compacto=True,
+                ).pack(side=tk.LEFT, padx=3)
+
         Fila1 = tk.Frame(Pie, bg=Fondo)
         Fila1.pack(fill=tk.X, pady=(0, 6))
         self._Boton(Fila1, "Guardar y entrar" if self.Obligatoria else "Guardar",
@@ -271,6 +305,21 @@ class VentanaConfigIA:
             font=(FuenteLectura, 8), fg=Apagado, bg=Fondo,
         ).pack(side=tk.RIGHT)
 
+    @staticmethod
+    def _NumeroIA(Id):
+        return 1 if Id == 4 else Id - 3
+
+    def _CambiarIAConfig(self, Id):
+        if Id == self.SoloId:
+            return
+        self._GuardarPerfilActual()
+        Padre = self.VentanaPadre
+        AlGuardar = self.AlGuardar
+        self.VentanaConfig.destroy()
+        VentanaConfigIA(
+            Padre, self.BaseDatos, AlGuardar=AlGuardar,
+            Obligatoria=False, SoloId=Id)
+
     def _CambiarNivel(self):
         Nivel = self.NivelVar.get()
         if Nivel not in ("alto", "medio", "bajo"):
@@ -286,7 +335,7 @@ class VentanaConfigIA:
                            highlightbackground=Borde, highlightthickness=1)
 
         Titulo = f'[{Rol["clave"]}]  {Rol["nombre"]}'
-        if IdIA in (3, 5):
+        if IdIA in (3, 5, 6, 7):
             Titulo += " · opcional"
         tk.Label(
             Tarjeta, text=Titulo,
@@ -397,6 +446,9 @@ class VentanaConfigIA:
             if Proveedor.Id not in self._Campos:
                 continue
             Campos = self._Campos[Proveedor.Id]
+            if self.SoloId == Proveedor.Id and self._VarAlias is not None:
+                self._VarAlias.set(
+                    Proveedor.Alias or Roles[Proveedor.Id]["nombre"])
             for Clave, Valor in (
                 ("base", Proveedor.BaseUrl),
                 ("clave", Proveedor.ApiKey),
@@ -508,6 +560,8 @@ class VentanaConfigIA:
                 BaseUrl=Campos["base"].get().strip(),
                 ApiKey=Campos["clave"].get().strip(),
                 Modelo=Campos["modelo"].get().strip(),
+                Alias=(self._VarAlias.get().strip()
+                       if self.SoloId and self._VarAlias is not None else None),
                 Razonamiento=("off" if self._Razonamiento[IdIA].get() else "auto"),
                 Tipo=("local" if self._Modo[IdIA].get() == "local" else "api"),
                 Modo=self._Nivel[IdIA].get(),
