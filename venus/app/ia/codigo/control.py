@@ -26,7 +26,7 @@ UI_DEV_CREATE = 0x5501
 UI_SET_EVBIT = 0x40045564
 UI_SET_KEYBIT = 0x40045565
 UI_SET_RELBIT = 0x40045566
-UI_SET_PROPBIT = 0x40045566
+UI_SET_PROPBIT = 0x4004556E
 INPUT_PROP_POINTER = 0
 BTN_LEFT, BTN_RIGHT, BTN_MIDDLE = 0x110, 0x111, 0x112
 KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_LEFTALT, KEY_LEFTMETA = 42, 29, 56, 125
@@ -51,6 +51,9 @@ except Exception:
     _X11 = None
 
 _ES_WINDOWS = os.name == "nt"
+_ES_WAYLAND = (not _ES_WINDOWS and (
+    os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
+    or bool(os.environ.get("WAYLAND_DISPLAY"))))
 
 # En Windows el ratón/teclado se inyectan con la API de user32 (SendInput,
 # SetCursorPos, mouse_event). En Linux se sigue usando uinput/X11 más abajo.
@@ -237,21 +240,21 @@ class Dispositivo:
             _User32.SetCursorPos(X, Y)
             self.X, self.Y = X, Y
             return
-        for _Intento in range(80):
+        for _Intento in range(160):
             ActualX, ActualY = self.Posicion()
             DeltaX = X - ActualX
             DeltaY = Y - ActualY
             if abs(DeltaX) <= 2 and abs(DeltaY) <= 2:
                 break
-            PasoX = max(-24, min(24, int(DeltaX * 0.55)))
-            PasoY = max(-24, min(24, int(DeltaY * 0.55)))
+            PasoX = max(-48, min(48, int(DeltaX * 0.55)))
+            PasoY = max(-48, min(48, int(DeltaY * 0.55)))
             if PasoX == 0 and DeltaX != 0:
                 PasoX = 1 if DeltaX > 0 else -1
             if PasoY == 0 and DeltaY != 0:
                 PasoY = 1 if DeltaY > 0 else -1
             self.Evento(EV_REL, REL_X, PasoX)
             self.Evento(EV_REL, REL_Y, PasoY)
-            time.sleep(0.04)
+            time.sleep(0.015)
         self.X, self.Y = X, Y
 
     def Click(self, Boton="izq"):
@@ -284,7 +287,14 @@ class Dispositivo:
             for Caracter in str(Texto):
                 self._EscribirWindows(Caracter)
             return
-        for Caracter in str(Texto):
+        Texto = str(Texto)
+        if Texto and not _TEXTO_SEGURO.match(Texto) and _PegarPortapapeles(Texto):
+            # Con el portapapeles se escriben ñ, tildes, ¿, ¡, € y cualquier
+            # símbolo sin depender de la distribución del teclado.
+            self.Tecla("ctrl+v")
+            time.sleep(0.4)
+            return
+        for Caracter in Texto:
             if Caracter in _LETRAS:
                 self.Pulsar(_LETRAS[Caracter], Caracter.isupper())
             elif Caracter in _NUMEROS:
@@ -391,11 +401,43 @@ def _Pil():
         return None, None
 
 
+def _PegarPortapapeles(Texto):
+    """Deja el texto en el portapapeles del sistema para pegarlo con Ctrl+V."""
+    for Comando in (["wl-copy"], ["xclip", "-selection", "clipboard"]):
+        if not shutil.which(Comando[0]):
+            continue
+        try:
+            subprocess.run(Comando, input=Texto, text=True,
+                           timeout=5, check=True)
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def _PythonCaptura():
+    """Primer Python del sistema que tenga PyGObject para el ScreenCast."""
+    for Ruta in (os.environ.get("VENUS_PYTHON_CAPTURA"), "/usr/bin/python3",
+                 shutil.which("python3"), sys.executable):
+        if not Ruta or not Path(Ruta).is_file():
+            continue
+        try:
+            Prueba = subprocess.run(
+                [Ruta, "-c", "import gi"], stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=10)
+        except Exception:
+            continue
+        if Prueba.returncode == 0:
+            return Ruta
+    raise RuntimeError(
+        "No encontré un Python con PyGObject (gi) para capturar la pantalla.")
+
+
 class ServicioCaptura:
     def __init__(self, Padre=None):
         Helper = Path(__file__).with_name("captura_screencast.py")
         self.Proceso = subprocess.Popen(
-            ["/usr/bin/python3", "-u", str(Helper), ""],
+            [_PythonCaptura(), "-u", str(Helper), ""],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True, bufsize=1,
             start_new_session=True,
@@ -511,7 +553,7 @@ def CapturarPantalla(Padre=None):
         Ruta.unlink()
     except OSError:
         pass
-    if Imagen is not None and ImageGrab is not None:
+    if Imagen is not None and ImageGrab is not None and not _ES_WAYLAND:
         try:
             ImageGrab.grab().save(Ruta)
         except Exception:
@@ -551,6 +593,8 @@ _PELIGROSOS = re.compile(
     r"(xdg-desktop-portal|pipewire|wireplumber)|"
     r"ScreenCast.*Close)",
     re.IGNORECASE)
+
+_TEXTO_SEGURO = re.compile(r"^[A-Za-z0-9 ]+$")
 
 _RED = re.compile(
     r"(\bcurl\b|\bwget\b|\bapt(-get)?\b|\bpip3?\s+install\b|"

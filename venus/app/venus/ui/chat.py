@@ -40,6 +40,13 @@ SaludoInicial = re.compile(
 )
 
 
+def _SoloTerminal(Acciones):
+    """True si todas las acciones a confirmar son comandos de terminal."""
+    Tipos = {str(A.get("tipo", "")).lower()
+             for A in (Acciones or []) if isinstance(A, dict)}
+    return Tipos == {"terminal"}
+
+
 class VentanaMemoriza:
     def __init__(self, VentanaPadre, BaseDatos):
         self.VentanaPadre = VentanaPadre
@@ -881,6 +888,10 @@ class VentanaMemoriza:
     def _Confirmar(self, Resumen, Acciones):
         if self._PararVenus.is_set():
             return False
+        # En modo Venus los comandos de terminal se ejecutan sin diálogo.
+        # Los demás modos (y las demás acciones) siguen pidiendo permiso.
+        if self.Modo == "venus" and _SoloTerminal(Acciones):
+            return True
         Detalle = "\n".join(
             f"· {A.get('tipo')}: {A.get('comando') or A.get('texto') or A.get('tecla') or ''}"
             for A in Acciones if isinstance(A, dict))

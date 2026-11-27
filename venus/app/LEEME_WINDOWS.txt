@@ -19,7 +19,9 @@ VENUS EN WINDOWS
 
 IMPORTANTE
 - No copies el .venv de Linux; crea uno nuevo en Windows.
-- Chat, configuración, perfiles, cuadernos, calendario y terminal deberían funcionar.
-- El CONTROL VISUAL de ratón/teclado y la captura avanzada todavía no tienen
-  backend completo para Windows. Si intentas usarlos, la app debe mostrar un
-  error claro en vez de cerrarse.
+- Chat, configuración, perfiles, cuadernos, calendario y terminal funcionan.
+- El CONTROL VISUAL ya tiene backend para Windows: ratón con SetCursorPos y
+  mouse_event, teclado con SendInput (Unicode: ñ, tildes, ¿, €...). La captura
+  usa Pillow (ImageGrab).
+- Si Windows bloquea la entrada (por ejemplo, sobre una ventana elevada con
+  UAC), ejecuta Venus sin elevación y con el navegador en el mismo escritorio.
