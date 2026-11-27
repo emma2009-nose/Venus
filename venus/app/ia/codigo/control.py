@@ -2,8 +2,12 @@ import atexit
 import base64
 import ctypes
 import ctypes.util
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows no tiene fcntl
+    fcntl = None
 import select
+import shutil
 import signal
 import threading
 import io
@@ -11,6 +15,7 @@ import os
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -26,20 +31,79 @@ INPUT_PROP_POINTER = 0
 BTN_LEFT, BTN_RIGHT, BTN_MIDDLE = 0x110, 0x111, 0x112
 KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_LEFTALT, KEY_LEFTMETA = 42, 29, 56, 125
 
-_X11 = ctypes.CDLL(ctypes.util.find_library("X11"))
-_X11.XOpenDisplay.restype = ctypes.c_void_p
-_X11.XOpenDisplay.argtypes = [ctypes.c_char_p]
-_X11.XDefaultRootWindow.restype = ctypes.c_ulong
-_X11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
-_X11.XQueryPointer.restype = ctypes.c_int
-_X11.XQueryPointer.argtypes = [
-    ctypes.c_void_p, ctypes.c_ulong,
-    ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
-    ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
-    ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
-    ctypes.POINTER(ctypes.c_uint),
-]
-_X11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+_X11 = None
+try:
+    _X11 = ctypes.CDLL(ctypes.util.find_library("X11"))
+    _X11.XOpenDisplay.restype = ctypes.c_void_p
+    _X11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    _X11.XDefaultRootWindow.restype = ctypes.c_ulong
+    _X11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    _X11.XQueryPointer.restype = ctypes.c_int
+    _X11.XQueryPointer.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+        ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_uint),
+    ]
+    _X11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+except Exception:
+    _X11 = None
+
+_ES_WINDOWS = os.name == "nt"
+
+# En Windows el ratón/teclado se inyectan con la API de user32 (SendInput,
+# SetCursorPos, mouse_event). En Linux se sigue usando uinput/X11 más abajo.
+_User32 = None
+if _ES_WINDOWS:
+    _User32 = ctypes.WinDLL("user32", use_last_error=True)
+
+    class _PuntoWindows(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+    class _RatonWindows(ctypes.Structure):
+        _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long),
+                    ("datos", ctypes.c_ulong), ("flags", ctypes.c_ulong),
+                    ("tiempo", ctypes.c_ulong),
+                    ("extra", ctypes.POINTER(ctypes.c_ulong))]
+
+    class _TecladoWindows(ctypes.Structure):
+        _fields_ = [("vk", ctypes.c_ushort), ("scan", ctypes.c_ushort),
+                    ("flags", ctypes.c_ulong), ("tiempo", ctypes.c_ulong),
+                    ("extra", ctypes.POINTER(ctypes.c_ulong))]
+
+    class _HardwareWindows(ctypes.Structure):
+        _fields_ = [("mensaje", ctypes.c_ulong), ("paramL", ctypes.c_ushort),
+                    ("paramH", ctypes.c_ushort)]
+
+    class _UnionWindows(ctypes.Union):
+        _fields_ = [("raton", _RatonWindows), ("teclado", _TecladoWindows),
+                    ("hardware", _HardwareWindows)]
+
+    class _EntradaWindows(ctypes.Structure):
+        _fields_ = [("tipo", ctypes.c_ulong), ("datos", _UnionWindows)]
+
+    _User32.SendInput.argtypes = (ctypes.c_uint,
+                                  ctypes.POINTER(_EntradaWindows),
+                                  ctypes.c_int)
+    _User32.SendInput.restype = ctypes.c_uint
+    _User32.SetCursorPos.argtypes = (ctypes.c_int, ctypes.c_int)
+    _User32.SetCursorPos.restype = ctypes.c_int
+    _User32.GetCursorPos.argtypes = (ctypes.POINTER(_PuntoWindows),)
+    _User32.GetCursorPos.restype = ctypes.c_int
+    _User32.mouse_event.argtypes = (ctypes.c_ulong, ctypes.c_ulong,
+                                    ctypes.c_ulong, ctypes.c_ulong,
+                                    ctypes.POINTER(ctypes.c_ulong))
+    _User32.mouse_event.restype = None
+
+_INPUT_TECLADO = 1
+_TECLA_ARRIBA = 0x0002
+_TECLA_UNICODE = 0x0004
+_BOTONES_WINDOWS = {
+    "izq": (0x0002, 0x0004),
+    "der": (0x0008, 0x0010),
+    "medio": (0x0020, 0x0040),
+}
 
 _LETRAS = dict(zip("abcdefghijklmnopqrstuvwxyz", (
     30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50,
@@ -66,6 +130,18 @@ _NOMBRES_TECLA = {
     "alt": KEY_LEFTALT, "shift": KEY_LEFTSHIFT, "super": KEY_LEFTMETA,
     "win": KEY_LEFTMETA, "meta": KEY_LEFTMETA,
 }
+_NOMBRES_TECLA_WINDOWS = {
+    "enter": 0x0D, "return": 0x0D, "tab": 0x09, "space": 0x20,
+    "esc": 0x1B, "escape": 0x1B, "backspace": 0x08, "delete": 0x2E,
+    "supr": 0x2E, "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
+    "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22,
+    "ctrl": 0x11, "control": 0x11, "alt": 0x12, "shift": 0x10,
+    "super": 0x5B, "win": 0x5B, "meta": 0x5B,
+    "f1": 0x70, "f2": 0x71, "f3": 0x72, "f4": 0x73, "f5": 0x74,
+    "f6": 0x75, "f7": 0x76, "f8": 0x77, "f9": 0x78, "f10": 0x79,
+    "f11": 0x7A, "f12": 0x7B,
+}
+
 
 
 class Dispositivo:
@@ -87,6 +163,11 @@ class Dispositivo:
         return cls._Instancia
 
     def Crear(self):
+        if _ES_WINDOWS:
+            self.Fd = None
+            return
+        if fcntl is None:
+            raise RuntimeError("fcntl no está disponible en este sistema.")
         self.Fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         fcntl.ioctl(self.Fd, UI_SET_EVBIT, EV_KEY)
         fcntl.ioctl(self.Fd, UI_SET_EVBIT, EV_REL)
@@ -110,6 +191,8 @@ class Dispositivo:
         time.sleep(0.15)
 
     def _AbrirX(self):
+        if _ES_WINDOWS:
+            return
         try:
             self.Display = _X11.XOpenDisplay(None)
             if self.Display:
@@ -118,6 +201,11 @@ class Dispositivo:
             self.Display = None
 
     def Posicion(self):
+        if _ES_WINDOWS:
+            Punto = _PuntoWindows()
+            if _User32.GetCursorPos(ctypes.byref(Punto)):
+                return Punto.x, Punto.y
+            return self.X or 0, self.Y or 0
         if self.Display and self.Raiz:
             rr = ctypes.c_ulong()
             cr = ctypes.c_ulong()
@@ -145,6 +233,10 @@ class Dispositivo:
     def Mover(self, X, Y, Ancho, Alto):
         X = max(0, min(Ancho - 1, int(X)))
         Y = max(0, min(Alto - 1, int(Y)))
+        if _ES_WINDOWS:
+            _User32.SetCursorPos(X, Y)
+            self.X, self.Y = X, Y
+            return
         for _Intento in range(80):
             ActualX, ActualY = self.Posicion()
             DeltaX = X - ActualX
@@ -163,6 +255,13 @@ class Dispositivo:
         self.X, self.Y = X, Y
 
     def Click(self, Boton="izq"):
+        if _ES_WINDOWS:
+            Abajo, Arriba = _BOTONES_WINDOWS.get(
+                str(Boton).lower(), _BOTONES_WINDOWS["izq"])
+            _User32.mouse_event(Abajo, 0, 0, 0, None)
+            time.sleep(0.02)
+            _User32.mouse_event(Arriba, 0, 0, 0, None)
+            return
         Codigo = {"izq": BTN_LEFT, "der": BTN_RIGHT, "medio": BTN_MIDDLE}.get(
             str(Boton).lower(), BTN_LEFT)
         self.Evento(EV_KEY, Codigo, 1)
@@ -181,6 +280,10 @@ class Dispositivo:
             raise RuntimeError("BLOQUEADO: texto con un comando protegido.")
         if not InternetActiva and _RED.search(Texto or ""):
             raise RuntimeError("BLOQUEADO: internet está desactivada.")
+        if _ES_WINDOWS:
+            for Caracter in str(Texto):
+                self._EscribirWindows(Caracter)
+            return
         for Caracter in str(Texto):
             if Caracter in _LETRAS:
                 self.Pulsar(_LETRAS[Caracter], Caracter.isupper())
@@ -192,6 +295,56 @@ class Dispositivo:
             elif Caracter.isupper() and Caracter.lower() in _LETRAS:
                 self.Pulsar(_LETRAS[Caracter.lower()], True)
 
+    def _EnviarWindows(self, Vk, Scan, Flags):
+        Entrada = _EntradaWindows()
+        Entrada.tipo = _INPUT_TECLADO
+        Entrada.datos.teclado.vk = Vk
+        Entrada.datos.teclado.scan = Scan
+        Entrada.datos.teclado.flags = Flags
+        _User32.SendInput(1, ctypes.byref(Entrada), ctypes.sizeof(_EntradaWindows))
+
+    def _PulsarWindows(self, Vk, Shift=False):
+        if Shift:
+            self._EnviarWindows(0x10, 0, 0)
+        self._EnviarWindows(Vk, 0, 0)
+        self._EnviarWindows(Vk, 0, _TECLA_ARRIBA)
+        if Shift:
+            self._EnviarWindows(0x10, 0, _TECLA_ARRIBA)
+
+    def _EscribirWindows(self, Caracter):
+        if Caracter == "\n":
+            self._PulsarWindows(0x0D)
+            return
+        if Caracter == "\t":
+            self._PulsarWindows(0x09)
+            return
+        Unidades = Caracter.encode("utf-16-le")
+        for Indice in range(0, len(Unidades), 2):
+            Unidad = int.from_bytes(Unidades[Indice:Indice + 2], "little")
+            self._EnviarWindows(0, Unidad, _TECLA_UNICODE)
+            self._EnviarWindows(0, Unidad, _TECLA_UNICODE | _TECLA_ARRIBA)
+
+    def _TeclaWindows(self, Partes):
+        Final = Partes[-1]
+        Vk = _NOMBRES_TECLA_WINDOWS.get(Final)
+        if Vk is None and len(Final) == 1:
+            if not Final.isascii():
+                self._EscribirWindows(Final)
+                return
+            Vk = ord(Final.upper())
+        if Vk is None:
+            return
+        Modificadores = []
+        for Parte in Partes[:-1]:
+            Codigo = _NOMBRES_TECLA_WINDOWS.get(Parte)
+            if Codigo:
+                Modificadores.append(Codigo)
+                self._EnviarWindows(Codigo, 0, 0)
+        self._EnviarWindows(Vk, 0, 0)
+        self._EnviarWindows(Vk, 0, _TECLA_ARRIBA)
+        for Codigo in reversed(Modificadores):
+            self._EnviarWindows(Codigo, 0, _TECLA_ARRIBA)
+
     def Tecla(self, Tecla):
         Combinacion = "+".join(
             P.strip().lower() for P in re.split(r"[+\-]", str(Tecla)) if P.strip())
@@ -199,6 +352,9 @@ class Dispositivo:
             raise RuntimeError("BLOQUEADO: atajo que puede cerrar Venus.")
         Partes = [P.strip().lower() for P in re.split(r"[+\-]", str(Tecla)) if P.strip()]
         if not Partes:
+            return
+        if _ES_WINDOWS:
+            self._TeclaWindows(Partes)
             return
         Modificadores = []
         for Parte in Partes[:-1]:
@@ -217,6 +373,8 @@ class Dispositivo:
             self.Evento(EV_KEY, Codigo, 0)
 
     def Cerrar(self):
+        if _ES_WINDOWS:
+            return
         if self.Fd is not None:
             try:
                 os.close(self.Fd)
@@ -431,6 +589,40 @@ def _ExpandirAtajos(Comando):
     return Comando
 
 
+def _ComandoTerminal(Comando):
+    if os.name == "nt":
+        Exe = shutil.which("pwsh") or shutil.which("powershell")
+        if not Exe:
+            raise RuntimeError("No encontré PowerShell en este Windows.")
+        return [Exe, "-NoProfile", "-Command", Comando], False
+    Bash = "/bin/bash"
+    if Path(Bash).is_file():
+        return [Bash, "-lc", Comando], False
+    return Comando, True
+
+
+def _MatarProceso(Proceso):
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(Proceso.pid)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=5)
+        except Exception:
+            try:
+                Proceso.kill()
+            except OSError:
+                pass
+        return
+    try:
+        os.killpg(os.getpgid(Proceso.pid), signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            Proceso.terminate()
+        except OSError:
+            pass
+
+
 def EjecutarTerminal(Comando):
     Comando = _ExpandirAtajos(Comando)
     if _PELIGROSOS.search(Comando or ""):
@@ -438,26 +630,37 @@ def EjecutarTerminal(Comando):
     if not InternetActiva and _RED.search(Comando or ""):
         return "BLOQUEADO: internet está desactivada."
     try:
-        Proceso = subprocess.Popen(
-            Comando, shell=True, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, cwd=str(Path.home()),
-            start_new_session=True)
+        Args, Shell = _ComandoTerminal(Comando)
+    except Exception as Error:
+        return f"ERROR: {Error}"
+    Opciones = dict(
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        cwd=str(Path.home()), shell=Shell)
+    if os.name == "nt":
+        Opciones["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        Opciones["start_new_session"] = True
+    try:
+        Proceso = subprocess.Popen(Args, **Opciones)
     except Exception as Error:
         return f"ERROR: {Error}"
     try:
         Salida, Error = Proceso.communicate(timeout=180)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(os.getpgid(Proceso.pid), signal.SIGTERM)
-        except (ProcessLookupError, PermissionError, OSError):
-            Proceso.terminate()
+        _MatarProceso(Proceso)
         try:
             Proceso.communicate(timeout=3)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(os.getpgid(Proceso.pid), signal.SIGKILL)
-            except (ProcessLookupError, PermissionError, OSError):
-                Proceso.kill()
+            if os.name != "nt":
+                try:
+                    os.killpg(os.getpgid(Proceso.pid), signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    Proceso.kill()
+            else:
+                try:
+                    Proceso.kill()
+                except OSError:
+                    pass
             try:
                 Proceso.communicate(timeout=2)
             except subprocess.TimeoutExpired:

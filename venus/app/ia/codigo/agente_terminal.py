@@ -5,6 +5,7 @@ from . import control
 from .ai import ErrorIA, NodoIA
 from .proveedores import CargarTodas
 from .prompt_ingles import TextoIngles
+from .terminal_guia import BloqueGuia
 
 PROMPT = """Eres Venus (P). La terminal está activada y puedes ejecutar comandos.
 No tienes visión de pantalla ni control del ratón en este modo.
@@ -72,7 +73,7 @@ class AgenteTerminal:
             ReglaIngles = ("\n\n[PROMPT DE INGLÉS ACTIVO]\n"
                            + TextoIngles(self.NivelIngles)
                            if self.Ingles else "")
-            Texto = (PROMPT + ReglaIngles + f"\nOBJETIVO: {Objetivo}\n"
+            Texto = (PROMPT + BloqueGuia() + ReglaIngles + f"\nOBJETIVO: {Objetivo}\n"
                      f"HISTORIAL:\n" + ("\n".join(Historial[-8:]) or "(inicio)"))
             self._Avisar("Venus · pensando el comando…")
             try:

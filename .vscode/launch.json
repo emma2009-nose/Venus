@@ -1,0 +1,18 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Venus (.venv)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/venus/app/Venus.py",
+      "cwd": "${workspaceFolder}/venus/app",
+      "python": "${workspaceFolder}/venus/app/.venv/bin/python",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/venus/app"
+      }
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import math
+import sys
 import time
 import tkinter as tk
 from datetime import datetime
@@ -39,8 +40,10 @@ class Inicio(Lienzo):
         super().__init__(Master)
         self.al_redimensionar = self.dibujar
         self.bind("<Tab>", lambda E: self._MoverFoco(1))
-        self.bind("<Shift-Tab>", lambda E: self._MoverFoco(-1))
-        self.bind("<ISO_Left_Tab>", lambda E: self._MoverFoco(-1))
+        if sys.platform.startswith("linux"):
+            self.bind("<ISO_Left_Tab>", lambda E: self._MoverFoco(-1))
+        else:
+            self.bind("<Shift-Tab>", lambda E: self._MoverFoco(-1))
         self.bind("<Return>", self._Activar)
         self.bind("<space>", self._Activar)
         self.bind("<Button-1>", self._FondoPulsado, add="+")

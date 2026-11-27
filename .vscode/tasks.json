@@ -1,0 +1,13 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Venus: ejecutar",
+      "type": "shell",
+      "command": "${workspaceFolder}/venus/app/.venv/bin/python",
+      "args": ["${workspaceFolder}/venus/app/Venus.py"],
+      "options": {"cwd": "${workspaceFolder}/venus/app"},
+      "problemMatcher": []
+    }
+  ]
+}

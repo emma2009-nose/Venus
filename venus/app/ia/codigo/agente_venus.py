@@ -10,6 +10,7 @@ from . import control
 from .ai import ErrorIA, NodoIA
 from .proveedores import CargarTodas, Roles
 from .prompt_ingles import TextoIngles
+from .terminal_guia import BloqueGuia
 
 PROMPT = """Eres Venus (P), la IA principal de Venus, y tienes visión y control del equipo.
 Recibes una captura de pantalla y el objetivo del usuario.
@@ -263,6 +264,8 @@ class AgenteVenus:
                 "con pantalla, ratón y teclado. Si de verdad necesitas terminal, "
                 "responde que el usuario la active."
             )
+            if self.Terminal:
+                ReglaTerminal += BloqueGuia()
             ReglaInternet = (
                 "INTERNET ACTIVADA."
                 if self.Internet else

@@ -1,0 +1,25 @@
+VENUS EN WINDOWS
+================
+
+1. Instala Python 3.14 para Windows y marca "Add Python to PATH".
+   Tkinter viene incluido en el instalador oficial.
+
+2. Extrae este ZIP en una carpeta, por ejemplo:
+   C:\Venus
+
+3. Abre PowerShell en esa carpeta y ejecuta:
+
+   py -3.14 -m venv .venv
+   .venv\Scripts\activate
+   pip install -r requirements.txt
+   python Venus.py
+
+4. Configura tus APIs desde la app. Los datos se guardan en:
+   C:\Users\TU_USUARIO\.venus
+
+IMPORTANTE
+- No copies el .venv de Linux; crea uno nuevo en Windows.
+- Chat, configuración, perfiles, cuadernos, calendario y terminal deberían funcionar.
+- El CONTROL VISUAL de ratón/teclado y la captura avanzada todavía no tienen
+  backend completo para Windows. Si intentas usarlos, la app debe mostrar un
+  error claro en vez de cerrarse.
