@@ -10,9 +10,12 @@ Se abre antes de la ventana principal. Cada slot corresponde a un nodo fijo:
 No hay ninguna API ni modelo precargado: el usuario los pone aquí.
 """
 import logging
+import ssl
 import threading
 import tkinter as tk
 from tkinter import messagebox
+
+import certifi
 
 from ia.codigo.proveedores import (
     Ids, Roles, CargarTodas, Completa, CrearEstructura,
@@ -27,6 +30,12 @@ from ..config import (
 from ..system import AbrirConSistema
 from ..theme import Cabecera
 from .dialogs import PedirTextoDialogo
+
+
+# En Windows el almacén de certificados puede no tener la CA del proveedor.
+# certifi viaja dentro del .exe y se suma a las CAs del sistema.
+_CONTEXTO_SSL = ssl.create_default_context()
+_CONTEXTO_SSL.load_verify_locations(cafile=certifi.where())
 
 
 def _GetJson(Url, Token=None):
@@ -46,7 +55,8 @@ def _GetJson(Url, Token=None):
         Cabeceras["Authorization"] = f"Bearer {Token}"
     Peticion = urllib.request.Request(Url, headers=Cabeceras)
     try:
-        with urllib.request.urlopen(Peticion, timeout=25) as Respuesta:
+        with urllib.request.urlopen(
+                Peticion, timeout=25, context=_CONTEXTO_SSL) as Respuesta:
             return json.loads(Respuesta.read().decode("utf-8"))
     except urllib.error.HTTPError as E:
         try:
