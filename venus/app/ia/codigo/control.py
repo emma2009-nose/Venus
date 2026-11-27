@@ -417,6 +417,10 @@ def _PegarPortapapeles(Texto):
 
 def _PythonCaptura():
     """Primer Python del sistema que tenga PyGObject para el ScreenCast."""
+    if _ES_WINDOWS:
+        raise RuntimeError(
+            "En Windows la captura usa Pillow (ImageGrab); "
+            "no hace falta un Python con gi.")
     for Ruta in (os.environ.get("VENUS_PYTHON_CAPTURA"), "/usr/bin/python3",
                  shutil.which("python3"), sys.executable):
         if not Ruta or not Path(Ruta).is_file():
@@ -433,9 +437,26 @@ def _PythonCaptura():
         "No encontré un Python con PyGObject (gi) para capturar la pantalla.")
 
 
+def _RutaHelperCaptura():
+    """Localiza captura_screencast.py en el código o dentro del build."""
+    Candidatos = []
+    Carpeta = getattr(sys, "_MEIPASS", None)
+    if Carpeta:
+        Candidatos.append(Path(Carpeta) / "ia" / "codigo" / "captura_screencast.py")
+    if getattr(sys, "frozen", False):
+        Candidatos.append(
+            Path(sys.executable).resolve().parent
+            / "ia" / "codigo" / "captura_screencast.py")
+    Candidatos.append(Path(__file__).with_name("captura_screencast.py"))
+    for Candidato in Candidatos:
+        if Candidato.is_file():
+            return Candidato
+    return Candidatos[-1]
+
+
 class ServicioCaptura:
     def __init__(self, Padre=None):
-        Helper = Path(__file__).with_name("captura_screencast.py")
+        Helper = _RutaHelperCaptura()
         self.Proceso = subprocess.Popen(
             [_PythonCaptura(), "-u", str(Helper), ""],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
