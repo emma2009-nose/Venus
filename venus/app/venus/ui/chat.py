@@ -26,10 +26,12 @@ from ..text import (
     LimpiarDecorado,
     EtiquetaUsuario, LimpiarEtiquetas, NombreCortoManual, ParsearHistorial,
 )
+from ..voz import MENSAJE_SIN_VOZ, Voz
 from .consola_cabecera import CabeceraConsola, CompositorConsola, PipelineConsola
 from .dialogs import PedirTextoDialogo
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
+from .voz_consola import VEL_DEF, VEL_MAX, VEL_MIN, BarraVoz
 
 MaxLineasEntrada = 6
 
@@ -38,6 +40,10 @@ SaludoInicial = re.compile(
     r"que tal|qué tal|saludos|hi|hello)\b",
     re.IGNORECASE,
 )
+
+# Mantener pulsado un mensaje: lo selecciona y, al soltar, abre el menú.
+MsPulsacionLarga = 550
+PxPulsacionLarga = 10
 
 
 def _SoloTerminal(Acciones):
@@ -99,6 +105,17 @@ class VentanaMemoriza:
         self._CapturaAutorizada = False
         self._ManualesAuto = {}
         self._IdConversacion = None
+        # --- Voz y menú contextual de los mensajes ---
+        self.Voz = None
+        self.VozActiva = True
+        self._AvisoVozVisto = False
+        self._TareaGuardarVelocidad = None
+        self._RangosMensajes = []
+        self._MenuMensaje = None
+        self._TextoMenu = ""
+        self._IdPulsacionLarga = None
+        self._PuntoPulsacion = (0, 0)
+        self._PulsacionLargaHecha = False
 
     def MostrarVentanaMemoriza(self):
         if self.VentanaMemoriza is not None and self.VentanaMemoriza.winfo_exists():
@@ -126,6 +143,13 @@ class VentanaMemoriza:
         self._Cancelar = threading.Event()
         self._Solicitud = 0
         self._CapturaAutorizada = False
+        self._RangosMensajes = []
+        self._TextoMenu = ""
+        self._AvisoVozVisto = False
+        self._TareaGuardarVelocidad = None
+        self._IdPulsacionLarga = None
+        self._PuntoPulsacion = (0, 0)
+        self._PulsacionLargaHecha = False
 
         Aviso = self._AvisoFaltanIAs()
         if Aviso:
@@ -186,12 +210,33 @@ class VentanaMemoriza:
         self.CabeceraConsola.pack(side=tk.TOP, fill=tk.X)
         self.PipelineConsola = PipelineConsola(self.VentanaMemoriza)
         self.PipelineConsola.pack(side=tk.TOP, fill=tk.X)
+
+        # --- Voz: lectura de las respuestas en todos los modos ---
+        self._IniciarVoz()
+        self.BarraVoz = BarraVoz(
+            self.VentanaMemoriza, Velocidad=self.Voz.Velocidad,
+            Idioma=self.Voz.Idioma, Activa=self.VozActiva,
+            AlVelocidad=self._CambiarVelocidadVoz,
+            AlIdioma=self._CambiarIdiomaVoz,
+        )
+        self.BarraVoz.pack(side=tk.TOP, fill=tk.X, padx=16, pady=(2, 0))
+
+        Pie = tk.Frame(self.VentanaMemoriza, bg=Fondo)
+        Pie.pack(side=tk.BOTTOM, fill=tk.X)
+        Pie.columnconfigure(1, weight=1)
+        self.BotonVoz = tk.Label(
+            Pie, bd=0, padx=10, pady=2, cursor="hand2",
+            font=(FuenteLectura, max(8, TamanoFuente - 15)),
+        )
+        self.BotonVoz.grid(row=0, column=0, padx=(20, 8), pady=(0, 4),
+                           sticky="w")
+        self.BotonVoz.bind("<Button-1>", lambda E: self._AlternarVoz())
+        self._PintarBotonVoz()
         tk.Label(
-            self.VentanaMemoriza,
-            text="Venus es una IA y puede cometer errores.",
+            Pie, text="Venus es una IA y puede cometer errores.",
             fg=Apagado, bg=Fondo, justify=tk.CENTER,
             font=(FuenteLectura, max(8, TamanoFuente - 14)),
-        ).pack(side=tk.BOTTOM, pady=(0, 2))
+        ).grid(row=0, column=1, padx=(0, 110), pady=(0, 4), sticky="ew")
 
         self.BotonEnviar = tk.Button(self.VentanaMemoriza, text="Enviar", command=self.Enviar)
         self.Compositor = CompositorConsola(
@@ -237,6 +282,7 @@ class VentanaMemoriza:
             MarcoChat, wrap=tk.WORD, bd=0, highlightthickness=0,
             bg=Fondo, fg=ColorTexto, font=(FuenteLectura, TamanoFuente - 3),
             padx=8, pady=8, cursor="arrow", state=tk.DISABLED,
+            exportselection=False,
         )
         BarraChat = tk.Scrollbar(MarcoChat, orient="vertical",
                                  command=self.Transcripcion.yview)
@@ -270,6 +316,7 @@ class VentanaMemoriza:
             font=(FuenteLectura, max(8, TamanoFuente - 5), "italic"),
             spacing1=4, spacing3=4)
         self.Transcripcion.tag_configure("gap", spacing1=6, spacing3=6)
+        self._PrepararMenuMensaje()
 
         self._ActualizarZonasProtegidas()
         self._IdConfigurePadre = None
@@ -282,6 +329,8 @@ class VentanaMemoriza:
         except Exception:
             pass
         self.VentanaMemoriza.protocol("WM_DELETE_WINDOW", self._CerrarChat)
+        self.VentanaMemoriza.bind("<Destroy>", self._AlDestruirVentanaChat,
+                                  add="+")
         # Una sola vez: si se enlazara dentro de _AbrirMenuCabecera, cada
         # apertura del menú acumularía un binding más en la ventana.
         self.VentanaMemoriza.bind("<Button-1>", self._ClicFueraMenu, add="+")
@@ -353,8 +402,12 @@ class VentanaMemoriza:
         Filas.append(("terminal", "Terminal " + (
             "activada" if self.TerminalActiva else "apagada"),
             True, self.TerminalActiva, self._AlternarTerminal))
-        Filas.append(("accion", "Terminal: siempre pide confirmación",
-                      False, True, None))
+        if self.Modo == "venus":
+            Filas.append(("accion", "Terminal: sin pedir confirmación",
+                          False, True, None))
+        else:
+            Filas.append(("accion", "Terminal: siempre pide confirmación",
+                          False, True, None))
         Filas.append(("atajos", "Atajos de terminal",
                       self.TerminalActiva, False, self._EditarAtajos))
         if self.Modo == "venus":
@@ -366,7 +419,6 @@ class VentanaMemoriza:
         Filas.append(("sep",))
         Filas.append(("accion", "Historial", True, False,
                       self.MostrarHistorialConversaciones))
-        Filas.append(("accion", "Copiar chat", True, False, self.CopiarChat))
         Filas.append(("accion", "Equipo", True, False, self._AbrirPerfiles))
         Filas.append(("accion", "Salir", True, False, self._CerrarChat))
         Alto = 12 + sum(9 if F[0] == "sep" else 30 for F in Filas) + 12
@@ -755,8 +807,8 @@ class VentanaMemoriza:
                 return Texto.strip()
         return ""
 
-    def _UsarBotonPrompt(self, Nombre, Visible=None, Extra=""):
-        Ultimo = self._UltimoMensajeIA()
+    def _UsarBotonPrompt(self, Nombre, Visible=None, Extra="", Texto=None):
+        Ultimo = (str(Texto).strip() if Texto else "") or self._UltimoMensajeIA()
         if not Ultimo:
             messagebox.showinfo(
                 "Venus", "Todavía no hay un mensaje de la IA para procesar.",
@@ -767,11 +819,11 @@ class VentanaMemoriza:
                    + f"\n\n[MENSAJE DEL USUARIO]\n{Visible}")
         self.Enviar(Visible, TextoIA=TextoIA, Visible=Visible)
 
-    def _UsarResumir(self):
-        self._UsarBotonPrompt("resumir")
+    def _UsarResumir(self, Texto=None):
+        self._UsarBotonPrompt("resumir", Texto=Texto)
 
-    def _UsarExplicar(self):
-        Ultimo = self._UltimoMensajeIA()
+    def _UsarExplicar(self, Texto=None):
+        Ultimo = (str(Texto).strip() if Texto else "") or self._UltimoMensajeIA()
         if not Ultimo:
             messagebox.showinfo(
                 "Venus", "Todavía no hay un mensaje de la IA para procesar.",
@@ -788,7 +840,8 @@ class VentanaMemoriza:
                          "Antes de responder, compara internamente tu explicación "
                          "y tu razonamiento con esta guía; corrige lo que no cumpla. "
                          "No muestres la comparación.")
-        self._UsarBotonPrompt(Funcion, Visible="explicar", Extra=Extra)
+        self._UsarBotonPrompt(Funcion, Visible="explicar", Extra=Extra,
+                              Texto=Ultimo)
 
     def _AlternarGeneracion(self):
         self.AlternarModo("venus" if self.Modo == "generacion" else "generacion")
@@ -1061,6 +1114,9 @@ class VentanaMemoriza:
             self.Transcripcion.delete("1.0", tk.END)
             self.Transcripcion.configure(state=tk.DISABLED)
         self._Registro.clear()
+        self._RangosMensajes.clear()
+        self._TextoMenu = ""
+        self._CancelarPulsacionLarga()
 
 
     def _DesplazarAlFinal(self):
@@ -1085,6 +1141,10 @@ class VentanaMemoriza:
         else:
             Base, Nombre = "sistema", "Sistema"
         self.Transcripcion.configure(state=tk.NORMAL)
+        try:
+            Inicio = self.Transcripcion.index("end-1c")
+        except tk.TclError:
+            Inicio = "1.0"
         if not Repetir:
             self.Transcripcion.insert(tk.END, Nombre + "\n", (Base, f"{Base}_nombre"))
         if Razonamiento:
@@ -1093,8 +1153,24 @@ class VentanaMemoriza:
                 tk.END, "Pensando…\n", (Base, "razonamiento"))
             self.Transcripcion.insert(
                 tk.END, Razonamiento[:3000].rstrip() + "\n", (Base, "razonamiento"))
+        try:
+            InicioTexto = self.Transcripcion.index("end-1c")
+        except tk.TclError:
+            InicioTexto = Inicio
         self.Transcripcion.insert(tk.END, Texto.rstrip() + "\n\n", (Base, "gap"))
+        try:
+            Fin = self.Transcripcion.index("end-1c")
+        except tk.TclError:
+            Fin = Inicio
         self.Transcripcion.configure(state=tk.DISABLED)
+        if Fin != Inicio:
+            self._RangosMensajes.append({
+                "quien": Quien,
+                "texto": Texto,
+                "inicio": Inicio,
+                "inicio_texto": InicioTexto,
+                "fin": Fin,
+            })
         self._DesplazarAlFinal()
 
 
@@ -1139,6 +1215,318 @@ class VentanaMemoriza:
             self.CampoEntrada.bind(Secuencia, lambda E, M=Menu: self._MostrarMenuTexto(E, M))
 
 
+    # ------------------------------------------------------------------
+    # Voz (lectura de las respuestas en todos los modos)
+    # ------------------------------------------------------------------
+    def _IniciarVoz(self):
+        self.Voz = Voz()
+        try:
+            self.VozActiva = (self.BaseDatos.LeerAjuste("voz_activa") or "1") != "0"
+            Velocidad = int(self.BaseDatos.LeerAjuste("voz_velocidad")
+                            or VEL_DEF)
+        except Exception:
+            self.VozActiva = True
+            Velocidad = VEL_DEF
+        Idioma = (self.BaseDatos.LeerAjuste("voz_idioma") or "es").lower()
+        self.Voz.Velocidad = max(VEL_MIN, min(VEL_MAX, Velocidad))
+        self.Voz.Idioma = "en" if Idioma.startswith("en") else "es"
+        self.Voz.configurar(self.Voz.Velocidad, self.Voz.Idioma)
+        self._AvisoVozVisto = False
+
+    def _GuardarAjusteVoz(self, Clave, Valor):
+        try:
+            if self.BaseDatos is not None:
+                self.BaseDatos.GuardarAjuste(Clave, str(Valor))
+        except Exception:
+            logging.exception("No se pudo guardar el ajuste de voz %s", Clave)
+
+    def _PintarBotonVoz(self):
+        Boton = getattr(self, "BotonVoz", None)
+        if Boton is None:
+            return
+        Pal = tokens.Paleta()
+        try:
+            if self.VozActiva:
+                Boton.configure(text="● voz activada", bg=Pal["oro"],
+                                fg=Pal["oscuro"])
+            else:
+                Boton.configure(text="○ voz apagada",
+                                bg=Pal["superficie"], fg=Pal["bajo"])
+        except tk.TclError:
+            pass
+
+    def _AlternarVoz(self):
+        self.VozActiva = not self.VozActiva
+        self._GuardarAjusteVoz("voz_activa", "1" if self.VozActiva else "0")
+        self._PintarBotonVoz()
+        Barra = getattr(self, "BarraVoz", None)
+        if Barra is not None:
+            Barra.actualizar(Activa=self.VozActiva)
+        if not self.VozActiva and self.Voz is not None:
+            self.Voz.callar()
+        if (self.VozActiva and self.Voz is not None
+                and self.Voz.Disponible is False):
+            self._AvisarSinVoz()
+
+    def _CambiarVelocidadVoz(self, Valor):
+        Valor = max(VEL_MIN, min(VEL_MAX, int(Valor)))
+        if self.Voz is not None:
+            self.Voz.configurar(Valor, None)
+        Barra = getattr(self, "BarraVoz", None)
+        if Barra is not None and Barra.Velocidad != Valor:
+            Barra.actualizar(Velocidad=Valor)
+        if self._TareaGuardarVelocidad is not None:
+            try:
+                self.VentanaMemoriza.after_cancel(self._TareaGuardarVelocidad)
+            except tk.TclError:
+                pass
+        self._TareaGuardarVelocidad = self.VentanaMemoriza.after(
+            500, lambda V=Valor: self._GuardarVelocidadVoz(V))
+
+    def _GuardarVelocidadVoz(self, Valor):
+        self._TareaGuardarVelocidad = None
+        if self.Voz is not None:
+            self.Voz.Velocidad = Valor
+        self._GuardarAjusteVoz("voz_velocidad", Valor)
+
+    def _CambiarIdiomaVoz(self, Idioma):
+        Idioma = "en" if str(Idioma).lower().startswith("en") else "es"
+        if self.Voz is not None:
+            self.Voz.configurar(None, Idioma)
+        Barra = getattr(self, "BarraVoz", None)
+        if Barra is not None and Barra.Idioma != Idioma:
+            Barra.actualizar(Idioma=Idioma)
+        self._GuardarAjusteVoz("voz_idioma", Idioma)
+
+    def _AvisarSinVoz(self):
+        if self._AvisoVozVisto or self.VentanaMemoriza is None:
+            return
+        self._AvisoVozVisto = True
+        self.AgregarTexto("Sistema", MENSAJE_SIN_VOZ)
+
+    def _LeerTexto(self, Texto, Interrumpir=False):
+        Texto = (Texto or "").strip()
+        if not Texto or self.Voz is None:
+            return
+        if self.Voz.Disponible is False:
+            self._AvisarSinVoz()
+            return
+        if Interrumpir:
+            self.Voz.callar()
+        self.Voz.decir(Texto)
+
+    def _LeerRespuesta(self, Texto):
+        if not self.VozActiva:
+            return
+        self._LeerTexto(Texto)
+
+    def _AlDestruirVentanaChat(self, Evento=None):
+        """Si cierran la app con la consola abierta, silencia la voz."""
+        if Evento is not None and getattr(
+                Evento, "widget", None) is not self.VentanaMemoriza:
+            return
+        Voz = self.Voz
+        self.Voz = None
+        if Voz is not None:
+            Voz.cerrar()
+
+
+    # ------------------------------------------------------------------
+    # Selección de mensajes y menú contextual
+    # ------------------------------------------------------------------
+    def _PrepararMenuMensaje(self):
+        Menu = tk.Menu(
+            self.VentanaMemoriza, tearoff=0, bd=0, bg=Panel, fg=ColorTexto,
+            activebackground=ColorSeleccion, activeforeground=ColorTextoSeleccion,
+        )
+        Menu.add_command(label="Copiar", command=self._MenuCopiar)
+        Menu.add_command(label="Leer", command=self._MenuLeer)
+        Menu.add_command(label="Explicar", command=self._MenuExplicar)
+        Menu.add_command(label="Resumir", command=self._MenuResumir)
+        Menu.add_separator()
+        Menu.add_command(label="Copiar chat", command=self._MenuCopiarChat)
+        self._MenuMensaje = Menu
+        for Secuencia in ("<Button-3>", "<Button-2>", "<Control-Button-1>"):
+            self.Transcripcion.bind(Secuencia, self._MostrarMenuMensaje)
+        # Mantener pulsado (clic largo) = seleccionar y abrir el menú.
+        self.Transcripcion.bind("<Button-1>", self._IniciarPulsacionLarga,
+                                add="+")
+        self.Transcripcion.bind("<B1-Motion>", self._MoverPulsacionLarga,
+                                add="+")
+        self.Transcripcion.bind("<ButtonRelease-1>", self._ClicMensaje, add="+")
+        self.Transcripcion.bind("<Control-c>", self._CopiarSeleccionEvento)
+
+    def _MensajeEnIndice(self, Indice):
+        for Rango in reversed(self._RangosMensajes):
+            try:
+                if (self.Transcripcion.compare(Indice, ">=", Rango["inicio"])
+                        and self.Transcripcion.compare(
+                            Indice, "<", Rango["fin"])):
+                    return Rango
+            except tk.TclError:
+                continue
+        return None
+
+    def _MensajeEnPunto(self, X, Y):
+        try:
+            Indice = self.Transcripcion.index(f"@{int(X)},{int(Y)}")
+        except tk.TclError:
+            return None
+        return self._MensajeEnIndice(Indice)
+
+    def _MensajeBajoCursor(self, Evento):
+        return self._MensajeEnPunto(Evento.x, Evento.y)
+
+    # -- Pulsación larga: mantén pulsado un mensaje y se abre su menú ------
+    def _CancelarPulsacionLarga(self):
+        Id = getattr(self, "_IdPulsacionLarga", None)
+        self._IdPulsacionLarga = None
+        if Id is None or self.Transcripcion is None:
+            return
+        try:
+            self.Transcripcion.after_cancel(Id)
+        except tk.TclError:
+            pass
+
+    def _IniciarPulsacionLarga(self, Evento):
+        self._CancelarPulsacionLarga()
+        self._PulsacionLargaHecha = False
+        self._PuntoPulsacion = (Evento.x, Evento.y)
+        try:
+            self._IdPulsacionLarga = self.Transcripcion.after(
+                MsPulsacionLarga, self._PulsacionLarga)
+        except tk.TclError:
+            self._IdPulsacionLarga = None
+
+    def _MoverPulsacionLarga(self, Evento):
+        X0, Y0 = self._PuntoPulsacion
+        Movido = (abs(Evento.x - X0) > PxPulsacionLarga
+                  or abs(Evento.y - Y0) > PxPulsacionLarga)
+        if self._IdPulsacionLarga is None:
+            if not self._PulsacionLargaHecha:
+                return None
+            if Movido:
+                # Ya estaba seleccionado: si arrastra de verdad, gana la
+                # selección normal de texto y no se abre el menú.
+                self._PulsacionLargaHecha = False
+                return None
+            # Pequeños temblores del dedo/ratón: conservar el mensaje entero.
+            return "break"
+        if Movido:
+            self._CancelarPulsacionLarga()
+        return None
+
+    def _PulsacionLarga(self):
+        self._IdPulsacionLarga = None
+        if self.Transcripcion is None or self._MenuMensaje is None:
+            return
+        try:
+            if not self.Transcripcion.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        Rango = self._MensajeEnPunto(*self._PuntoPulsacion)
+        if Rango is None:
+            return
+        self._SeleccionarRango(Rango)
+        self._TextoMenu = str(Rango.get("texto") or "").strip()
+        self._PulsacionLargaHecha = bool(self._TextoMenu)
+
+    def _AbrirMenuTexto(self, Texto, X, Y):
+        self._TextoMenu = (Texto or "").strip()
+        if not self._TextoMenu or self._MenuMensaje is None:
+            return
+        try:
+            self._MenuMensaje.tk_popup(int(X), int(Y))
+        finally:
+            try:
+                self._MenuMensaje.grab_release()
+            except tk.TclError:
+                pass
+
+    def _HaySeleccion(self):
+        try:
+            return bool(self.Transcripcion.tag_ranges("sel"))
+        except tk.TclError:
+            return False
+
+    def _SeleccionarRango(self, Rango):
+        try:
+            self.Transcripcion.tag_remove("sel", "1.0", "end")
+            self.Transcripcion.tag_add(
+                "sel", Rango.get("inicio_texto", Rango["inicio"]),
+                Rango["fin"])
+        except tk.TclError:
+            pass
+
+    def _TextoSeleccionado(self):
+        try:
+            if self.Transcripcion.tag_ranges("sel"):
+                return self.Transcripcion.get(
+                    "sel.first", "sel.last").strip()
+        except tk.TclError:
+            pass
+        return ""
+
+    def _ClicMensaje(self, Evento):
+        """Clic: selecciona el mensaje. Pulsación larga: además abre el menú."""
+        self._CancelarPulsacionLarga()
+        Larga = self._PulsacionLargaHecha
+        self._PulsacionLargaHecha = False
+        if Larga:
+            self._AbrirMenuTexto(self._TextoMenu, Evento.x_root,
+                                 Evento.y_root)
+            return None
+        if self._HaySeleccion():
+            return None
+        Rango = self._MensajeBajoCursor(Evento)
+        if Rango is not None:
+            self._SeleccionarRango(Rango)
+        return None
+
+    def _CopiarSeleccionEvento(self, _Evento=None):
+        Texto = self._TextoSeleccionado()
+        if Texto:
+            self._CopiarAlPortapapeles(Texto)
+        return "break"
+
+    def _MostrarMenuMensaje(self, Evento):
+        if self._MenuMensaje is None:
+            return "break"
+        Rango = self._MensajeBajoCursor(Evento)
+        Texto = self._TextoSeleccionado()
+        if not Texto:
+            if Rango is None:
+                return "break"
+            self._SeleccionarRango(Rango)
+            Texto = str(Rango.get("texto") or "").strip()
+        self._AbrirMenuTexto(Texto, Evento.x_root, Evento.y_root)
+        return "break"
+
+    def _MenuCopiar(self):
+        Texto = (self._TextoMenu or "").strip()
+        if Texto:
+            self._CopiarAlPortapapeles(Texto)
+
+    def _MenuLeer(self):
+        Texto = (self._TextoMenu or "").strip()
+        if Texto:
+            self._LeerTexto(Texto, Interrumpir=True)
+
+    def _MenuExplicar(self):
+        Texto = (self._TextoMenu or "").strip()
+        if Texto:
+            self._UsarExplicar(Texto=Texto)
+
+    def _MenuResumir(self):
+        Texto = (self._TextoMenu or "").strip()
+        if Texto:
+            self._UsarResumir(Texto=Texto)
+
+    def _MenuCopiarChat(self):
+        self.CopiarChat()
+
+
     def CopiarChat(self):
         Texto = self._TextoHistorial().rstrip()
         if not Texto:
@@ -1172,6 +1560,9 @@ class VentanaMemoriza:
                     else self.CampoEntrada.get("1.0", "end-1c").strip())
         if not Pregunta:
             return
+        if self.Voz is not None:
+            # Si estaba leyendo la respuesta anterior, deja de hablar.
+            self.Voz.callar()
         Aviso = self._AvisoFaltanIAs()
         if Aviso:
             messagebox.showwarning("Venus", Aviso, parent=self.VentanaMemoriza)
@@ -1186,9 +1577,12 @@ class VentanaMemoriza:
                              or (self.Modo == "venus" and not EsVisual)))
         UsarAgente = (not Especial and self.Modo == "venus" and not UsarTerminal
                       and self._PareceTareaDeEquipo(PreguntaIA))
-        # El permiso de pantalla va pegado al Enviar: en modo Venus se pide en
-        # el primer envío de la sesión, aunque la tarea no parezca visual.
+        # El permiso de pantalla va pegado al Enviar. La terminal no necesita
+        # ver la pantalla: en modo Venus no se pide permiso para tareas que se
+        # resuelven solo con comandos (normal y profesor sí piden confirmación
+        # de cada comando desde su propio flujo).
         PedirPantalla = (not Especial and self.Modo == "venus"
+                         and not UsarTerminal
                          and not self._CapturaAutorizada)
         if PedirPantalla and not self.ControlEquipo:
             Permitir = messagebox.askyesno(
@@ -1381,6 +1775,7 @@ class VentanaMemoriza:
         else:
             self.AgregarTexto("Venus", Respuesta, Razonamiento)
             self._GuardarManualAuto(Respuesta)
+            self._LeerRespuesta(Respuesta)
         self.BotonEnviar.config(state="normal")
         self.Compositor.habilitar(True)
 
@@ -1526,8 +1921,25 @@ class VentanaMemoriza:
         Controlador.InternetActiva = True
         Controlador.AtajosTerminal = {}
         Controlador.ZonasProtegidas = []
+        self._CancelarPulsacionLarga()
         self._CerrarMenuCabecera()
         self._DetenerProgreso()
+        if self._TareaGuardarVelocidad is not None:
+            try:
+                self.VentanaMemoriza.after_cancel(self._TareaGuardarVelocidad)
+            except tk.TclError:
+                pass
+            self._TareaGuardarVelocidad = None
+        if self._MenuMensaje is not None:
+            try:
+                self._MenuMensaje.destroy()
+            except tk.TclError:
+                pass
+            self._MenuMensaje = None
+        Voz = self.Voz
+        self.Voz = None
+        if Voz is not None:
+            Voz.cerrar()
         self.GuardarConversacionAutomatica()
         # Quitar el binding del <Configure> del padre; si no, al reabrir la
         # consola se irían acumulando callbacks sobre la ventana principal.

@@ -1,2 +1,0 @@
-Venus 11
-si una respuesta usa varios prompts, ?cuales son las reglas de oro q dominaran la generacion de esa respuesta? 7

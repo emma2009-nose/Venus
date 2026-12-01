@@ -8,6 +8,7 @@ Variables de entorno:
     VENUS_CONSOLA=1  -> deja la consola visible (util para depurar el .exe)
 """
 import os
+import sys
 from pathlib import Path
 
 RAIZ = Path(SPECPATH).resolve()
@@ -26,12 +27,22 @@ ICONO = RAIZ / "venus.ico"
 ICONO = str(ICONO) if ICONO.is_file() else None
 CONSOLA = os.environ.get("VENUS_CONSOLA") == "1"
 
+# pyttsx3 carga su driver con importlib: PyInstaller no lo detecta solo.
+# Se incluye únicamente el driver de la plataforma de compilación.
+HIDDENIMPORTS = ["pyttsx3", "pyttsx3.drivers"]
+if sys.platform == "win32":
+    HIDDENIMPORTS += ["pyttsx3.drivers.sapi5"]
+elif sys.platform == "darwin":
+    HIDDENIMPORTS += ["pyttsx3.drivers.nsss"]
+else:
+    HIDDENIMPORTS += ["pyttsx3.drivers.espeak", "pyttsx3.drivers._espeak"]
+
 a = Analysis(
     ["Venus.py"],
     pathex=[str(RAIZ)],
     binaries=[],
     datas=DATOS,
-    hiddenimports=[],
+    hiddenimports=HIDDENIMPORTS,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
