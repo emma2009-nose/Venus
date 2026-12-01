@@ -8,6 +8,7 @@ from tkinter import messagebox
 
 from ..config import DirDatos
 from ..reminders import RevisarEventosCalendario
+from .acciones import instalar_texto
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
 
@@ -135,6 +136,8 @@ class VentanaCalendario:
                               fill=Pal["verde"], outline="", tags=(Tag,))
             C.tag_bind(Tag, "<Button-1>",
                        lambda E, F=Fecha: self._Elegir(F))
+            C.tag_bind(Tag, "<Button-3>",
+                       lambda E, F=Fecha: self._MenuDia(E, F))
             C.tag_bind(Tag, "<Enter>", lambda E: C.configure(cursor="hand2"))
             C.tag_bind(Tag, "<Leave>", lambda E: C.configure(cursor=""))
 
@@ -159,6 +162,10 @@ class VentanaCalendario:
                       Tags=(Tag,))
                 C.tag_bind(Tag, "<Button-1>",
                            lambda E, Id=Evento.get("id"): self._Editar(Id))
+                C.tag_bind(Tag, "<Button-3>",
+                           lambda E, Id=Evento.get("id"): self._MenuEvento(E, Id))
+                C.tag_bind(Tag, "<Button-2>",
+                           lambda E, Id=Evento.get("id"): self._MenuEvento(E, Id))
                 C.tag_bind(Tag, "<Enter>", lambda E: C.configure(cursor="hand2"))
                 C.tag_bind(Tag, "<Leave>", lambda E: C.configure(cursor=""))
             if len(EventosDia) > 5:
@@ -211,6 +218,7 @@ class VentanaCalendario:
             C.create_window(22, 76 + Indice * 66, window=Entrada,
                             anchor="nw", width=416, height=30)
             Entrada.insert(0, str(Valor))
+            instalar_texto(Entrada, Editable=True)
             Campos[Clave] = Entrada
 
         def Guardar():
@@ -267,6 +275,42 @@ class VentanaCalendario:
     def _Elegir(self, Fecha):
         self.Seleccion = Fecha
         self.Dibujar()
+
+    def _MenuDia(self, Evento, Fecha):
+        Pal = tokens.Paleta()
+        Menu = tk.Menu(self.Ventana, tearoff=0, bd=0, bg=Pal["superficie"],
+                       fg=Pal["texto"], activebackground=Pal["oro"],
+                       activeforeground=Pal["oscuro"])
+        Menu.add_command(
+            label="Nueva nota aquí",
+            command=lambda: (self._Elegir(Fecha), self._Nuevo()))
+        Menu.add_command(label="Ver este día",
+                         command=lambda: self._Elegir(Fecha))
+        try:
+            Menu.tk_popup(Evento.x_root, Evento.y_root)
+        finally:
+            Menu.grab_release()
+        return "break"
+
+    def _MenuEvento(self, Evento, Id):
+        Pal = tokens.Paleta()
+        Menu = tk.Menu(self.Ventana, tearoff=0, bd=0, bg=Pal["superficie"],
+                       fg=Pal["texto"], activebackground=Pal["oro"],
+                       activeforeground=Pal["oscuro"])
+        Menu.add_command(label="Editar", command=lambda: self._Editar(Id))
+        Menu.add_command(label="Borrar",
+                         command=lambda: self._BorrarEvento(Id))
+        try:
+            Menu.tk_popup(Evento.x_root, Evento.y_root)
+        finally:
+            Menu.grab_release()
+        return "break"
+
+    def _BorrarEvento(self, Id):
+        self.Eventos = [E for E in self.Eventos if E.get("id") != Id]
+        self._GuardarEventos()
+        self.Dibujar()
+
 
     def _Anterior(self):
         if self.Mes == 1:

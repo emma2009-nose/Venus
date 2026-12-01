@@ -8,6 +8,7 @@ import logging
 import sqlite3
 import tkinter as tk
 
+from .acciones import instalar_texto
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
 
@@ -83,7 +84,7 @@ class VentanaNotas:
             C, wrap="word", bd=0, highlightthickness=0,
             bg=Pal["superficie"], fg=Pal["texto"],
             font=tokens.Fuente("pequeno"), padx=12, pady=10,
-            cursor="arrow", takefocus=1,
+            cursor="xterm", takefocus=1,
         )
         BarraAyuda = tk.Scrollbar(C, orient="vertical", command=AyudaTexto.yview)
         AyudaTexto.configure(yscrollcommand=BarraAyuda.set)
@@ -93,6 +94,7 @@ class VentanaNotas:
                         width=14, height=262)
         AyudaTexto.insert("1.0", Ayuda)
         AyudaTexto.configure(state="disabled")
+        instalar_texto(AyudaTexto, Editable=False)
 
         texto(C, 28, 400, "Tus notas (se guardan en este equipo)", "dato",
               Pal["bajo"])
@@ -112,6 +114,7 @@ class VentanaNotas:
                         width=14, height=150)
         self.Campo.insert("1.0", self._LeerNotas())
         self.Campo.edit_modified(False)
+        instalar_texto(self.Campo, Editable=True)
 
         BotonCanvas(C, "Guardar notas", 28, 592, 170, 38, self._Guardar,
                     Variante="primario")

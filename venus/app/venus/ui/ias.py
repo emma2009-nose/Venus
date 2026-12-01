@@ -7,6 +7,7 @@ from ia.codigo.proveedores import (
     LeerCuaderno, LeerPrompts, Roles,
 )
 from ..system import AbrirConSistema
+from .acciones import instalar_texto
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
 
@@ -98,6 +99,7 @@ class VentanaIAs:
             T.bind("<MouseWheel>", lambda E, W=T: self._Rueda(E, W))
             T.bind("<Button-4>", lambda E, W=T: self._Rueda(E, W))
             T.bind("<Button-5>", lambda E, W=T: self._Rueda(E, W))
+            instalar_texto(T, Editable=True)
 
         Pie = 650
         BotonCanvas(C, "Guardar", 28, Pie, 140, 40, self._GuardarRol,

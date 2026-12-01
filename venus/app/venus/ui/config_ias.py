@@ -29,6 +29,7 @@ from ..config import (
 )
 from ..system import AbrirConSistema
 from ..theme import Cabecera
+from .acciones import instalar_listbox, instalar_texto
 from .dialogs import PedirTextoDialogo
 
 
@@ -213,10 +214,12 @@ class VentanaConfigIA:
             self._VarAlias = tk.StringVar(
                 master=self.VentanaConfig,
                 value=Roles[self.SoloId]["nombre"])
-            tk.Entry(
+            self._CampoAlias = tk.Entry(
                 FilaAlias, textvariable=self._VarAlias,
                 font=(FuenteMono, 9), width=28,
-            ).pack(side=tk.LEFT)
+            )
+            self._CampoAlias.pack(side=tk.LEFT)
+            instalar_texto(self._CampoAlias, Editable=True)
 
         if not self.SoloId:
             self._MarcoPerfiles = tk.Frame(self.VentanaConfig, bg=Fondo)
@@ -440,6 +443,8 @@ class VentanaConfigIA:
         self._Campos[IdIA] = {
             "base": CampoBase, "clave": CampoClave, "modelo": CampoModelo,
         }
+        for Campo in (CampoBase, CampoClave, CampoModelo):
+            instalar_texto(Campo, Editable=True)
         self._Estados[IdIA] = Estado
         return Tarjeta
 
@@ -829,6 +834,7 @@ class VentanaConfigIA:
             Ventana.destroy()
 
         Lista.bind("<Double-Button-1>", Usar)
+        instalar_listbox(Lista, Acciones=[("Usar", lambda: Usar())])
         Botones = tk.Frame(Ventana, bg=Fondo)
         Botones.pack(pady=(4, 10))
         self._Boton(Botones, "Usar", Usar, Compacto=False).pack(side=tk.LEFT, padx=4)

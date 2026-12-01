@@ -8,6 +8,7 @@ from tkinter import messagebox
 from ia.codigo.ai import ErrorIA, NodoIA
 from ia.codigo.proveedores import CargarTodas
 from ..config import DirDatos, FuenteLectura, TamanoFuente
+from .acciones import instalar_texto
 from .dialogs import PedirTextoDialogo
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
@@ -96,6 +97,7 @@ class VentanaNotasProfesor:
         C.create_window(30, 170, window=self.Texto, anchor="nw", width=840, height=428)
         self.Texto.insert("1.0", self._TextoCuaderno())
         self.Texto.edit_modified(False)
+        instalar_texto(self.Texto, Editable=True)
         self.Texto.bind("<<Modified>>", self._TextoModificado)
         self._HabilitarEditor(self.Cuaderno is not None)
         BotonCanvas(C, "Revisar con Venus", 28, 620, 190, 40,
@@ -485,6 +487,7 @@ class VentanaNotasProfesor:
         C.create_window(18, 52, window=T, anchor="nw", width=484, height=240)
         T.insert("1.0", "\n\n".join(Lineas))
         T.configure(state="disabled")
+        instalar_texto(T, Editable=False)
         BotonCanvas(C, "Cerrar", 18, 306, 120, 36, V.destroy,
                     Variante="secundario")
         self._Resultados = V

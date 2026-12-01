@@ -27,6 +27,7 @@ from ..text import (
     EtiquetaUsuario, LimpiarEtiquetas, NombreCortoManual, ParsearHistorial,
 )
 from ..voz import MENSAJE_SIN_VOZ, Voz
+from .acciones import instalar_arrastre_origen, instalar_destino
 from .consola_cabecera import CabeceraConsola, CompositorConsola, PipelineConsola
 from .dialogs import PedirTextoDialogo
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
@@ -281,7 +282,7 @@ class VentanaMemoriza:
         self.Transcripcion = tk.Text(
             MarcoChat, wrap=tk.WORD, bd=0, highlightthickness=0,
             bg=Fondo, fg=ColorTexto, font=(FuenteLectura, TamanoFuente - 3),
-            padx=8, pady=8, cursor="arrow", state=tk.DISABLED,
+            padx=8, pady=8, cursor="xterm", state=tk.DISABLED,
             exportselection=False,
         )
         BarraChat = tk.Scrollbar(MarcoChat, orient="vertical",
@@ -316,6 +317,13 @@ class VentanaMemoriza:
             font=(FuenteLectura, max(8, TamanoFuente - 5), "italic"),
             spacing1=4, spacing3=4)
         self.Transcripcion.tag_configure("gap", spacing1=6, spacing3=6)
+        # Los mensajes tienen fondo propio (tags «user»/«venus»/«sistema»).
+        # El tag de selección «sel» se crea antes que ellos y queda por debajo,
+        # por lo que la selección no se veía. Se sube y se le da contraste.
+        self.Transcripcion.tag_configure(
+            "sel", background=tokens.Paleta()["oro"],
+            foreground=tokens.Paleta()["oscuro"])
+        self.Transcripcion.tag_raise("sel")
         self._PrepararMenuMensaje()
 
         self._ActualizarZonasProtegidas()
@@ -1213,6 +1221,7 @@ class VentanaMemoriza:
         Menu = self._MenuParaTexto(self.CampoEntrada)
         for Secuencia in ("<Button-3>", "<Button-2>"):
             self.CampoEntrada.bind(Secuencia, lambda E, M=Menu: self._MostrarMenuTexto(E, M))
+        instalar_destino(self.CampoEntrada)
 
 
     # ------------------------------------------------------------------
@@ -1355,6 +1364,18 @@ class VentanaMemoriza:
                                 add="+")
         self.Transcripcion.bind("<ButtonRelease-1>", self._ClicMensaje, add="+")
         self.Transcripcion.bind("<Control-c>", self._CopiarSeleccionEvento)
+        self.Transcripcion.bind("<Control-a>", self._SeleccionarTodoChat)
+        # Permitir arrastrar un mensaje seleccionado hacia otros campos.
+        instalar_arrastre_origen(self.Transcripcion)
+
+    def _SeleccionarTodoChat(self, _Evento=None):
+        """Ctrl+A en la consola: selecciona toda la conversación."""
+        try:
+            self.Transcripcion.tag_remove("sel", "1.0", "end")
+            self.Transcripcion.tag_add("sel", "1.0", "end-1c")
+        except tk.TclError:
+            pass
+        return "break"
 
     def _MensajeEnIndice(self, Indice):
         for Rango in reversed(self._RangosMensajes):

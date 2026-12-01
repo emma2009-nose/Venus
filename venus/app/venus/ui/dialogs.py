@@ -2,6 +2,7 @@ import tkinter as tk
 
 from ..config import Apagado, LargoMaxNombre, NombrePredeterminado
 from ..text import LimpiarNombre
+from .acciones import instalar_texto
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import rect_redondeado, texto
 
@@ -27,6 +28,7 @@ def _Dialogo(Padre, Titulo, Pregunta, Inicial, LargoMaximo,
     C.create_window(32, 94, window=Campo, anchor="nw", width=416, height=28)
     Campo.insert(0, Inicial or "")
     Campo.select_range(0, tk.END)
+    instalar_texto(Campo, Editable=True)
     if EsNombre:
         texto(C, 24, 140, f"máx. {LargoMaxNombre} letras · vacío = {NombrePredeterminado}",
               "dato", Apagado)

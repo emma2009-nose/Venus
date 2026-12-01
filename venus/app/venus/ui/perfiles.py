@@ -57,22 +57,31 @@ class VentanaPerfiles:
             Etiqueta = Perfil["etiqueta"]
             Ias = LeerPerfil(Nombre)
             rect_redondeado(C, 28, Y, Ancho - 28, Y + 84, 8,
-                            Pal["superficie"], Pal["borde"], 1)
-            texto(C, 46, Y + 14, Etiqueta, "titulo", Pal["texto"])
+                            Pal["superficie"], Pal["borde"], 1,
+                            Tags=(f"perf:{Nombre}",))
+            texto(C, 46, Y + 14, Etiqueta, "titulo", Pal["texto"],
+                  Tags=(f"perf:{Nombre}",))
             if Nombre == Activo:
                 texto(C, 46 + tokens.AnchoTexto(C, Etiqueta, "titulo") + 10,
-                      Y + 18, "activo", "dato", Pal["oro"])
+                      Y + 18, "activo", "dato", Pal["oro"],
+                      Tags=(f"perf:{Nombre}",))
             Detalle = " · ".join(
                 f"{Roles[I]['nombre']}: {Ias[I].Modelo or '—'}"
                 for I in (1, 2, 3, 4))
-            texto(C, 46, Y + 44, self._Recortar(Detalle, 82), "dato", Pal["medio"])
+            texto(C, 46, Y + 44, self._Recortar(Detalle, 82), "dato", Pal["medio"],
+                  Tags=(f"perf:{Nombre}",))
             if Nombre == Activo:
-                texto(C, 46, Y + 62, "en uso", "dato", Pal["bajo"])
+                texto(C, 46, Y + 62, "en uso", "dato", Pal["bajo"],
+                      Tags=(f"perf:{Nombre}",))
             else:
                 self._Enlace(C, "Usar", Ancho - 160, Y + 18,
                              lambda N=Nombre: self._Usar(N), Pal)
             self._Enlace(C, "Renombrar equipo", Ancho - 160, Y + 62,
                          lambda N=Nombre, E=Etiqueta: self._Renombrar(N, E), Pal)
+            C.tag_bind(f"perf:{Nombre}", "<Button-3>",
+                       lambda E, N=Nombre, Et=Etiqueta: self._Menu(E, N, Et))
+            C.tag_bind(f"perf:{Nombre}", "<Button-2>",
+                       lambda E, N=Nombre, Et=Etiqueta: self._Menu(E, N, Et))
             Y += 96
 
         Pie = Alto - 58
@@ -93,6 +102,24 @@ class VentanaPerfiles:
         Enlace(C, Texto, X + 120 - Ancho, Y, Comando, Rol="pequeno",
                Color=Pal["medio"], ColorHover=Pal["oro"], ColorLinea=Pal["oro"],
                LineaSiempre=False)
+
+    def _Menu(self, Evento, Nombre, Etiqueta):
+        Pal = tokens.Paleta()
+        Menu = tk.Menu(self.Ventana, tearoff=0, bd=0, bg=Pal["superficie"],
+                       fg=Pal["texto"], activebackground=Pal["oro"],
+                       activeforeground=Pal["oscuro"])
+        Menu.add_command(label="Usar",
+                         command=lambda: self._Usar(Nombre))
+        Menu.add_command(label="Renombrar equipo",
+                         command=lambda: self._Renombrar(Nombre, Etiqueta))
+        Menu.add_separator()
+        Menu.add_command(label="Borrar perfil",
+                         command=lambda: self._BorrarPerfil(Nombre, Etiqueta))
+        try:
+            Menu.tk_popup(Evento.x_root, Evento.y_root)
+        finally:
+            Menu.grab_release()
+        return "break"
 
     @staticmethod
     def _Recortar(Texto, Limite):

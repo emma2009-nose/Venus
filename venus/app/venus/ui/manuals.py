@@ -8,6 +8,7 @@ from tkinter import filedialog, messagebox
 from ..config import RutaManuales
 from ..system import AbrirConSistema
 from ..text import LeerTextoArchivo, NombreCortoManual
+from .acciones import instalar_texto
 from .dialogs import PedirTextoDialogo
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, texto
@@ -382,3 +383,4 @@ class VentanaManuales:
         C.create_window(28, 78, window=T, anchor="nw", width=764, height=598)
         T.insert("1.0", Contenido)
         T.config(state="disabled")
+        instalar_texto(T, Editable=False)
