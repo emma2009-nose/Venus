@@ -165,7 +165,7 @@ def EsPromptBiblioteca(Texto, Rol=None):
     usuario con el de fábrica: si lo editó, manda el suyo.
     """
     Texto = (Texto or "").strip()
-    if not Texto.startswith("ROL "):
+    if not Texto:
         return False
     Candidatos = (Rol,) if Rol else ("P", "R1", "R2", "C")
     for Clave in Candidatos:

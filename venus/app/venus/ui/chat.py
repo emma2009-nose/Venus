@@ -149,6 +149,7 @@ class VentanaMemoriza:
         self._Solicitud = 0
         self._CapturaAutorizada = False
         self._UltimoAgente = ""
+        self._TerminalExplicita = False
         self._RangosMensajes = []
         self._TextoMenu = ""
         self._AnclaDerecha = None
@@ -637,6 +638,28 @@ class VentanaMemoriza:
             self.Compositor.control(True)
         self.AgregarTexto("Sistema", "Control de pantalla autorizado.")
 
+    @staticmethod
+    def _PideTerminalExplicita(Pregunta):
+        Texto = (Pregunta or "").lower()
+        Menciona = any(P in Texto for P in (
+            "terminal", "terminar", "comando", "comandos", "shell"))
+        Verbo = any(V in Texto for V in (
+            "usa ", "usar ", "utiliza", "ejecuta", "hazlo", "haz ",
+            "corre ", "lanza "))
+        return Menciona and Verbo
+
+    def _ActivarTerminal(self):
+        if self.TerminalActiva:
+            return
+        self.TerminalActiva = True
+        try:
+            self.BaseDatos.GuardarAjuste("venus_terminal", "1")
+        except Exception:
+            logging.exception("No se pudo guardar el permiso de terminal")
+        if getattr(self, "Compositor", None) is not None:
+            self.Compositor.terminal(True)
+        self.AgregarTexto("Sistema", "Terminal activada para esta tarea.")
+
     def _AlternarTerminal(self):
         self.TerminalActiva = not self.TerminalActiva
         try:
@@ -1033,9 +1056,10 @@ class VentanaMemoriza:
     def _Confirmar(self, Resumen, Acciones):
         if self._PararVenus.is_set():
             return False
-        # En modo Venus los comandos de terminal se ejecutan sin diálogo.
-        # Los demás modos (y las demás acciones) siguen pidiendo permiso.
-        if self.Modo == "venus" and _SoloTerminal(Acciones):
+        # En Venus, y cuando el usuario pidió la terminal explícitamente,
+        # los comandos de terminal se ejecutan sin diálogo.
+        if _SoloTerminal(Acciones) and (self.Modo == "venus"
+                                        or self._TerminalExplicita):
             return True
         Detalle = "\n".join(
             f"· {A.get('tipo')}: {A.get('comando') or A.get('texto') or A.get('tecla') or ''}"
@@ -1806,7 +1830,7 @@ class VentanaMemoriza:
                             AlProgreso=self._Progreso,
                             Confirmar=self._Confirmar,
                             Parar=self._Cancelar.is_set,
-                            Ingles=Ingles, NivelIngles=NivelIngles,
+                            Ingles=False, NivelIngles=NivelIngles,
                         )
                         Respuesta = AgenteT.Ejecutar(PreguntaIA)
                         self._UltimoAgente = (

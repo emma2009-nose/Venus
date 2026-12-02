@@ -29,11 +29,14 @@ InstruccionesPaso = {
     "REVISION_1": ("Eres R: SOLO revisas. Entrega un INFORME con los hallazgos "
                    "clasificados (ERROR, RIESGO, MEJORA, NO VERIFICABLE), su "
                    "severidad y la corrección mínima. No reescribas el "
-                   "artefacto."),
+                   "artefacto. Responde en viñetas breves."),
+    "REVISION_2": ("Eres R: SOLO revisas el delta. Responde en viñetas breves."),
     "VERIFICAR_1": ("Eres C: SOLO verificas. Adjudica cada hallazgo (CONFIRMADO, "
                     "FALSO POSITIVO, FUERA DE ALCANCE, DUPLICADO, OBSOLETO) y "
                     "entrega la VERSIÓN FILTRADA que P debe aplicar. No "
-                    "redactes el artefacto."),
+                    "redactes el artefacto. Responde en viñetas breves."),
+    "VERIFICAR_2": ("Eres C: SOLO verificas el delta y entregas la VERSIÓN "
+                    "FILTRADA. Responde en viñetas breves."),
     "ENTREGAR": ("Eres P: aplica solo la VERSION_FILTRADA y entrega la "
                  "respuesta final al usuario."),
     "PROFE_BASE": "Eres P: redacta la clase para el usuario.",
@@ -85,7 +88,8 @@ def _Prioridad(Titulo):
 
 class Orquestador:
     def __init__(self, Modo="generacion", Historial=None, AlProgreso=None,
-                 Ingles=False, PromptIngles=False, NivelIngles=1):
+                 Ingles=False, PromptIngles=False, NivelIngles=1,
+                 AlFragmento=None):
         if Modo == "ingles":
             Modo = "profesor"
             Ingles = True
@@ -95,6 +99,7 @@ class Orquestador:
         self.NivelIngles = max(1, min(3, int(NivelIngles or 1)))
         self.Historial = [dict(M) for M in (Historial or [])]
         self.AlProgreso = AlProgreso
+        self.AlFragmento = AlFragmento
         self._Nodos = None
         self._Niveles = {}
         self.Cambios = []
@@ -149,9 +154,8 @@ class Orquestador:
         if not Final:
             Final = ("Las IAs no devolvieron texto. Revisa la configuración de "
                      "«APIs y modelos» y la conexión.")
-        if self.Cambios:
-            Final = ("[Avisos del proceso]\n" + "\n".join(self.Cambios) +
-                     "\n\n" + Final)
+        for Aviso in self.Cambios:
+            logging.warning(Aviso)
         self.Historial.append({"role": "user", "content": Texto})
         self.Historial.append({"role": "assistant", "content": Final})
         return Final
@@ -321,9 +325,6 @@ class Orquestador:
             Prefijo.append("[INSTRUCCIÓN DEL PASO]\n" + InstruccionesPaso[Paso])
         if Idioma:
             Prefijo.append(f"[IDIOMA: {Idioma}]")
-        if self.PromptIngles and Rol == "P":
-            Prefijo.append("[PROMPT DE INGLÉS ACTIVO]\n"
-                           + TextoIngles(self.NivelIngles))
         if self.Modo in ("generar", "generacion") and self.Familia:
             Prefijo.append(f"[FAMILIA DEL MANUAL: {self.Familia}]")
 
@@ -422,11 +423,17 @@ class Orquestador:
                         f"[AVISO] {Rol}: tu prompt propio ocupa {TokensPropios} "
                         f"tokens y el tope de {Nivel} es "
                         f"{limites.presupuestoDe(Nivel)}.")
+        LimitesPaso = {"REVISION_1": 600, "REVISION_2": 600,
+                       "VERIFICAR_1": 600, "VERIFICAR_2": 600}
+        MaxTokens = LimitesPaso.get(Paso)
+        Fragmento = (self.AlFragmento if Paso in (
+            "NORMAL_RESPUESTA", "ENTREGAR", "PROFE_ENTREGAR") else None)
         Inicio = time.perf_counter()
         try:
             Salida = Nodo.Completar(
                 [{"role": "user", "content": Mensaje}],
-                SistemaExtra=Sistema, IgnorarPrompts=Ignorar)
+                MaxTokens=MaxTokens, SistemaExtra=Sistema,
+                IgnorarPrompts=Ignorar, AlFragmento=Fragmento)
         except ErrorIAConfiguracion as E:
             logging.exception("Falló la IA %s en el paso %s", Rol, Paso)
             self._Avisar(f"{Rol} falló: {E}")
@@ -631,7 +638,17 @@ class Orquestador:
             "P", "NORMAL_RESPUESTA",
             self._Cuerpo("P", "NORMAL_RESPUESTA", Texto, Contexto,
                          Idioma=Idioma))
-        return Respuesta or "P no devolvió respuesta. Revisa su configuración."
+        Respuesta = self._LimpiarRespuesta(Respuesta)
+        return Respuesta or "Venus no devolvió respuesta. Revisa su configuración."
+
+    @staticmethod
+    def _LimpiarRespuesta(Texto):
+        """Quita marcas internas que no debe ver el usuario."""
+        Texto = (Texto or "").strip()
+        Texto = re.sub(r"\s*\[SIN REVISI[ÓO]N\]\s*", "", Texto, flags=re.I)
+        Texto = re.sub(r"^\s*-{3,}\s*\n\s*(?:P|Venus)\s*\n+", "", Texto,
+                       flags=re.I)
+        return Texto.strip()
 
     def _ModoProfesor(self, Texto, Contexto):
         """Profesor: P -> R1/R2 (R2 opcional) -> C -> P."""

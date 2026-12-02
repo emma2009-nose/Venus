@@ -777,6 +777,9 @@ def _MatarProceso(Proceso):
 
 def EjecutarTerminal(Comando):
     Comando = _ExpandirAtajos(Comando)
+    if re.search(r"\bsudo\b", Comando or ""):
+        return ("BLOQUEADO: sudo necesita tu contraseña. Ejecútalo tú o "
+                "configura NOPASSWD para ese comando.")
     if _PELIGROSOS.search(Comando or ""):
         return "BLOQUEADO: el comando parece destructivo."
     if not InternetActiva and _RED.search(Comando or ""):

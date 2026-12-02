@@ -20,9 +20,10 @@ from .proveedores import LeerPrompts
 
 MaxReintentos = 5
 
-# Cola de la API gratuita: una llamada a la vez y caché de respuestas.
-_TurnoApiGratis = threading.Lock()
+# Cupo de la API gratuita (dos llamadas a la vez) y caché protegida.
+_CupoApiGratis = threading.Semaphore(2)
 _Cache = {}
+_CerrojoCache = threading.Lock()
 _CacheMaximo = 200
 _CacheSegundos = 3600
 FactoresNivel = {"alto": 1.5, "medio": 1.0, "bajo": 0.5}
@@ -65,6 +66,7 @@ class NodoIA:
         self.Cliente = OpenAI(
             api_key=Proveedor.ApiKey or "ollama",
             base_url=Proveedor.BaseUrl,
+            max_retries=0,
         )
         self.Prompts = LeerPrompts(Proveedor.Id)
         self.Nivel = limites.nivelDeProveedor(Proveedor)
@@ -87,7 +89,8 @@ class NodoIA:
         self.ClienteRespaldo = None
         if self.ModeloRespaldo and self.BaseUrlRespaldo and self.ApiKeyRespaldo:
             self.ClienteRespaldo = OpenAI(
-                api_key=self.ApiKeyRespaldo, base_url=self.BaseUrlRespaldo)
+                api_key=self.ApiKeyRespaldo, base_url=self.BaseUrlRespaldo,
+                max_retries=0)
         try:
             from venus.database import BaseDatos
             Forzar = BaseDatos().LeerAjuste("modelo_respaldo") == "1"
@@ -106,14 +109,15 @@ class NodoIA:
         self.Prompts = LeerPrompts(self.Proveedor.Id)
 
     def MensajesSistema(self):
-        """Sus prompts como mensajes de sistema (intercalados entre llamadas)."""
-        Prompts = list(self.Prompts)
-        if len(Prompts) >= 2 and self.Turno % 2 == 1:
-            Prompts.reverse()
-        return [{"role": "system", "content": P} for P in Prompts]
+        """Sus prompts como mensajes de sistema, siempre en el mismo orden.
+
+        El orden fijo permite que Ollama y las APIs reutilicen el prefijo en
+        caché. Lo variable (contexto, historial) va al final del mensaje.
+        """
+        return [{"role": "system", "content": P} for P in self.Prompts]
 
     def Completar(self, Mensajes, MaxTokens=None, SistemaExtra=None,
-                  IgnorarPrompts=False):
+                  IgnorarPrompts=False, AlFragmento=None):
         """Devuelve el texto de la respuesta, pidiendo continuación si se corta.
 
         SistemaExtra se añade después de los prompts de la IA para que una
@@ -133,16 +137,19 @@ class NodoIA:
 
         if self.Nivel == "apiGratis":
             Clave = self._ClaveCache(Conversacion)
-            with _TurnoApiGratis:
-                Guardado = _LeerCache(Clave)
-                if Guardado is not None:
-                    logging.info("%s: respuesta desde caché", self.Nombre)
-                    return Guardado
-                Unido = self._BucleContinuacion(Conversacion, Tokens)
-                _GuardarCache(Clave, Unido)
-                self._TrazaFin(Inicio, Unido, "caché")
-                return Unido
-        Unido = self._BucleContinuacion(Conversacion, Tokens)
+            Guardado = _LeerCache(Clave)
+            if Guardado is not None:
+                logging.info("%s: respuesta desde caché", self.Nombre)
+                if AlFragmento is not None:
+                    AlFragmento(Guardado)
+                self._TrazaFin(Inicio, Guardado, "caché")
+                return Guardado
+            with _CupoApiGratis:
+                Unido = self._BucleContinuacion(Conversacion, Tokens, AlFragmento)
+            _GuardarCache(Clave, Unido)
+            self._TrazaFin(Inicio, Unido)
+            return Unido
+        Unido = self._BucleContinuacion(Conversacion, Tokens, AlFragmento)
         self._TrazaFin(Inicio, Unido)
         return Unido
 
@@ -170,17 +177,11 @@ class NodoIA:
             ensure_ascii=False, sort_keys=True, default=str)
         return hashlib.sha256(Datos.encode("utf-8")).hexdigest()
 
-    def _BucleContinuacion(self, Conversacion, Tokens):
+    def _BucleContinuacion(self, Conversacion, Tokens, AlFragmento=None):
         Partes = []
         Finish = None
         for Intento in range(self.MaxContinuaciones + 1):
-            Respuesta = self._Llamar(Conversacion, Tokens)
-            try:
-                Eleccion = Respuesta.choices[0]
-                Texto = self._TextoRespuesta(Eleccion.message)
-                Finish = getattr(Eleccion, "finish_reason", None)
-            except (AttributeError, IndexError, TypeError):
-                Texto, Finish = "", None
+            Texto, Finish = self._Llamar(Conversacion, Tokens, AlFragmento)
             Partes.append(Texto)
             if (Finish not in ("length", "max_tokens")
                     or Intento >= self.MaxContinuaciones or not Texto):
@@ -222,7 +223,7 @@ class NodoIA:
             Contenido = Razonamiento.strip()
         return Contenido
 
-    def _Llamar(self, Mensajes, Tokens):
+    def _Llamar(self, Mensajes, Tokens, AlFragmento=None):
         Extra = {}
         EsLocal = self.EsLocal
         if EsLocal:
@@ -241,13 +242,20 @@ class NodoIA:
         }
         if Extra:
             Opciones["extra_body"] = Extra
+        if AlFragmento is not None:
+            Opciones["stream"] = True
 
         UltimoError = None
         for Intento in range(MaxReintentos):
             Opciones["model"] = self.ModeloActivo
             Opciones["max_tokens"] = Tokens
             try:
-                return self.ClienteActivo.chat.completions.create(**Opciones)
+                if AlFragmento is not None:
+                    return self._LeerStream(Opciones, AlFragmento)
+                Respuesta = self.ClienteActivo.chat.completions.create(**Opciones)
+                Eleccion = Respuesta.choices[0]
+                return (self._TextoRespuesta(Eleccion.message),
+                        getattr(Eleccion, "finish_reason", None))
             except Exception as E:
                 logging.warning("Fallo %s | URL=%r | error=%r | causa=%r", self.Nombre, self.Proveedor.BaseUrl, E, E.__cause__)
                 Codigo = getattr(E, "status_code", None)
@@ -293,8 +301,10 @@ class NodoIA:
                      or "rate limit" in TextoError
                      or "overloaded" in TextoError)
                         and Intento < MaxReintentos - 1):
-                    from venus import config
-                    Espera = min(60, config.Espera429 * (2 ** Intento))
+                    Espera = self._EsperaRetryAfter(E)
+                    if Espera is None:
+                        from venus import config
+                        Espera = min(60, config.Espera429 * (2 ** Intento))
                     logging.warning("%s: límite o sobrecarga; espero %.1f s",
                                     self.Nombre, Espera)
                     time.sleep(Espera)
@@ -315,6 +325,86 @@ class NodoIA:
                 raise ErrorIA(f"{self.Nombre}: {E}") from E
         raise ErrorIA(f"{self.Nombre}: {UltimoError}")
 
+    @staticmethod
+    def _EsperaRetryAfter(Error):
+        """Segundos de Retry-After de la respuesta, si la API lo manda."""
+        try:
+            Cabeceras = Error.response.headers
+        except Exception:
+            return None
+        if not Cabeceras:
+            return None
+        Valor = (Cabeceras.get("retry-after")
+                 or Cabeceras.get("Retry-After"))
+        if not Valor:
+            return None
+        try:
+            return max(0.0, min(60.0, float(Valor)))
+        except (TypeError, ValueError):
+            return None
+
+    def _LeerStream(self, Opciones, AlFragmento):
+        Partes = []
+        Finish = None
+        Estado = {"EnThink": False, "Resto": ""}
+        for Trozo in self.ClienteActivo.chat.completions.create(**Opciones):
+            Elecciones = getattr(Trozo, "choices", None) or []
+            if not Elecciones:
+                continue
+            Eleccion = Elecciones[0]
+            Delta = getattr(Eleccion, "delta", None)
+            Texto = getattr(Delta, "content", None) or ""
+            if Texto:
+                Partes.append(Texto)
+                Visible = self._FragmentoVisible(Texto, Estado)
+                if Visible:
+                    AlFragmento(Visible)
+            if getattr(Eleccion, "finish_reason", None):
+                Finish = Eleccion.finish_reason
+        Visible = self._FragmentoVisible("", Estado, Final=True)
+        if Visible:
+            AlFragmento(Visible)
+        return "".join(Partes), Finish
+
+    @staticmethod
+    def _FragmentoVisible(Texto, Estado, Final=False):
+        """Quita <think>...</think> antes de mandar el trozo a la interfaz."""
+        Datos = Estado["Resto"] + (Texto or "")
+        Estado["Resto"] = ""
+        Salida = []
+        Indice = 0
+        while Indice < len(Datos):
+            if Estado["EnThink"]:
+                Cierre = Datos.lower().find("</think", Indice)
+                if Cierre == -1:
+                    if not Final:
+                        Estado["Resto"] = Datos[-8:]
+                    return "".join(Salida)
+                Fin = Datos.find(">", Cierre)
+                if Fin == -1:
+                    if not Final:
+                        Estado["Resto"] = Datos[Cierre:]
+                    return "".join(Salida)
+                Indice = Fin + 1
+                Estado["EnThink"] = False
+            else:
+                Apertura = Datos.lower().find("<think", Indice)
+                if Apertura == -1:
+                    Corte = len(Datos) if Final else max(Indice, len(Datos) - 7)
+                    Salida.append(Datos[Indice:Corte])
+                    if not Final:
+                        Estado["Resto"] = Datos[Corte:]
+                    return "".join(Salida)
+                Salida.append(Datos[Indice:Apertura])
+                Fin = Datos.find(">", Apertura)
+                if Fin == -1:
+                    if not Final:
+                        Estado["Resto"] = Datos[Apertura:]
+                    return "".join(Salida)
+                Indice = Fin + 1
+                Estado["EnThink"] = True
+        return "".join(Salida)
+
 
 def CargarImagenes():
     """Imágenes que la app puede mostrar con [imagen:NOMBRE]."""
@@ -332,20 +422,22 @@ def CargarImagenes():
     return Imagenes
 
 def _LeerCache(Clave):
-    Dato = _Cache.get(Clave)
-    if not Dato:
-        return None
-    Texto, Cuando = Dato
-    if time.time() - Cuando > _CacheSegundos:
-        _Cache.pop(Clave, None)
-        return None
-    return Texto
+    with _CerrojoCache:
+        Dato = _Cache.get(Clave)
+        if not Dato:
+            return None
+        Texto, Cuando = Dato
+        if time.time() - Cuando > _CacheSegundos:
+            _Cache.pop(Clave, None)
+            return None
+        return Texto
 
 
 def _GuardarCache(Clave, Texto):
     if not Texto:
         return
-    if len(_Cache) >= _CacheMaximo:
-        Vieja = min(_Cache, key=lambda K: _Cache[K][1])
-        _Cache.pop(Vieja, None)
-    _Cache[Clave] = (Texto, time.time())
+    with _CerrojoCache:
+        if len(_Cache) >= _CacheMaximo:
+            Vieja = min(_Cache, key=lambda K: _Cache[K][1])
+            _Cache.pop(Vieja, None)
+        _Cache[Clave] = (Texto, time.time())

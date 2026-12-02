@@ -105,7 +105,8 @@ class PruebasBiblioteca(unittest.TestCase):
             for Rol in ("P", "R1", "R2", "C"):
                 Texto = biblioteca.Sistema(Rol, Modo)
                 self.assertIn("REGLAS BASE", Texto)
-                self.assertIn("ROL " + Rol, Texto)
+                Esperado = "VENUS" if Rol == "P" else "ROL " + Rol
+                self.assertIn(Esperado, Texto)
                 self.assertGreater(len(Texto), 300)
 
     def test_familia(self):
@@ -191,7 +192,7 @@ class PruebasFlujoVenus(unittest.TestCase):
         self.assertIsNone(Extra)
         Obj._Nodos["P"].Prompts = []
         Extra = Obj._SistemaExtra("P")
-        self.assertIn("P — escribes", Extra)
+        self.assertIn("Venus — respondes", Extra)
 
 
 class PruebasOtrosModos(unittest.TestCase):
@@ -241,6 +242,60 @@ class PruebasOtrosModos(unittest.TestCase):
                              for C, _ in Obj._Nodos["C"].Llamadas), 1)
         self.assertFalse(any("[PASO: VERIFICAR_2]" in C
                              for C, _ in Obj._Nodos["C"].Llamadas))
+
+    def test_limite_de_salida_y_streaming_por_paso(self):
+        class NodoCaptura(NodoFalso):
+            def __init__(self, Rol, IdIA, Respuestas, Prompts=None):
+                super().__init__(Rol, IdIA, Respuestas, Prompts)
+                self.Tokens = []
+                self.Fragmentos = []
+
+            def Completar(self, Mensajes, **Claves):
+                self.Tokens.append(Claves.get("MaxTokens"))
+                self.Fragmentos.append(Claves.get("AlFragmento"))
+                return super().Completar(Mensajes, **Claves)
+
+        Recibidos = []
+        Obj = flujo.Orquestador("generacion", AlFragmento=Recibidos.append)
+        Obj._Nodos = {
+            "P": NodoCaptura("P", 4, {"BORRADOR": "v1", "ENTREGAR": "final"}),
+            "R1": NodoCaptura("R1", 2, {"REVISION_1": "informe"}),
+            "R2": NodoCaptura("R2", 3, {"REVISION_1": "informe"}),
+            "C": NodoCaptura("C", 1, {"VERIFICAR_1": "filtrado"}),
+        }
+        Obj._SoloP = False
+        Obj.Familia = "universal"
+        Obj._ModoGeneracion("manual", "")
+        self.assertEqual(Obj._Nodos["R1"].Tokens, [600])
+        self.assertEqual(Obj._Nodos["C"].Tokens, [600])
+        self.assertEqual(Obj._Nodos["P"].Tokens, [None, None])
+        self.assertEqual(Obj._Nodos["R1"].Fragmentos, [None])
+        self.assertIsNotNone(Obj._Nodos["P"].Fragmentos[-1])
+
+    def test_ingles_no_se_duplica_y_es_capa(self):
+        Obj = flujo.Orquestador("normal", Ingles=True, PromptIngles=True)
+        Obj._Nodos = {"P": NodoFalso("P", 4, {})}
+        Cuerpo = Obj._Cuerpo("P", "NORMAL_RESPUESTA", "hola", [])
+        self.assertNotIn("[PROMPT DE INGLÉS ACTIVO]",
+                         "\n".join(Cuerpo["prefijo"]))
+        Extra = Obj._SistemaExtra("P")
+        self.assertIn("CAPA DE INGLÉS", Extra)
+
+    def test_pide_terminal_explicita(self):
+        from venus.ui.chat import VentanaMemoriza
+        self.assertTrue(VentanaMemoriza._PideTerminalExplicita(
+            "usa la terminal para cerrar los puertos"))
+        self.assertTrue(VentanaMemoriza._PideTerminalExplicita(
+            "tengo puertos abiertos, usa la terminar plis"))
+        self.assertFalse(VentanaMemoriza._PideTerminalExplicita(
+            "como hacer pan"))
+
+    def test_normal_limpia_marcas_internas(self):
+        Obj = flujo.Orquestador("normal")
+        Obj._Nodos = {"P": NodoFalso("P", 4, {
+            "NORMAL_RESPUESTA": '---\nP\n\n"Hola" [SIN REVISIÓN]'})}
+        Obj._SoloP = True
+        self.assertEqual(Obj._ModoNormal("hola", ""), '"Hola"')
 
     def test_normal_usa_biblioteca(self):
         Obj = flujo.Orquestador("normal")
@@ -389,6 +444,75 @@ class PruebasNivelAutomatico(unittest.TestCase):
         Obj._ParaleloPasos([("P", "AMPLIAR", []),
                             ("R1", "REVISION_1", [])], "texto", "")
         self.assertEqual(Orden, ["in-P", "out-P", "in-R1", "out-R1"])
+
+
+class PruebasStreaming(unittest.TestCase):
+    def _nodo(self):
+        from ia.codigo import ai, proveedores
+        Proveedor = proveedores.Proveedor(
+            Id=4, Rol="P", Nombre="Venus",
+            BaseUrl="https://api.deepseek.com/v1", ApiKey="k",
+            Modelo="deepseek-flash")
+        Nodo = ai.NodoIA(Proveedor)
+        Nodo.Prompts = []
+        return Nodo
+
+    def test_orden_de_prompts_estable(self):
+        Nodo = self._nodo()
+        Nodo.Prompts = ["A", "B"]
+        Nodo.Turno = 0
+        self.assertEqual([M["content"] for M in Nodo.MensajesSistema()],
+                         ["A", "B"])
+        Nodo.Turno = 1
+        self.assertEqual([M["content"] for M in Nodo.MensajesSistema()],
+                         ["A", "B"])
+
+    def test_streaming_filtra_think(self):
+        Nodo = self._nodo()
+
+        class Delta:
+            def __init__(self, Texto):
+                self.content = Texto
+                self.reasoning_content = "no debe verse"
+
+        class Eleccion:
+            def __init__(self, Texto, Fin=None):
+                self.delta = Delta(Texto)
+                self.finish_reason = Fin
+
+        class Trozo:
+            def __init__(self, Texto, Fin=None):
+                self.choices = [Eleccion(Texto, Fin)]
+
+        class Completions:
+            def create(self, **Opciones):
+                self.Opciones = Opciones
+                return iter([Trozo("Hola"), Trozo(" <thi"),
+                             Trozo("nk>oculto</think>mun"),
+                             Trozo("do", "stop")])
+
+        class Cliente:
+            chat = SimpleNamespace(completions=Completions())
+
+        Nodo.ClienteActivo = Cliente()
+        Fragmentos = []
+        Texto = Nodo.Completar(
+            [{"role": "user", "content": "hola"}], IgnorarPrompts=True,
+            AlFragmento=Fragmentos.append)
+        self.assertEqual("".join(Fragmentos), "Hola mundo")
+        self.assertIn("oculto", Texto)
+
+    def test_retry_after(self):
+        from ia.codigo import ai
+
+        class Error:
+            response = SimpleNamespace(headers={"retry-after": "7"})
+
+        self.assertEqual(ai.NodoIA._EsperaRetryAfter(Error()), 7.0)
+        Error.response.headers = {"retry-after": "999"}
+        self.assertEqual(ai.NodoIA._EsperaRetryAfter(Error()), 60.0)
+        Error.response.headers = {}
+        self.assertIsNone(ai.NodoIA._EsperaRetryAfter(Error()))
 
 
 class PruebasPrecalentado(unittest.TestCase):
@@ -700,6 +824,41 @@ class PruebasAgentes(unittest.TestCase):
         finally:
             control.Dispositivo = Original
             control.ZonasProtegidas = []
+
+    def test_terminal_actua_y_convierte_sudo(self):
+        from ia.codigo import agente_terminal
+        Originales = (agente_terminal.CargarTodas, agente_terminal.NodoIA,
+                      agente_terminal.control.EjecutarTerminal)
+        Ejecutados = []
+
+        class NodoSecuencia(self.NodoFalso):
+            def __init__(self, Proveedor):
+                super().__init__(Proveedor)
+                self.Paso = 0
+
+            def Completar(self, *A, **K):
+                self.Paso += 1
+                if self.Paso == 1:
+                    return ('{"accion":"responder","texto":"Puedes usar '
+                            'sudo ufw status y luego ejecuta el comando."}')
+                if self.Paso == 2:
+                    return '{"accion":"terminal","comando":"sudo ufw status"}'
+                return '{"accion":"responder","texto":"Listo."}'
+
+        agente_terminal.CargarTodas = lambda ParaUso=False: self._proveedores()
+        agente_terminal.NodoIA = NodoSecuencia
+        agente_terminal.control.EjecutarTerminal = (
+            lambda Comando: Ejecutados.append(Comando) or "ok")
+        try:
+            Agente = agente_terminal.AgenteTerminal(
+                Confirmar=lambda *A: True)
+            Agente.Ejecutar("cierra los puertos")
+        finally:
+            (agente_terminal.CargarTodas, agente_terminal.NodoIA,
+             agente_terminal.control.EjecutarTerminal) = Originales
+        self.assertTrue(agente_terminal.PROMPT.count("pkexec") >= 1)
+        self.assertIn("ss -tuln", agente_terminal.PROMPT)
+        self.assertEqual(Ejecutados, ["pkexec ufw status"])
 
     def test_agente_terminal_inicia(self):
         from ia.codigo import agente_terminal
