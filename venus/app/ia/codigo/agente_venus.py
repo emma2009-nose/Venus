@@ -31,6 +31,15 @@ compartir pantalla. Pide confirmación antes de borrar, instalar o enviar.
 
 PROMPT = biblioteca.SistemaAgente() or PROMPT_RESPALDO
 
+_ANUNCIOS = ("abriendo", "voy a ", "ahora abro", "estoy abriendo", "procedo",
+             "déjame", "dejame", "intentando", "abriré", "abrire")
+
+
+def _PareceAnuncio(Texto):
+    """True si el texto anuncia una acción en vez de ejecutarla."""
+    Bajo = (Texto or "").lower()
+    return any(Frase in Bajo for Frase in _ANUNCIOS)
+
 
 
 class AgenteVenus:
@@ -74,6 +83,9 @@ class AgenteVenus:
                 except Exception:
                     logging.exception("No se pudo cargar el asesor %s", Proveedor.Rol)
         self.Nombres = {V["clave"]: V["nombre"] for V in Roles.values()}
+        self.Resumen = ""
+        self.Pasos = 0
+        self.Acciones = []
         self._Ejecutor = None
         self._Pendiente = None
         self._VueltasPendiente = 0
@@ -224,7 +236,10 @@ class AgenteVenus:
 
     def Ejecutar(self, Objetivo):
         try:
-            return self._Bucle(Objetivo)
+            Texto = self._Bucle(Objetivo)
+        except Exception as Error:
+            logging.exception("Falló el agente de Venus")
+            Texto = f"Error del agente: {Error}"
         finally:
             if self._Pendiente is not None:
                 self._Pendiente.cancel()
@@ -232,11 +247,23 @@ class AgenteVenus:
             if self._Ejecutor is not None:
                 self._Ejecutor.shutdown(wait=False, cancel_futures=True)
                 self._Ejecutor = None
+        self.Resumen = self._Resumen(Objetivo, Texto)
+        return Texto
+
+    def _Resumen(self, Objetivo, Texto):
+        Acciones = "; ".join(self.Acciones[-12:]) or "ninguna"
+        return (f"Objetivo: {Objetivo}\n"
+                f"Pasos: {self.Pasos}\n"
+                f"Acciones: {Acciones}\n"
+                f"Resultado: {(Texto or '').strip()[:400]}")
 
     def _Bucle(self, Objetivo):
         if self.NodoP is None:
             return "Falta Venus (P) para usar el modo Venus."
         Historial = []
+        self.Pasos = 0
+        self.Acciones = []
+        self._NudgeHecho = False
         for Indice in range(self.CapturasIniciales):
             if self._Parado():
                 return "Detenido por el usuario."
@@ -250,6 +277,7 @@ class AgenteVenus:
         Pasos = 0
         while True:
             Pasos += 1
+            self.Pasos = Pasos
             if Pasos > self.MaxPasos:
                 return (f"Detenido: alcancé el límite de {self.MaxPasos} pasos "
                         "sin terminar. Revisa la tarea y vuelve a intentarlo.")
@@ -359,6 +387,18 @@ class AgenteVenus:
                             "Reintenta con una instrucción más concreta.")
             Accion = str(Datos.get("accion", "")).lower()
             if Accion == "responder":
+                TextoRespuesta = str(Datos.get("texto", "")).strip()
+                if (not self._NudgeHecho and not self.Acciones
+                        and _PareceAnuncio(TextoRespuesta)):
+                    # Anunció algo pero no ejecutó nada: se le pide la acción.
+                    self._NudgeHecho = True
+                    Historial.append(
+                        "AVISO: tu respuesta anterior solo anunció una acción "
+                        "y no ejecutó nada. Si la tarea pide abrir, navegar o "
+                        "hacer algo, emite YA la acción JSON (navegador o "
+                        "actuar). No respondas que lo haces.")
+                    self._Avisar("Venus · reclamando la acción…")
+                    continue
                 if self._Pendiente is not None:
                     self._Avisar("Venus · esperando a R y C antes de responder…")
                     if self._RecogerAyuda(Historial, Esperar=True):
@@ -438,6 +478,8 @@ class AgenteVenus:
                     Resultado = control.EjecutarAccion(Elemento, Captura)
                     logging.info("Acción %s: %s", Elemento.get("tipo"),
                                  str(Resultado)[:400])
+                    self.Acciones.append(
+                        f"{Elemento.get('tipo')}: {str(Resultado)[:60]}")
                     Historial.append(f"ACCIÓN {Elemento.get('tipo')}: {Resultado[:500]}")
                     self._Avisar(f"Venus · {Elemento.get('tipo')} · hecho")
                     time.sleep(0.2)

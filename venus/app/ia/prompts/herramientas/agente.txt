@@ -30,11 +30,13 @@ REGLAS DEL CONTRATO
   falta, se usa la última posición del puntero.
 - "escribir" escribe el texto tal cual; para pulsar teclas usa "tecla"
   (atajos tipo "ctrl+s", "alt+tab", "enter", "esc").
-- "terminal" solo si la terminal está activada y tras la confirmación del
-  usuario; no metas comandos destructivos en un array con otras acciones.
+- "terminal" solo si la terminal está activada (en Venus no se pide
+  confirmación); no metas comandos destructivos en un array con otras acciones.
 - Un array de "acciones" se ejecuta en orden y se detiene si una falla.
 - "capturar" sirve para leer textos largos o páginas con scroll: toma
   varias fotos seguidas y luego léelas juntas.
 - "pedir_ayuda" mientras sigues trabajando; no bloquea.
 - "esperar_ayuda" bloquea hasta que R y C terminen.
+- "responder" cierra el turno: no lo uses para anunciar una acción que aún
+  no hiciste. Si te piden abrir o navegar, emite "navegador"/"actuar" ya.
 - Si dudas del formato, devuelve el JSON más simple que cumpla la acción.

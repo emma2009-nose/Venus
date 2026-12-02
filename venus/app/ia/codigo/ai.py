@@ -6,6 +6,7 @@ si la carpeta no tiene prompts, el nodo no recibe mensajes de sistema.
 """
 import hashlib
 import json
+import os
 import logging
 import re
 import threading
@@ -67,6 +68,9 @@ class NodoIA:
         )
         self.Prompts = LeerPrompts(Proveedor.Id)
         self.Nivel = limites.nivelDeProveedor(Proveedor)
+        self.EsLocal = limites.esLocal(self.Nivel)
+        self.Timeout = 300 if self.EsLocal else 120
+        self.KeepAlive = os.environ.get("VENUS_KEEP_ALIVE", "30m")
         self.Turno = 0
         self.NivelIA = (Proveedor.Modo if Proveedor.Modo in FactoresNivel
                         else _NivelGuardado())
@@ -122,6 +126,10 @@ class NodoIA:
         self.Turno += 1
         Conversacion = Sistema + [dict(M) for M in Mensajes]
         Tokens = MaxTokens or self.MaxTokens
+        TokensEntrada = self._TokensEntrada(Conversacion)
+        logging.info("→ %s | %s | %s | %d tok de entrada",
+                     self.Nombre, self.Nivel, self.ModeloActivo, TokensEntrada)
+        Inicio = time.perf_counter()
 
         if self.Nivel == "apiGratis":
             Clave = self._ClaveCache(Conversacion)
@@ -132,8 +140,29 @@ class NodoIA:
                     return Guardado
                 Unido = self._BucleContinuacion(Conversacion, Tokens)
                 _GuardarCache(Clave, Unido)
+                self._TrazaFin(Inicio, Unido, "caché")
                 return Unido
-        return self._BucleContinuacion(Conversacion, Tokens)
+        Unido = self._BucleContinuacion(Conversacion, Tokens)
+        self._TrazaFin(Inicio, Unido)
+        return Unido
+
+    @staticmethod
+    def _TokensEntrada(Conversacion):
+        Total = 0
+        for Mensaje in Conversacion:
+            Contenido = Mensaje.get("content")
+            if isinstance(Contenido, str):
+                Total += limites.contarTokens(Contenido)
+            elif isinstance(Contenido, list):
+                for Parte in Contenido:
+                    if isinstance(Parte, dict) and Parte.get("type") == "text":
+                        Total += limites.contarTokens(Parte.get("text", ""))
+        return Total
+
+    def _TrazaFin(self, Inicio, Texto, Nota=""):
+        logging.info("← %s | %.1f s | %d tok de salida%s",
+                     self.Nombre, time.perf_counter() - Inicio,
+                     limites.contarTokens(Texto), f" ({Nota})" if Nota else "")
 
     def _ClaveCache(self, Conversacion):
         Datos = json.dumps(
@@ -195,8 +224,10 @@ class NodoIA:
 
     def _Llamar(self, Mensajes, Tokens):
         Extra = {}
-        EsLocal = (self.Proveedor.Tipo == "local"
-                   or "11434" in self.Proveedor.BaseUrl)
+        EsLocal = self.EsLocal
+        if EsLocal:
+            # Ollama lo acepta en el endpoint compatible con OpenAI.
+            Extra["keep_alive"] = self.KeepAlive
         if not EsLocal:
             if self.Proveedor.Razonamiento == "off":
                 Extra["thinking"] = {"type": "disabled"}
@@ -206,6 +237,7 @@ class NodoIA:
             "model": self.ModeloActivo,
             "messages": Mensajes,
             "max_tokens": Tokens,
+            "timeout": self.Timeout,
         }
         if Extra:
             Opciones["extra_body"] = Extra
@@ -270,6 +302,11 @@ class NodoIA:
                 if (Codigo == 503 or "503" in str(E)) and Intento < MaxReintentos - 1:
                     time.sleep(min(60, 3 * (2 ** Intento)))
                     continue
+                if "timeout" in TextoError or "timed out" in TextoError:
+                    raise ErrorIA(
+                        f"{self.Nombre}: no respondió en {self.Timeout} s. "
+                        "El modelo local puede estar cargando; reintenta o "
+                        "usa la API.") from E
                 if "Connection error" in str(E) or "timed out" in str(E).lower():
                     raise ErrorIA(
                         f"{self.Nombre}: no se pudo conectar. Revisa internet y la URL "

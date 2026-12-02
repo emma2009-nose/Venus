@@ -391,6 +391,47 @@ class PruebasNivelAutomatico(unittest.TestCase):
         self.assertEqual(Orden, ["in-P", "out-P", "in-R1", "out-R1"])
 
 
+class PruebasPrecalentado(unittest.TestCase):
+    def test_precalienta_solo_si_es_local(self):
+        from ia.codigo import precalentar, proveedores, ai
+
+        class Nodo:
+            Llamadas = 0
+
+            def __init__(self, Proveedor):
+                pass
+
+            def Completar(self, *A, **K):
+                Nodo.Llamadas += 1
+                return "ok"
+
+        Originales = (proveedores.CargarTodas, ai.NodoIA)
+        proveedores.CargarTodas = lambda ParaUso=False: [
+            SimpleNamespace(Rol="P", Tipo="local", Modelo="m",
+                            Lista=lambda: True)]
+        ai.NodoIA = Nodo
+        try:
+            self.assertTrue(precalentar.PrecalentarP())
+        finally:
+            proveedores.CargarTodas, ai.NodoIA = Originales
+        self.assertEqual(Nodo.Llamadas, 1)
+
+    def test_no_precalienta_una_api(self):
+        from ia.codigo import precalentar, proveedores
+
+        Original = proveedores.CargarTodas
+        proveedores.CargarTodas = lambda ParaUso=False: [
+            SimpleNamespace(Rol="P", Tipo="api", Modelo="m",
+                            Lista=lambda: True)]
+        try:
+            self.assertFalse(precalentar.PrecalentarP())
+        finally:
+            proveedores.CargarTodas = Original
+
+    def test_presupuesto_local16(self):
+        self.assertEqual(limites.presupuestoDe("local16"), 600)
+
+
 class PruebasInterfaz(unittest.TestCase):
     """Comprobaciones estáticas de la UI (sin abrir ventanas)."""
 
@@ -522,6 +563,67 @@ class PruebasAgentes(unittest.TestCase):
         self.assertEqual(Registro[0][:2], (control.EV_ABS, control.ABS_X))
         self.assertAlmostEqual(Registro[0][2] * 1920 / control.ABS_MAXIMO,
                                960, delta=2)
+
+    def test_agente_deja_resumen_para_el_chat(self):
+        from ia.codigo import agente_venus
+        Originales = (agente_venus.CargarTodas, agente_venus.NodoIA,
+                      agente_venus.control.CapturarPantalla)
+
+        class NodoResponde(self.NodoFalso):
+            def Completar(self, *A, **K):
+                return '{"accion":"responder","texto":"listo"}'
+
+        agente_venus.CargarTodas = lambda ParaUso=False: self._proveedores()
+        agente_venus.NodoIA = NodoResponde
+        agente_venus.control.CapturarPantalla = lambda Padre=None: {
+            "b64": "", "ancho": 800, "alto": 600,
+            "pantalla_ancho": 800, "pantalla_alto": 600}
+        try:
+            Agente = agente_venus.AgenteVenus()
+            Salida = Agente.Ejecutar("abre el navegador")
+        finally:
+            (agente_venus.CargarTodas, agente_venus.NodoIA,
+             agente_venus.control.CapturarPantalla) = Originales
+        self.assertEqual(Salida, "listo")
+        self.assertIn("Objetivo: abre el navegador", Agente.Resumen)
+        self.assertIn("Acciones:", Agente.Resumen)
+        self.assertIn("Resultado: listo", Agente.Resumen)
+
+    def test_reclama_accion_si_solo_anuncia(self):
+        from ia.codigo import agente_venus
+        Originales = (agente_venus.CargarTodas, agente_venus.NodoIA,
+                      agente_venus.control.CapturarPantalla)
+
+        class NodoAnuncia(self.NodoFalso):
+            def __init__(self, Proveedor):
+                super().__init__(Proveedor)
+                self.N = 0
+
+            def Completar(self, *A, **K):
+                self.N += 1
+                if self.N == 1:
+                    return ('{"accion":"responder","texto":'
+                            '"Abriendo el navegador para acceder al editor."}')
+                return '{"accion":"responder","texto":"No puedo."}'
+
+        agente_venus.CargarTodas = lambda ParaUso=False: self._proveedores()
+        agente_venus.NodoIA = NodoAnuncia
+        agente_venus.control.CapturarPantalla = lambda Padre=None: {
+            "b64": "", "ancho": 800, "alto": 600,
+            "pantalla_ancho": 800, "pantalla_alto": 600}
+        try:
+            Agente = agente_venus.AgenteVenus()
+            Salida = Agente.Ejecutar("abre python online")
+        finally:
+            (agente_venus.CargarTodas, agente_venus.NodoIA,
+             agente_venus.control.CapturarPantalla) = Originales
+        self.assertEqual(Salida, "No puedo.")
+        self.assertGreaterEqual(Agente.NodoP.N, 2)
+
+    def test_prompt_corto_obliga_a_actuar(self):
+        Texto = biblioteca.SistemaAgente("corta")
+        self.assertIn("Si te piden abrir", Texto)
+        self.assertIn("responder", Texto)
 
     def test_agente_venus_no_lleva_la_guia_de_terminal(self):
         from ia.codigo import agente_venus

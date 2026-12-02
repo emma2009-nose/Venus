@@ -46,7 +46,7 @@ Cada prompt tiene dos versiones: completa (X.txt) y corta (X.corta.txt).
 La corta se usa en local8, local16 y apiGratis; la completa solo en apiPago.
 
 Presupuesto de tokens de prompt por llamada:
-    local8 500 · local16 1000 · apiGratis 800 · apiPago 3000
+    local8 500 · local16 600 · apiGratis 800 · apiPago 3000
 
 La app compone el prompt, recorta las piezas de menor prioridad para no
 pasarse y, si ni el texto fijo cabe, baja a la variante corta. Los topes se

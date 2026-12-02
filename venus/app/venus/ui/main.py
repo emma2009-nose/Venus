@@ -19,6 +19,7 @@ from .inicio import Inicio
 from .manuals import VentanaManuales
 from .notes import VentanaNotas
 from .perfiles import VentanaPerfiles
+from ia.codigo.precalentar import PrecalentarEnSegundoPlano
 from .settings import VentanaAjustes
 
 GeometriaPrincipal = (1180, 780)
@@ -90,6 +91,7 @@ class VentanaPrincipal(tk.Tk):
         return self._ModuloAjustes
 
     def AbrirConsola(self):
+        PrecalentarEnSegundoPlano()
         self.ModuloMemoriza.MostrarVentanaMemoriza()
 
     def AbrirManuales(self):
@@ -143,6 +145,7 @@ class VentanaPrincipal(tk.Tk):
             self, self.BaseDatos, AlGuardar=self._ConfigCambiada, Obligatoria=False)
 
     def _ConfigCambiada(self):
+        PrecalentarEnSegundoPlano(Forzar=True)
         if self._ModuloMemoriza is not None:
             self._ModuloMemoriza.ConfigCambiada()
         self.Inicio.refrescar()

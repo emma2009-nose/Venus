@@ -148,6 +148,7 @@ class VentanaMemoriza:
         self._Cancelar = threading.Event()
         self._Solicitud = 0
         self._CapturaAutorizada = False
+        self._UltimoAgente = ""
         self._RangosMensajes = []
         self._TextoMenu = ""
         self._AnclaDerecha = None
@@ -1698,6 +1699,15 @@ class VentanaMemoriza:
         if Aviso:
             messagebox.showwarning("Venus", Aviso, parent=self.VentanaMemoriza)
             return
+        # Si es un seguimiento de lo que hizo el agente, P recibe el resumen
+        # de esa ejecución; si no, no tendría ni idea de qué responder.
+        if (TextoIA is None and self.Modo == "venus" and self._UltimoAgente
+                and not self._PareceTareaDeEquipo(Pregunta)
+                and not self._PareceTareaDeTerminal(Pregunta)):
+            TextoIA = ("[ÚLTIMA EJECUCIÓN DEL AGENTE]\n"
+                       + self._UltimoAgente
+                       + "\n\n[PREGUNTA DEL USUARIO]\n" + Pregunta)
+            Visible = Pregunta
         PreguntaUsuario = Visible or Pregunta
         PreguntaIA = TextoIA or Pregunta
         Especial = TextoIA is not None
@@ -1799,6 +1809,9 @@ class VentanaMemoriza:
                             Ingles=Ingles, NivelIngles=NivelIngles,
                         )
                         Respuesta = AgenteT.Ejecutar(PreguntaIA)
+                        self._UltimoAgente = (
+                            f"Objetivo: {PreguntaIA}\nTerminal: "
+                            + (Respuesta or "")[:400])
                         self._HistorialIA.append({"role": "user", "content": PreguntaUsuario})
                         self._HistorialIA.append(
                             {"role": "assistant", "content": Respuesta})
@@ -1815,6 +1828,8 @@ class VentanaMemoriza:
                             Ingles=Ingles, NivelIngles=NivelIngles,
                         )
                         Respuesta = Agente.Ejecutar(PreguntaIA)
+                        self._UltimoAgente = (Agente.Resumen or
+                                              self._UltimoAgente)
                         self._HistorialIA.append({"role": "user", "content": PreguntaUsuario})
                         self._HistorialIA.append(
                             {"role": "assistant", "content": Respuesta})

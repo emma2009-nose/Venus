@@ -17,7 +17,7 @@ import os
 
 presupuestos = {
     "local8": 500,
-    "local16": 1000,
+    "local16": 600,
     "apiGratis": 800,
     "apiPago": 3000,
 }
