@@ -1,0 +1,191 @@
+"""Presupuesto de tokens y niveles de ejecución.
+
+Cuatro niveles según dónde corra la IA:
+
+    local8      IA local con 8 GB de RAM (num_ctx 2048)
+    local16     IA local con 16 GB de RAM (num_ctx 4096)
+    apiGratis   API gratuita, con cuota
+    apiPago     API de pago
+
+Cada nivel tiene un tope de tokens de prompt. `armarCuerpo()` compone el
+mensaje y recorta las piezas de menor prioridad hasta caber; si ni el texto
+fijo cabe, lanza `errorPresupuesto` para que quien llama baje de variante.
+
+Se cuenta con tiktoken si está instalado; si no, con len(texto) // 4.
+"""
+import os
+
+presupuestos = {
+    "local8": 500,
+    "local16": 1000,
+    "apiGratis": 800,
+    "apiPago": 3000,
+}
+
+niveles = tuple(presupuestos)
+
+# Con menos de esto no vale la pena recortar: se descarta la pieza.
+minimoTokensPieza = 24
+
+_Encoder = None
+_EncoderProbado = False
+
+
+def _encoder():
+    global _Encoder, _EncoderProbado
+    if not _EncoderProbado:
+        _EncoderProbado = True
+        try:
+            import tiktoken
+            _Encoder = tiktoken.get_encoding("cl100k_base")
+        except Exception:
+            _Encoder = None
+    return _Encoder
+
+
+def contarTokens(texto):
+    """Tokens aproximados del texto."""
+    texto = texto or ""
+    if not texto:
+        return 0
+    Encoder = _encoder()
+    if Encoder is not None:
+        try:
+            return len(Encoder.encode(texto))
+        except Exception:
+            pass
+    return max(1, len(texto) // 4)
+
+
+def recortarATokens(texto, tokens):
+    """Devuelve el mayor prefijo del texto que cabe en `tokens`."""
+    texto = texto or ""
+    if tokens <= 0 or not texto:
+        return ""
+    Sufijo = "\n[…recortado…]"
+    if contarTokens(Sufijo) >= tokens:
+        return ""
+    if contarTokens(texto) <= tokens:
+        return texto
+    Limite = max(1, int(tokens * 4))
+    Recorte = texto[:Limite].rstrip()
+    while Recorte and contarTokens(Recorte + Sufijo) > tokens:
+        Recorte = Recorte[:max(1, int(len(Recorte) * 0.9))].rstrip()
+    if not Recorte:
+        return ""
+    return Recorte + Sufijo
+
+
+class errorPresupuesto(Exception):
+    """El texto fijo ya supera el tope del nivel."""
+
+    def __init__(self, nivel, tokens, tope):
+        self.nivel = nivel
+        self.tokens = tokens
+        self.tope = tope
+        super().__init__(
+            f"El prompt fijo de {nivel} ocupa {tokens} tokens y el tope es {tope}.")
+
+
+def presupuestoDe(nivel):
+    return presupuestos.get(nivel, presupuestos["local8"])
+
+
+def ajustarTope(nivel, tope):
+    """Permite subir el tope por entorno (VENUS_TOPE_API_PAGO=6000)."""
+    Valor = os.environ.get(f"VENUS_TOPE_{nivel.upper()}")
+    if Valor:
+        try:
+            return max(100, int(Valor))
+        except ValueError:
+            pass
+    return tope
+
+
+def varianteDe(nivel):
+    """Variante de prompt: corta para local y API gratuita; completa para pago."""
+    return "completa" if nivel == "apiPago" else "corta"
+
+
+def turnosHistorial(nivel):
+    """Turnos recientes que se mandan a P (el resto se resume)."""
+    return {"local8": 4, "local16": 4, "apiGratis": 6, "apiPago": 10}.get(
+        nivel, 4)
+
+
+def esLocal(nivel):
+    return nivel in ("local8", "local16")
+
+
+def nivelDeProveedor(proveedor):
+    """Deduce el nivel a partir del proveedor configurado."""
+    Forzado = (os.environ.get("VENUS_NIVEL") or "").strip()
+    if Forzado in niveles:
+        return Forzado
+    Base = ((getattr(proveedor, "BaseUrl", "") or "") + " "
+            + (getattr(proveedor, "Tipo", "") or "")).lower()
+    EsLocal = (getattr(proveedor, "Tipo", "") == "local"
+               or "localhost" in Base or "127.0.0.1" in Base
+               or "11434" in Base or "0.0.0.0" in Base)
+    if EsLocal:
+        Preferido = (os.environ.get("VENUS_NIVEL_LOCAL") or "local8").strip()
+        return Preferido if Preferido in ("local8", "local16") else "local8"
+    Preferido = (os.environ.get("VENUS_NIVEL_API") or "apiGratis").strip()
+    return Preferido if Preferido in ("apiGratis", "apiPago") else "apiGratis"
+
+
+def configurarOllama():
+    """Ajustes de Ollama para no recargar modelos entre pasos.
+
+    Son variables del servidor: si Ollama ya está corriendo no cambian; si
+    la app lo arranca, se aplican. Se dejan puestas sin pisar lo del usuario.
+    """
+    os.environ.setdefault("OLLAMA_KEEP_ALIVE", "30m")
+    os.environ.setdefault("OLLAMA_MAX_LOADED_MODELS", "1")
+    os.environ.setdefault("OLLAMA_NUM_PARALLEL", "1")
+
+
+def armarCuerpo(fijo, piezas, nivel, reservaSalida=0, tokensSistema=0):
+    """Compone el mensaje del turno dentro del presupuesto.
+
+    fijo    texto que siempre va (prompt de sistema + instrucción del paso).
+    piezas  [(titulo, texto, prioridad)]: mayor prioridad se incluye antes.
+            Algunas pueden quedar fuera si no caben.
+    Devuelve el texto final del mensaje (sin el prompt de sistema).
+    """
+    nivel = nivel if nivel in presupuestos else "local8"
+    # 8 tokens de margen por separadores y por el marcador de recorte.
+    tope = (ajustarTope(nivel, presupuestoDe(nivel))
+            - max(0, reservaSalida) - max(0, tokensSistema) - 8)
+    tokensFijo = contarTokens(fijo)
+    if tokensFijo > tope:
+        raise errorPresupuesto(nivel, tokensFijo + tokensSistema,
+                               tope + tokensSistema)
+
+    Restante = tope - tokensFijo
+    Incluidas = {}
+    for Indice, (Titulo, Texto, Prioridad) in enumerate(piezas):
+        if Restante <= minimoTokensPieza:
+            break
+        Texto = (Texto or "").strip()
+        if not Texto:
+            continue
+        Cabecera = f"[{Titulo}]\n"
+        Tokens = contarTokens(Cabecera + Texto)
+        if Tokens <= Restante:
+            Incluidas[Indice] = Cabecera + Texto
+            Restante -= Tokens
+        else:
+            Recorte = recortarATokens(Texto, Restante - contarTokens(Cabecera))
+            if Recorte:
+                Incluidas[Indice] = Cabecera + Recorte
+                Restante = 0
+    Partes = [fijo] if fijo else []
+    Partes.extend(Incluidas[I] for I in sorted(Incluidas))
+    return "\n\n".join(Partes)
+
+
+def limitarTexto(texto, nivel, tokensReservados=0):
+    """Recorta un texto suelto al presupuesto del nivel."""
+    tope = ajustarTope(nivel, presupuestoDe(nivel)) - max(0, tokensReservados)
+    return recortarATokens(texto, max(minimoTokensPieza, tope))

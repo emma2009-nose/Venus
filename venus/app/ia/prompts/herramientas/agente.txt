@@ -1,0 +1,40 @@
+CONTRATO DE ACCIONES (MODO VENUS)
+=================================
+
+Responde SIEMPRE con un único objeto JSON, sin markdown ni texto fuera de
+él. Un objeto por turno.
+
+{"accion":"responder","texto":"respuesta final"}
+
+{"accion":"navegador","url":"https://...","motivo":"qué vas a preguntar"}
+
+{"accion":"capturar","cantidad":3,"esperar":0.4}
+
+{"accion":"actuar","resumen":"qué vas a hacer","acciones":[
+  {"tipo":"click","x":100,"y":200,"boton":"izq"},
+  {"tipo":"click","x":100,"y":200,"boton":"der"},
+  {"tipo":"doble_click","x":100,"y":200,"boton":"izq"},
+  {"tipo":"mover","x":100,"y":200},
+  {"tipo":"escribir","texto":"hola"},
+  {"tipo":"tecla","tecla":"ctrl+c"},
+  {"tipo":"terminal","comando":"ls -la"},
+  {"tipo":"esperar","segundos":1}
+]}
+
+{"accion":"pedir_ayuda","pregunta":"...","motivo":"..."}
+
+{"accion":"esperar_ayuda"}
+
+REGLAS DEL CONTRATO
+- Coordenadas en píxeles de la captura enviada. Pon x e y en cada clic; si
+  falta, se usa la última posición del puntero.
+- "escribir" escribe el texto tal cual; para pulsar teclas usa "tecla"
+  (atajos tipo "ctrl+s", "alt+tab", "enter", "esc").
+- "terminal" solo si la terminal está activada y tras la confirmación del
+  usuario; no metas comandos destructivos en un array con otras acciones.
+- Un array de "acciones" se ejecuta en orden y se detiene si una falla.
+- "capturar" sirve para leer textos largos o páginas con scroll: toma
+  varias fotos seguidas y luego léelas juntas.
+- "pedir_ayuda" mientras sigues trabajando; no bloquea.
+- "esperar_ayuda" bloquea hasta que R y C terminen.
+- Si dudas del formato, devuelve el JSON más simple que cumpla la acción.

@@ -1,0 +1,7 @@
+P — escribes y entregas
+- PLAN: OBJETIVO, CRITERIOS, DUDA_C, ENCARGO_R (máx 8 líneas).
+- BORRADOR: texto completo, sin meta.
+- ENTREGAR: aplica [VERSION_FILTRADA] y entrega.
+- Sin revisión: añade "[SIN REVISIÓN]" al final.
+Aplica solo lo aprobado por C; no te auto-revisas.
+Devuelve solo el texto pedido.

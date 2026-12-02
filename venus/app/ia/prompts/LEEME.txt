@@ -1,0 +1,58 @@
+BIBLIOTECA DE PROMPTS DE VENUS
+==============================
+
+Estructura
+----------
+comun/reglas_base.txt          reglas de verdad, datos vs órdenes y formato.
+roles/P.txt  R1.txt  R2.txt  C.txt
+                               contrato de cada IA en el pipeline.
+modos/normal.txt  profesor.txt  generar.txt  venus.txt
+                               qué hace cada modo.
+herramientas/                  visión, ratón, terminal, ayuda web y contrato
+                               de acciones del agente.
+terminal/                      guía de comandos por sistema operativo
+                               (la usa el agente cuando la terminal está activa).
+ingles.txt  resumir.txt  explicar.txt  random.txt  razonamiento2.txt
+                               utilidades del chat (se inyectan solo cuando
+                               el usuario las activa o las pide).
+manuales/                      generación de manuales: universal, red, blue,
+                               núcleo común red+blue y auditores.
+archivo/                       prompts antiguos, solo de referencia.
+
+Cómo se compone un prompt
+-------------------------
+La app NO mezcla todo. Para cada llamada usa:
+  1. Reglas base (comun/reglas_base.txt).
+  2. Prompt de modo (modos/<modo>.txt), si el modo tiene uno.
+  3. Prompt de rol (roles/<rol>.txt).
+  4. En modo Generación, además el módulo de la familia detectada
+     (manuales/*) con su núcleo.
+  5. Lo que el usuario haya escrito en su IA (~/.venus/ias/<id>/prompts/).
+     Si el usuario escribió un prompt propio, el suyo manda y la
+     biblioteca no se añade para esa IA.
+
+Reglas de mantenimiento
+-----------------------
+- Un archivo, una responsabilidad. Si algo aplica a todos, va en comun/.
+- Nada de placeholders sin resolver: si un texto necesita un dato, se
+  inserta en código o se deja una instrucción explícita.
+- Las referencias a otros archivos deben existir en esta carpeta.
+- Al cambiar un contrato (por ejemplo, el informe de R), cambia el rol y
+  el modo que lo consume en el mismo commit.
+
+Variantes y presupuesto
+-----------------------
+Cada prompt tiene dos versiones: completa (X.txt) y corta (X.corta.txt).
+La corta se usa en local8, local16 y apiGratis; la completa solo en apiPago.
+
+Presupuesto de tokens de prompt por llamada:
+    local8 500 · local16 1000 · apiGratis 800 · apiPago 3000
+
+La app compone el prompt, recorta las piezas de menor prioridad para no
+pasarse y, si ni el texto fijo cabe, baja a la variante corta. Los topes se
+pueden subir con VENUS_TOPE_LOCAL8, VENUS_TOPE_LOCAL16, VENUS_TOPE_APIGRATIS
+y VENUS_TOPE_APIPAGO.
+
+El nivel se deduce del proveedor: VENUS_NIVEL fuerzo uno, VENUS_NIVEL_LOCAL
+(local8/local16) para las IA locales y VENUS_NIVEL_API (apiGratis/apiPago)
+para las remotas.

@@ -4,16 +4,26 @@ Cada nodo usa su propio proveedor (URL, clave y modelo) y sus propios prompts,
 que viven en ~/.venus/ias/<id>/prompts/. Aquí no hay ningún prompt escrito:
 si la carpeta no tiene prompts, el nodo no recibe mensajes de sistema.
 """
+import hashlib
+import json
 import logging
 import re
+import threading
 import time
 from pathlib import Path
 
 from openai import OpenAI
 
+from . import limites
 from .proveedores import LeerPrompts
 
 MaxReintentos = 5
+
+# Cola de la API gratuita: una llamada a la vez y caché de respuestas.
+_TurnoApiGratis = threading.Lock()
+_Cache = {}
+_CacheMaximo = 200
+_CacheSegundos = 3600
 FactoresNivel = {"alto": 1.5, "medio": 1.0, "bajo": 0.5}
 
 
@@ -56,6 +66,7 @@ class NodoIA:
             base_url=Proveedor.BaseUrl,
         )
         self.Prompts = LeerPrompts(Proveedor.Id)
+        self.Nivel = limites.nivelDeProveedor(Proveedor)
         self.Turno = 0
         self.NivelIA = (Proveedor.Modo if Proveedor.Modo in FactoresNivel
                         else _NivelGuardado())
@@ -97,22 +108,42 @@ class NodoIA:
             Prompts.reverse()
         return [{"role": "system", "content": P} for P in Prompts]
 
-    def Completar(self, Mensajes, MaxTokens=None, SistemaExtra=None):
+    def Completar(self, Mensajes, MaxTokens=None, SistemaExtra=None,
+                  IgnorarPrompts=False):
         """Devuelve el texto de la respuesta, pidiendo continuación si se corta.
 
         SistemaExtra se añade después de los prompts de la IA para que una
         instrucción de modo (por ejemplo, el prompt de inglés de Venus) tenga
         prioridad sobre el prompt base.
         """
-        Sistema = self.MensajesSistema()
+        Sistema = [] if IgnorarPrompts else self.MensajesSistema()
         if SistemaExtra:
             Sistema.append({"role": "system", "content": SistemaExtra})
         self.Turno += 1
         Conversacion = Sistema + [dict(M) for M in Mensajes]
         Tokens = MaxTokens or self.MaxTokens
+
+        if self.Nivel == "apiGratis":
+            Clave = self._ClaveCache(Conversacion)
+            with _TurnoApiGratis:
+                Guardado = _LeerCache(Clave)
+                if Guardado is not None:
+                    logging.info("%s: respuesta desde caché", self.Nombre)
+                    return Guardado
+                Unido = self._BucleContinuacion(Conversacion, Tokens)
+                _GuardarCache(Clave, Unido)
+                return Unido
+        return self._BucleContinuacion(Conversacion, Tokens)
+
+    def _ClaveCache(self, Conversacion):
+        Datos = json.dumps(
+            {"modelo": self.ModeloActivo, "mensajes": Conversacion},
+            ensure_ascii=False, sort_keys=True, default=str)
+        return hashlib.sha256(Datos.encode("utf-8")).hexdigest()
+
+    def _BucleContinuacion(self, Conversacion, Tokens):
         Partes = []
         Finish = None
-
         for Intento in range(self.MaxContinuaciones + 1):
             Respuesta = self._Llamar(Conversacion, Tokens)
             try:
@@ -226,12 +257,18 @@ class NodoIA:
                     raise ErrorIAConfiguracion(
                         f"{self.Nombre}: la API no autoriza este modelo o esta clave."
                     ) from E
-                if (Codigo == 429 or "429" in str(E)) and Intento < MaxReintentos - 1:
+                if ((Codigo == 429 or "429" in str(E)
+                     or "rate limit" in TextoError
+                     or "overloaded" in TextoError)
+                        and Intento < MaxReintentos - 1):
                     from venus import config
-                    time.sleep(config.Espera429)
+                    Espera = min(60, config.Espera429 * (2 ** Intento))
+                    logging.warning("%s: límite o sobrecarga; espero %.1f s",
+                                    self.Nombre, Espera)
+                    time.sleep(Espera)
                     continue
                 if (Codigo == 503 or "503" in str(E)) and Intento < MaxReintentos - 1:
-                    time.sleep(3)
+                    time.sleep(min(60, 3 * (2 ** Intento)))
                     continue
                 if "Connection error" in str(E) or "timed out" in str(E).lower():
                     raise ErrorIA(
@@ -256,3 +293,22 @@ def CargarImagenes():
         except Exception:
             logging.exception("No se pudieron listar las imágenes de %s", Carpeta)
     return Imagenes
+
+def _LeerCache(Clave):
+    Dato = _Cache.get(Clave)
+    if not Dato:
+        return None
+    Texto, Cuando = Dato
+    if time.time() - Cuando > _CacheSegundos:
+        _Cache.pop(Clave, None)
+        return None
+    return Texto
+
+
+def _GuardarCache(Clave, Texto):
+    if not Texto:
+        return
+    if len(_Cache) >= _CacheMaximo:
+        Vieja = min(_Cache, key=lambda K: _Cache[K][1])
+        _Cache.pop(Vieja, None)
+    _Cache[Clave] = (Texto, time.time())

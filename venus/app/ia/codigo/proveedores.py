@@ -70,8 +70,17 @@ Dentro de cada carpeta:
   cuaderno.md     cuaderno personal. La app anota el trabajo de la IA y tú
                   también puedes escribir tus notas.
 
-La app NO agrega ningún prompt: solo lee los archivos de prompts/. Si ambos
-están vacíos, esa IA no recibe ningún mensaje de sistema.
+La app lee los archivos de prompts/. Si una IA no tiene ninguno, usa la
+biblioteca incluida (ia/prompts/): reglas base + modo + rol. En cuanto tú
+escribas un prompt propio, el tuyo manda y la biblioteca no se añade.
+
+PROMPTS Y PRESUPUESTO
+Cada prompt tiene versión corta (para IA local y API gratuita) y completa
+(para API de pago). La app arma el prompt por capas, cuenta los tokens y
+recorta lo de menor prioridad para no pasar el tope del nivel:
+local8 500 · local16 1000 · apiGratis 800 · apiPago 3000.
+En modo Venus/generación se carga el núcleo y un solo bloque (la familia del
+manual); R y C solo reciben el artefacto y lo que tienen que revisar.
 
 El cuaderno de cada IA se incluye como contexto en el trabajo de las demás
 (solo lectura), para que puedan compartir lo que han aprendido. Cada IA ve el
@@ -83,10 +92,17 @@ El orquestador envía un mensaje con etiquetas como [PASO: BORRADOR] y los
 datos del paso ([PETICIÓN DEL USUARIO], [BORRADOR], [REVISION_R1], ...).
 Tu prompt debe explicar qué hacer en cada paso.
 
-Modo Generación:
-  C       BORRADOR, APLICAR
-  R1/R2   REVISION_1, REVISION_2
-  P       UNIFICAR, ENTREGAR
+Modo Venus (pipeline P/R1/R2/C):
+  P       PLAN -> BORRADOR -> AMPLIAR (en paralelo con R) -> ENTREGAR
+  C       CONSULTA (duda de P), VERIFICAR_1
+  R1/R2   REVISION_1 (en paralelo, sin verse entre ellos)
+  El agente de escritorio usa las mismas IAs: pide ayuda con "pedir_ayuda"
+  y sigue trabajando; R y C discuten y devuelven un bloque AYUDA.
+
+Modo Generación (una sola vuelta: P -> R -> C -> P -> usuario):
+  P       BORRADOR -> ENTREGAR
+  R1/R2   REVISION_1 (en paralelo, sin verse entre ellos)
+  C       VERIFICAR_1
 
 Modo Normal:
   Venus   NORMAL_RESPUESTA (solo Venus; con Inglés lleva [IDIOMA: INGLÉS]).

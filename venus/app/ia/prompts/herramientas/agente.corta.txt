@@ -1,0 +1,9 @@
+ACCIONES (un JSON por turno, sin texto extra)
+{"accion":"responder","texto":"..."}
+{"accion":"capturar","cantidad":2}
+{"accion":"actuar","resumen":"...","acciones":[{"tipo":"click","x":10,"y":10}]}
+{"accion":"pedir_ayuda","pregunta":"...","motivo":"..."}
+{"accion":"esperar_ayuda"}
+{"accion":"navegador","url":"https://..."}
+tipos: click, doble_click, escribir, tecla, terminal, esperar.
+Coordenadas en píxeles de la captura.

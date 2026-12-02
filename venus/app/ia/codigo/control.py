@@ -20,9 +20,15 @@ import tempfile
 import time
 from pathlib import Path
 
-EV_SYN, EV_KEY, EV_REL = 0, 1, 2
+EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
 REL_X, REL_Y = 0, 1
+ABS_X, ABS_Y = 0x00, 0x01
+ABS_MAXIMO = 32767
 UI_DEV_CREATE = 0x5501
+UI_DEV_DESTROY = 0x5502
+UI_DEV_SETUP = 0x405C5503
+UI_ABS_SETUP = 0x401C5504
+UI_SET_ABSBIT = 0x40045567
 UI_SET_EVBIT = 0x40045564
 UI_SET_KEYBIT = 0x40045565
 UI_SET_RELBIT = 0x40045566
@@ -30,6 +36,27 @@ UI_SET_PROPBIT = 0x4004556E
 INPUT_PROP_POINTER = 0
 BTN_LEFT, BTN_RIGHT, BTN_MIDDLE = 0x110, 0x111, 0x112
 KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_LEFTALT, KEY_LEFTMETA = 42, 29, 56, 125
+
+class _InfoAbs(ctypes.Structure):
+    _fields_ = [("value", ctypes.c_int), ("minimum", ctypes.c_int),
+                ("maximum", ctypes.c_int), ("fuzz", ctypes.c_int),
+                ("flat", ctypes.c_int), ("resolution", ctypes.c_int)]
+
+
+class _SetupAbs(ctypes.Structure):
+    _fields_ = [("code", ctypes.c_uint16), ("padding", ctypes.c_uint16),
+                ("absinfo", _InfoAbs)]
+
+
+class _IdEntrada(ctypes.Structure):
+    _fields_ = [("bustype", ctypes.c_uint16), ("vendor", ctypes.c_uint16),
+                ("product", ctypes.c_uint16), ("version", ctypes.c_uint16)]
+
+
+class _SetupDispositivo(ctypes.Structure):
+    _fields_ = [("id", _IdEntrada), ("name", ctypes.c_char * 80),
+                ("ff", ctypes.c_uint32)]
+
 
 _X11 = None
 try:
@@ -48,7 +75,9 @@ try:
     ]
     _X11.XCloseDisplay.argtypes = [ctypes.c_void_p]
 except Exception:
-    _X11 = None
+    pass
+
+_X11 = None
 
 _ES_WINDOWS = os.name == "nt"
 _ES_WAYLAND = (not _ES_WINDOWS and (
@@ -152,6 +181,7 @@ class Dispositivo:
 
     def __init__(self):
         self.Fd = None
+        self.FdAbs = None
         self.X = None
         self.Y = None
         self.Display = None
@@ -192,6 +222,44 @@ class Dispositivo:
         os.write(self.Fd, Datos)
         fcntl.ioctl(self.Fd, UI_DEV_CREATE)
         time.sleep(0.15)
+        if _ES_WAYLAND:
+            self.FdAbs = self._CrearAbsoluto()
+
+    def _CrearAbsoluto(self):
+        """Puntero absoluto: en Wayland la posición X11 no es fiable."""
+        try:
+            Fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as Error:
+            print(f"AVISO: sin puntero absoluto ({Error})", file=sys.stderr)
+            return None
+        try:
+            fcntl.ioctl(Fd, UI_SET_EVBIT, EV_KEY)
+            fcntl.ioctl(Fd, UI_SET_EVBIT, EV_ABS)
+            for Codigo in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE):
+                fcntl.ioctl(Fd, UI_SET_KEYBIT, Codigo)
+            for Eje in (ABS_X, ABS_Y):
+                fcntl.ioctl(Fd, UI_SET_ABSBIT, Eje)
+                fcntl.ioctl(Fd, UI_ABS_SETUP, _SetupAbs(
+                    code=Eje, padding=0,
+                    absinfo=_InfoAbs(0, 0, ABS_MAXIMO, 0, 0, 0)))
+            Setup = _SetupDispositivo()
+            Setup.id.bustype = 3
+            Setup.id.vendor = 0x1209
+            Setup.id.product = 0x0002
+            Setup.id.version = 1
+            Setup.name = f"venus-abs-{os.getpid()}".encode("ascii")[:79]
+            fcntl.ioctl(Fd, UI_DEV_SETUP, Setup)
+            fcntl.ioctl(Fd, UI_DEV_CREATE)
+            time.sleep(0.15)
+            return Fd
+        except Exception as Error:
+            print(f"AVISO: puntero absoluto no disponible ({Error})",
+                  file=sys.stderr)
+            try:
+                os.close(Fd)
+            except OSError:
+                pass
+            return None
 
     def _AbrirX(self):
         if _ES_WINDOWS:
@@ -233,9 +301,16 @@ class Dispositivo:
         os.write(self.Fd, struct.pack("llHHi", 0, 0, Tipo, Codigo, int(Valor)))
         os.write(self.Fd, struct.pack("llHHi", 0, 0, EV_SYN, 0, 0))
 
+    def EventoAbs(self, Tipo, Codigo, Valor):
+        os.write(self.FdAbs, struct.pack("llHHi", 0, 0, Tipo, Codigo, int(Valor)))
+        os.write(self.FdAbs, struct.pack("llHHi", 0, 0, EV_SYN, 0, 0))
+
     def Mover(self, X, Y, Ancho, Alto):
         X = max(0, min(Ancho - 1, int(X)))
         Y = max(0, min(Alto - 1, int(Y)))
+        if self.FdAbs is not None:
+            self.MoverAbsoluto(X, Y, Ancho, Alto)
+            return
         if _ES_WINDOWS:
             _User32.SetCursorPos(X, Y)
             self.X, self.Y = X, Y
@@ -257,6 +332,14 @@ class Dispositivo:
             time.sleep(0.015)
         self.X, self.Y = X, Y
 
+    def MoverAbsoluto(self, X, Y, Ancho, Alto):
+        """Posición absoluta: instantánea y sin depender de XQueryPointer."""
+        ValX = int(round(X * ABS_MAXIMO / max(1, Ancho - 1)))
+        ValY = int(round(Y * ABS_MAXIMO / max(1, Alto - 1)))
+        self.EventoAbs(EV_ABS, ABS_X, ValX)
+        self.EventoAbs(EV_ABS, ABS_Y, ValY)
+        self.X, self.Y = X, Y
+
     def Click(self, Boton="izq"):
         if _ES_WINDOWS:
             Abajo, Arriba = _BOTONES_WINDOWS.get(
@@ -267,6 +350,10 @@ class Dispositivo:
             return
         Codigo = {"izq": BTN_LEFT, "der": BTN_RIGHT, "medio": BTN_MIDDLE}.get(
             str(Boton).lower(), BTN_LEFT)
+        if self.FdAbs is not None:
+            self.EventoAbs(EV_KEY, Codigo, 1)
+            self.EventoAbs(EV_KEY, Codigo, 0)
+            return
         self.Evento(EV_KEY, Codigo, 1)
         self.Evento(EV_KEY, Codigo, 0)
 
@@ -735,6 +822,9 @@ def EjecutarTerminal(Comando):
     return Texto.strip()[:12000] or f"(sin salida, código {Proceso.returncode})"
 
 
+_UltimaPos = None
+
+
 def EjecutarAccion(Accion, Captura):
     Tipo = str(Accion.get("tipo", "")).lower()
     Ancho = Captura.get("pantalla_ancho") or Captura.get("ancho") or 1
@@ -743,10 +833,17 @@ def EjecutarAccion(Accion, Captura):
     EscalaY = Alto / max(1, Captura.get("alto") or Alto)
     try:
         if Tipo in ("mover", "click", "doble_click"):
-            DestinoX = float(Accion.get("x", 0)) * EscalaX
-            DestinoY = float(Accion.get("y", 0)) * EscalaY
-            if _ZonaProtegida(DestinoX, DestinoY):
-                return "BLOQUEADO: no puedo tocar la ventana de Venus."
+            global _UltimaPos
+            if "x" in Accion and "y" in Accion:
+                X, Y = float(Accion["x"]), float(Accion["y"])
+                _UltimaPos = (X, Y)
+            else:
+                X, Y = _UltimaPos if _UltimaPos else (0.0, 0.0)
+            DestinoX = X * EscalaX
+            DestinoY = Y * EscalaY
+            # Mover el puntero sobre Venus es inofensivo; pulsar, no.
+            if Tipo != "mover" and _ZonaProtegida(DestinoX, DestinoY):
+                return "BLOQUEADO: no puedo pulsar dentro de la ventana de Venus."
             Dispositivo.Obtener().Mover(DestinoX, DestinoY, Ancho, Alto)
             time.sleep(0.12)
             if Tipo == "click":

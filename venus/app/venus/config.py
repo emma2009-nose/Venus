@@ -157,5 +157,10 @@ CompartirCuadernos = os.environ.get("VENUS_COMPARTIR_CUADERNOS", "1").strip() !=
 
 Espera429 = float(os.environ.get("VENUS_ESPERA_429", "15"))
 
-Revisiones = 1 if os.environ.get("VENUS_REVISIONES", "2").strip() == "1" else 2
 
+
+# Modo Venus con pipeline P/R1/R2/C (si está a 0, Venus responde sola).
+PipelineVenus = os.environ.get("VENUS_PIPELINE_VENUS", "1").strip() != "0"
+
+# Usar ia/prompts/ cuando la IA no tiene prompts propios en ~/.venus/ias/.
+PromptsBiblioteca = os.environ.get("VENUS_PROMPTS_BIBLIOTECA", "1").strip() != "0"

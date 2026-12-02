@@ -1,0 +1,7 @@
+MANUAL RED TEAM (solo laboratorio autorizado)
+Advertencia legal y alcance firmado al inicio.
+Por técnica: cuándo usarla, sintaxis, ejemplo con IP_LAB, rastro que deja.
+Etiqueta cada comando: [VERIFICADO: fuente/versión] [RAZONADO]
+[ILUSTRATIVO] [NO VERIFICADO].
+Errores comunes e incompatibilidades. Sin pasos inventados.
+No enseñes a delinquir.

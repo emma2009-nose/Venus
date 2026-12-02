@@ -280,7 +280,7 @@ class CompositorConsola(tk.Canvas):
                  RespaldoActivo=False, RespaldoDisponible=False,
                  AlResumir=None, AlExplicar=None,
                  AlRazonamiento=None, RazonamientoActivo=False,
-                 EtiquetaIA=None):
+                 EtiquetaIA=None, AlMenuIA=None):
         self.paleta = tokens.Paleta()
         Fondo = self.paleta["fondo"]
         super().__init__(Master, height=128, bg=Fondo, highlightthickness=0, bd=0)
@@ -288,6 +288,7 @@ class CompositorConsola(tk.Canvas):
         self.AlAdjuntar = AlAdjuntar
         self.AlDetener = AlDetener
         self.AlTerminal = AlTerminal
+        self.AlMenuIA = AlMenuIA
         self.AlNivelIA = AlNivelIA
         self.NivelIA = NivelIA if NivelIA in ("alto", "medio", "bajo") else "medio"
         self.AlInternet = AlInternet
@@ -306,6 +307,7 @@ class CompositorConsola(tk.Canvas):
         self.RazonamientoActivo = bool(RazonamientoActivo)
         self.EtiquetaIA = EtiquetaIA
         self.TerminalActiva = bool(Terminal)
+        self.ControlActivo = False
         self.Habilitado = True
         self.Generando = False
         self.Campo = tk.Text(
@@ -320,7 +322,7 @@ class CompositorConsola(tk.Canvas):
         self.tag_bind("comp:enviar", "<Button-1>", self._Enviar)
         self.tag_bind("comp:adjuntar", "<Button-1>", self._Adjuntar)
         self.tag_bind("comp:detener", "<Button-1>", self._Detener)
-        self.tag_bind("comp:terminal", "<Button-1>", self._Terminal)
+        self.tag_bind("comp:ia", "<Button-1>", self._IA)
         self.tag_bind("comp:internet", "<Button-1>", self._Internet)
         self.tag_bind("comp:notas", "<Button-1>", self._Notas)
         self.tag_bind("comp:generacion", "<Button-1>", self._Generacion)
@@ -337,8 +339,8 @@ class CompositorConsola(tk.Canvas):
         self.tag_bind("comp:adjuntar", "<Leave>", lambda E: self.configure(cursor=""))
         self.tag_bind("comp:detener", "<Enter>", lambda E: self.configure(cursor="hand2"))
         self.tag_bind("comp:detener", "<Leave>", lambda E: self.configure(cursor=""))
-        self.tag_bind("comp:terminal", "<Enter>", lambda E: self.configure(cursor="hand2"))
-        self.tag_bind("comp:terminal", "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind("comp:ia", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:ia", "<Leave>", lambda E: self.configure(cursor=""))
         self.tag_bind("comp:internet", "<Enter>", lambda E: self.configure(cursor="hand2"))
         self.tag_bind("comp:internet", "<Leave>", lambda E: self.configure(cursor=""))
         self.tag_bind("comp:notas", "<Enter>", lambda E: self.configure(cursor="hand2"))
@@ -372,6 +374,20 @@ class CompositorConsola(tk.Canvas):
         if callable(self.AlDetener):
             self.AlDetener()
         return "break"
+
+    def _IA(self, _Evento=None):
+        """El chip solo avisa; el menú lo dibuja chat, como el de IA 2."""
+        if callable(self.AlMenuIA):
+            try:
+                self.AlMenuIA(self.winfo_rootx() + 410,
+                              self.winfo_rooty() + 78)
+            except tk.TclError:
+                pass
+        return "break"
+
+    def control(self, Activo):
+        self.ControlActivo = bool(Activo)
+        self.redibujar()
 
     def _Terminal(self, _Evento=None):
         if callable(self.AlTerminal):
@@ -514,22 +530,22 @@ class CompositorConsola(tk.Canvas):
         ColorTerm = Pal["oscuro"] if TermActiva else Pal["bajo"]
         rect_redondeado(
             self, 410, 78, 528, 100, 11,
-            Pal["oro"] if TermActiva else Pal["superficie"],
-            Pal["oro"] if TermActiva else Pal["borde"], 1,
-            ("comp", "comp:terminal"))
+            Pal["superficie"], Pal["borde"], 1,
+            ("comp", "comp:ia"))
         self.create_oval(
             419, 86, 425, 92, outline="",
-            fill=Pal["oscuro"] if TermActiva else Pal["bajo"],
-            tags=("comp", "comp:terminal"))
+            fill=Pal["oro"] if TermActiva else Pal["bajo"],
+            tags=("comp", "comp:ia"))
         self.create_text(
-            430, 89, anchor="w", text="terminal", fill=ColorTerm,
-            font=tokens.Fuente("dato"), tags=("comp", "comp:terminal"))
+            430, 89, anchor="w", text="IA", fill=Pal["medio"],
+            font=tokens.Fuente("dato"), tags=("comp", "comp:ia"))
+        if self.ControlActivo:
+            self.create_oval(
+                462, 86, 468, 92, outline="", fill=Pal["verde"],
+                tags=("comp", "comp:ia"))
         self.create_text(
-            510, 89, anchor="e", text="on" if TermActiva else "off",
-            fill=ColorTerm, font=tokens.Fuente("dato"),
-            tags=("comp", "comp:terminal"))
-        self.create_text(138, 89, anchor="w", text="IA", fill=Pal["bajo"],
-                         font=tokens.Fuente("dato"), tags=("comp",))
+            510, 89, anchor="e", text="▾", fill=Pal["bajo"],
+            font=tokens.Fuente("dato"), tags=("comp", "comp:ia"))
         XNivel = 154
         for Nivel, Etiqueta in (("alto", "alto"), ("medio", "medio"),
                                  ("bajo", "bajo")):

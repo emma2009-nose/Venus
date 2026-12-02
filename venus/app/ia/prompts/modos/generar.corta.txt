@@ -1,0 +1,5 @@
+MODO GENERACIÓN (una vuelta: P -> R -> C -> P)
+Familia en [FAMILIA DEL MANUAL]: aplica solo sus reglas.
+Documento completo y denso. Etiqueta cada comando o afirmación verificable:
+[VERIFICADO: fuente/versión] [RAZONADO] [ILUSTRATIVO] [NO VERIFICADO].
+Sin relleno. Texto plano si se guarda. Declara lo que queda fuera.

@@ -1,7 +1,8 @@
 import json
 import re
+import time
 
-from . import control
+from . import biblioteca, control, limites, metricas
 from .ai import ErrorIA, NodoIA
 from .proveedores import CargarTodas
 from .prompt_ingles import TextoIngles
@@ -36,6 +37,14 @@ class AgenteTerminal:
         self.NivelIngles = max(1, min(3, int(NivelIngles or 1)))
         self.P = next((X for X in CargarTodas(ParaUso=True) if X.Rol == "P" and X.Lista()), None)
         self.Nodo = NodoIA(self.P) if self.P is not None else None
+        self.Nivel = (limites.nivelDeProveedor(self.P) if self.P is not None
+                      else "apiGratis")
+        self.IgnorarPropio = False
+        if self.Nodo is not None and self.Nodo.Prompts:
+            self.IgnorarPropio = biblioteca.EsPromptBiblioteca(
+                self.Nodo.Prompts[0], "P")
+        if limites.esLocal(self.Nivel):
+            limites.configurarOllama()
 
     def _Avisar(self, Texto):
         if callable(self.AlProgreso):
@@ -73,15 +82,38 @@ class AgenteTerminal:
             ReglaIngles = ("\n\n[PROMPT DE INGLÉS ACTIVO]\n"
                            + TextoIngles(self.NivelIngles)
                            if self.Ingles else "")
-            Texto = (PROMPT + BloqueGuia() + ReglaIngles + f"\nOBJETIVO: {Objetivo}\n"
-                     f"HISTORIAL:\n" + ("\n".join(Historial[-8:]) or "(inicio)"))
+            Guia = (limites.limitarTexto(BloqueGuia(), self.Nivel, 400)
+                    if self.Nivel == "apiPago" else "")
+            Prefijo = PROMPT + Guia + ReglaIngles
+            Ventana = limites.turnosHistorial(self.Nivel) * 2
+            Piezas = [
+                ("OBJETIVO", Objetivo, 100),
+                ("HISTORIAL", "\n".join(Historial[-Ventana:]) or "(inicio)", 40),
+            ]
+            try:
+                Texto = limites.armarCuerpo(Prefijo, Piezas, self.Nivel)
+            except limites.errorPresupuesto:
+                Texto = limites.armarCuerpo(PROMPT, Piezas, self.Nivel)
             self._Avisar("Venus · pensando el comando…")
             try:
-                Extra = (("[PROMPT DE INGLÉS ACTIVO]\n"
-                          + TextoIngles(self.NivelIngles))
-                         if self.Ingles else None)
+                Capas = []
+                Prompts = self.Nodo.Prompts
+                Propio = (bool(Prompts)
+                          and not biblioteca.EsPromptBiblioteca(Prompts[0]))
+                if not Propio:
+                    Capas.append(biblioteca.ReglasBase(
+                        limites.varianteDe(self.Nivel)))
+                if self.Ingles:
+                    Capas.append("[PROMPT DE INGLÉS ACTIVO]\n"
+                                 + TextoIngles(self.NivelIngles))
+                Extra = "\n\n".join(Capas) or None
+                InicioLlamada = time.perf_counter()
                 Salida = self.Nodo.Completar(
-                    [{"role": "user", "content": Texto}], SistemaExtra=Extra)
+                    [{"role": "user", "content": Texto}], SistemaExtra=Extra,
+                    IgnorarPrompts=self.IgnorarPropio)
+                metricas.registrar(
+                    "P", "TERMINAL", self.Nivel, (Extra or "") + "\n\n" + Texto,
+                    Salida, (time.perf_counter() - InicioLlamada) * 1000)
             except ErrorIA as Error:
                 return f"Venus no pudo responder: {Error}"
             Datos = self._Json(Salida)

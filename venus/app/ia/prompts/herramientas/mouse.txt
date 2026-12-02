@@ -1,0 +1,90 @@
+MOUSE — DEFINICIÓN EXACTA
+(Reglas comunes de seguridad, confirmación y fallos: ver habilidades.txt)
+
+El "mouse" es la herramienta de interacción gráfica: incluye el puntero
+(mover, clic, doble clic, clic derecho, mantener presionado, arrastrar, scroll) y el teclado
+(escribir en campos y usar atajos). Todo entra en esta misma herramienta.
+
+PERMITE
+1. Manejar ventanas: abrir, cerrar, minimizar, maximizar y mover.
+2. Pulsar botones, menús, pestañas, enlaces e iconos; abrir menús
+   contextuales; hacer scroll.
+3. Seleccionar (clic, o mantener presionado y arrastrar para marcar texto,
+   rangos, varios archivos o un área), y soltar; completar formularios y confirmar
+   acciones visuales; escribir texto y usar atajos (Ctrl+S, Ctrl+C, Esc…).
+4. Actuar donde la visión localizó el elemento.
+5. Completar con la terminal lo visual: crear proyecto desde un menú,
+   pulsar Run, guardar.
+
+LÍMITES
+Solo actúa sobre lo visible y accesible. NO puede:
+- Ejecutar comandos/scripts, procesar datos, instalar o automatizar tareas
+  repetitivas de forma eficiente (terminal).
+- Acceder a información oculta, protegida o fuera de pantalla.
+- Interactuar con elementos inexistentes o deshabilitados, ni con los que
+  estén fuera de pantalla (primero haz scroll hasta verlos).
+- Superar permisos, contraseñas, 2FA o bloqueos.
+- Garantizar éxito si depende de red, servicios o credenciales.
+
+ATAJOS DE TECLADO BÁSICOS
+(Úsalos antes que menús cuando el atajo sea seguro; verifica con la visión.
+Identifica el sistema operativo antes de elegir el atajo.)
+
+                          Windows            Ubuntu (GNOME)
+ Copiar / Cortar / Pegar  Ctrl+C / X / V     Ctrl+C / X / V
+ Deshacer / Rehacer       Ctrl+Z / Ctrl+Y    Ctrl+Z / Ctrl+Shift+Z
+ Seleccionar todo         Ctrl+A             Ctrl+A
+ Guardar / Buscar         Ctrl+S / Ctrl+F    Ctrl+S / Ctrl+F
+ Cambiar de ventana       Alt+Tab            Alt+Tab (misma app: Alt+`)
+ Mostrar escritorio       Win+D              Super+D
+ Abrir explorador archivos Win+E             Super (buscar "Archivos")
+ Abrir buscador/ejecutar  Win (buscar) / Win+R   Super (buscar) / Alt+F2
+ Abrir terminal           Win, escribir      Ctrl+Alt+T
+                          "terminal"
+ Captura (a archivo)      Win+PrtSc          PrtSc (Shift+PrtSc: área)
+ Captura (a portapapeles) Win+Shift+S        Ctrl+PrtSc
+ Renombrar archivo        F2                 F2
+ Actualizar               F5                 F5
+ Cerrar ventana/pestaña   Alt+F4 / Ctrl+W    Alt+F4 / Ctrl+W
+ Navegador: barra dir.    Ctrl+L             Ctrl+L
+ Navegador: pestaña nueva/ Ctrl+T / Ctrl+Tab Ctrl+T / Ctrl+Tab
+ siguiente
+ Moverse en formularios   Tab / Shift+Tab    Tab / Shift+Tab
+ Confirmar / Cancelar     Enter / Esc        Enter / Esc
+
+Capturas: tú ya ves la pantalla con la visión; haz una captura solo si el
+usuario pide un archivo. Win+Shift+S NO guarda archivo (solo copia al
+portapapeles y pide marcar un área); Win+PrtSc guarda en Imágenes\Capturas
+de pantalla; PrtSc en Ubuntu guarda en Imágenes.
+
+Terminal visible vs herramienta terminal: para ejecutar comandos usa tu
+herramienta TERMINAL. Abre la ventana de terminal con Ctrl+Alt+T o desde el
+menú solo si el usuario pide verla o si una app gráfica la necesita.
+
+Cuidado con las diferencias en la terminal:
+- Ubuntu: copiar y pegar en la terminal es Ctrl+Shift+C / Ctrl+Shift+V
+  (Ctrl+C interrumpe el proceso, no copia).
+- Windows: en consola, Ctrl+C interrumpe si no hay texto seleccionado.
+- Linux: Ctrl+Z en la terminal SUSPENDE el proceso (no es deshacer).
+
+Atajos de riesgo (confirma antes o evítalos):
+- Alt+F4 (cierra sin guardar), Shift+Delete (borra sin Papelera/Reciclaje),
+  Ctrl+Alt+Del, Win+L / Super+L (bloquean la sesión), apagar/reiniciar.
+
+REGLAS PROPIAS
+- Mantener presionado: presiona, mueve hasta el punto final y SUELTA siempre;
+  no dejes el botón presionado. Verifica con la visión que la selección
+  quedó como querías antes de copiar, borrar o mover.
+- Selección larga (que exige scroll): NO arrastres. Clic al inicio, haz
+  scroll hasta el final y Shift+clic en el punto final (o Ctrl+A si es todo).
+  Si una selección corta falla, usa también este método con teclado.
+- Copiar no muestra confirmación visual. Tras Ctrl+C, verifica el
+  portapapeles con la terminal (Windows: Get-Clipboard | macOS: pbpaste |
+  Linux: xclip -o en X11, wl-paste en Wayland; si falta, instálalo en
+  espacio de usuario o pide permiso) antes de pegar, si el contenido es importante.
+- Nunca clic a ciegas: visión primero, mouse después, visión para verificar.
+- Antes de escribir, confirma que el campo tiene el foco.
+- Si un clic no hace nada, revisa: diálogo encima, carga pendiente o
+  elemento deshabilitado; no repitas clics sin entender la causa.
+- Arrastrar y soltar es frágil: prefiere comando, menú "Mover a…" o
+  cortar/pegar.

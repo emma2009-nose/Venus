@@ -1,0 +1,6 @@
+NÚCLEO RED/BLUE
+Densidad: si un párrafo se puede borrar sin perder información, bórralo.
+Verdad: no inventes comandos, IDs, rutas, versiones ni resultados. Si no lo
+sabes: [NO VERIFICADO] y cómo comprobarlo.
+Etiquetas obligatorias en cada comando y afirmación verificable.
+Tablas completas o fuera de alcance; nunca recortadas.

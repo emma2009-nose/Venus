@@ -19,7 +19,7 @@ from ..config import (
     Apagado, BurbujaSistemaFondo, BurbujaUsuarioFondo, BurbujaVenusFondo,
     ColorTexto, ColorUsuario, ColorVenus,
     Fondo, FuenteLectura, GuardarManualesAuto, MensajeSinInternet, Oscuro,
-    Panel, Rosa, RutaManuales, TamanoFuente,
+    Panel, PipelineVenus, Rosa, RutaManuales, TamanoFuente,
 )
 from ..system import HayInternet
 from ..text import (
@@ -251,6 +251,7 @@ class VentanaMemoriza:
             self.VentanaMemoriza, AlEnviar=self.Enviar,
             AlAdjuntar=self.AgregarManual, AlDetener=self.DetenerRespuesta,
             AlTerminal=self._AlternarTerminal, Terminal=self.TerminalActiva,
+            AlMenuIA=self._AbrirMenuChipIA,
             AlNivelIA=self._ElegirNivelIA, NivelIA=self.NivelIA,
             AlInternet=self._AlternarInternet, Internet=self.InternetActiva,
             AlRazonamiento=self._AlternarRazonamiento,
@@ -262,7 +263,7 @@ class VentanaMemoriza:
             AlResumir=self._UsarResumir,
             AlExplicar=self._UsarExplicar,
             AlNotas=self._AbrirNotasProfesor,
-            MostrarNotas=(self.Modo == "profesor"),
+            MostrarNotas=(self.Modo in ("normal", "profesor")),
             AlGeneracion=self._AlternarGeneracion,
             MostrarGeneracion=(self.Modo in ("venus", "generacion")),
             GeneracionActiva=(self.Modo == "generacion"))
@@ -349,6 +350,7 @@ class VentanaMemoriza:
         # Una sola vez: si se enlazara dentro de _AbrirMenuCabecera, cada
         # apertura del menú acumularía un binding más en la ventana.
         self.VentanaMemoriza.bind("<Button-1>", self._ClicFueraMenu, add="+")
+        self.VentanaMemoriza.bind("<Button-1>", self._ClicFueraMenuIA, add="+")
         # Que se pueda escribir nada más abrir, sin tener que pulsar el campo.
         try:
             # En el padre: si la consola se cierra antes del retraso, el aviso
@@ -415,7 +417,7 @@ class VentanaMemoriza:
         self._MenuCanvas = C
         Ancho = 260
         Filas = []
-        Filas.append(("control", "Permitir control", True, self.ControlEquipo,
+        Filas.append(("control", "No volver a pedir permiso", True, self.ControlEquipo,
                       self._AlternarControl))
         Filas.append(("terminal", "Terminal " + (
             "activada" if self.TerminalActiva else "apagada"),
@@ -598,6 +600,42 @@ class VentanaMemoriza:
         except Exception:
             logging.exception("No se pudo guardar el permiso de control")
 
+    def _PedirControl(self):
+        """Botón Control: pide ahora el permiso de pantalla (acción puntual)."""
+        if self.Modo != "venus":
+            self.AgregarTexto(
+                "Sistema", "El control de pantalla solo se usa en modo Venus.")
+            return
+        self._Progreso("Venus · pidiendo permiso para ver la pantalla…")
+        try:
+            Padre = f"x11:0x{self.VentanaMemoriza.winfo_id():x}"
+        except Exception:
+            Padre = ""
+        try:
+            # Sesión nueva del portal: si un intento anterior falló, el
+            # servicio puede estar en mal estado y no volver a preguntar.
+            Controlador.CerrarServicio()
+        except Exception:
+            logging.exception("No se pudo cerrar la captura anterior")
+        try:
+            Controlador.AutorizarCaptura(Padre)
+        except Exception as Error:
+            logging.warning("No se autorizó la captura de pantalla: %s", Error)
+            self._DetenerProgreso()
+            if getattr(self, "Compositor", None) is not None:
+                self.Compositor.control(False)
+            self.AgregarTexto(
+                "Sistema",
+                "No se autorizó la captura de pantalla. Vuelve a pulsar "
+                "Control y elige «Compartir» o «Permitir» en el aviso del "
+                "sistema.")
+            return
+        self._DetenerProgreso()
+        self._CapturaAutorizada = True
+        if getattr(self, "Compositor", None) is not None:
+            self.Compositor.control(True)
+        self.AgregarTexto("Sistema", "Control de pantalla autorizado.")
+
     def _AlternarTerminal(self):
         self.TerminalActiva = not self.TerminalActiva
         try:
@@ -685,11 +723,6 @@ class VentanaMemoriza:
         if self._MenuIA is not None and self._MenuIA.winfo_exists():
             self._CerrarMenuIA()
             return
-        Pal = tokens.Paleta()
-        C = tk.Canvas(
-            self.VentanaMemoriza, bg=Pal["superficie"],
-            highlightthickness=1, highlightbackground=Pal["borde"], bd=0)
-        self._MenuIA = C
         Proveedores = {P.Id: P for P in CargarTodas()}
         Filas = []
         for Id in (4, 5, 6, 7):
@@ -711,12 +744,54 @@ class VentanaMemoriza:
             Filas.append((f"Configurar y renombrar IA {self._NumeroIA(Id)}…",
                           False, lambda I=Id: self._ConfigurarExtra(I)))
         Ancho = 330
-        Alto = 12 + sum(9 if F is None else 32 for F in Filas) + 12
         try:
             X = self.Compositor.winfo_x() + 660
-            Y = self.Compositor.winfo_y() + 64 - Alto
+            Y = (self.Compositor.winfo_y() + 64
+                 - self._AltoMenuIA(Filas) - 2)
+        except tk.TclError:
+            X, Y = 100, 400
+        self._MostrarMenuIA(Filas, Ancho, X, Y)
+
+    def _AbrirMenuChipIA(self, XRaiz=None, YRaiz=None):
+        """Menú del chip IA: terminal (interruptor) y Control (puntual)."""
+        if self._MenuIA is not None and self._MenuIA.winfo_exists():
+            self._CerrarMenuIA()
+            return
+        Filas = [
+            ("terminal · " + ("activada" if self.TerminalActiva else "apagada"),
+             self.TerminalActiva, self._AlternarTerminal),
+            ("Control · pedir permiso de pantalla",
+             self._CapturaAutorizada, self._PedirControl),
+        ]
+        Ancho = 292
+        Alto = self._AltoMenuIA(Filas)
+        try:
+            if XRaiz is None:
+                X = self.Compositor.winfo_x() + 410
+                Y = self.Compositor.winfo_y() + 78 - Alto - 6
+            else:
+                X = XRaiz - self.VentanaMemoriza.winfo_rootx()
+                Y = YRaiz - self.VentanaMemoriza.winfo_rooty() - Alto - 6
+        except tk.TclError:
+            X, Y = 100, 400
+        self._MostrarMenuIA(Filas, Ancho, X, Y)
+
+    @staticmethod
+    def _AltoMenuIA(Filas):
+        return 12 + sum(9 if F is None else 32 for F in Filas) + 12
+
+    def _MostrarMenuIA(self, Filas, Ancho, X, Y):
+        """Menú canvas compartido por el chip IA y el selector de IA."""
+        self._CerrarMenuIA()
+        Pal = tokens.Paleta()
+        C = tk.Canvas(
+            self.VentanaMemoriza, bg=Pal["superficie"],
+            highlightthickness=1, highlightbackground=Pal["borde"], bd=0)
+        self._MenuIA = C
+        Alto = self._AltoMenuIA(Filas)
+        try:
             X = max(8, min(X, self.VentanaMemoriza.winfo_width() - Ancho - 8))
-            Y = max(8, Y)
+            Y = max(8, min(Y, self.VentanaMemoriza.winfo_height() - Alto - 8))
         except tk.TclError:
             X, Y = 100, 400
         C.place(x=X, y=Y, width=Ancho, height=Alto)
@@ -749,8 +824,6 @@ class VentanaMemoriza:
             YFila += 32
         C.bind("<Escape>", lambda E: self._CerrarMenuIA())
         C.focus_set()
-        self.VentanaMemoriza.bind(
-            "<Button-1>", self._ClicFueraMenuIA, add="+")
 
     def _EjecutarMenuIA(self, Comando):
         self._CerrarMenuIA()
@@ -1010,7 +1083,8 @@ class VentanaMemoriza:
         Compositor = getattr(self, "Compositor", None)
         try:
             if Compositor is not None and Compositor.winfo_exists():
-                Compositor.notas_visible(self.Modo == "profesor")
+                Compositor.notas_visible(
+                    self.Modo in ("normal", "profesor"))
                 Compositor.generacion(
                     self.Modo in ("venus", "generacion"),
                     self.Modo == "generacion")
@@ -1700,6 +1774,8 @@ class VentanaMemoriza:
                     Controlador.AutorizarCaptura(PadreId)
                     self._CapturaAutorizada = True
                     Autorizado = True
+                    if getattr(self, "Compositor", None) is not None:
+                        self.Compositor.control(True)
                 except Exception as Error:
                     logging.warning("No se autorizó la captura de pantalla: %s", Error)
                     Respuesta = (
@@ -1743,7 +1819,8 @@ class VentanaMemoriza:
                         self._HistorialIA.append(
                             {"role": "assistant", "content": Respuesta})
                     else:
-                        ModoOrq = "normal" if Modo == "venus" else Modo
+                        ModoOrq = (("venus" if PipelineVenus else "normal")
+                                   if Modo == "venus" else Modo)
                         OrquestadorObj = Orquestador(
                             ModoOrq, Historial=Historial,
                             AlProgreso=self._Progreso, Ingles=Ingles,

@@ -1,0 +1,7 @@
+MANUAL BLUE TEAM
+Base legal, minimización y retención al inicio.
+Por capacidad: despliegue, telemetría necesaria, qué detecta y qué NO,
+validación y falsos positivos.
+Cobertura ATT&CK honesta (cubierto/parcial/no). Etiqueta comandos y
+afirmaciones.
+Nunca vendas cobertura que no tienes.
