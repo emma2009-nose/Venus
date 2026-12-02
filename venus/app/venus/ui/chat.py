@@ -17,7 +17,7 @@ from ia.codigo.prompt_especial import TextoEspecial, TextoRazonamiento2
 from ia.codigo.clasificador import EsTecnico
 from ..config import (
     Apagado, BurbujaSistemaFondo, BurbujaUsuarioFondo, BurbujaVenusFondo,
-    ColorSeleccion, ColorTexto, ColorTextoSeleccion, ColorUsuario, ColorVenus,
+    ColorTexto, ColorUsuario, ColorVenus,
     Fondo, FuenteLectura, GuardarManualesAuto, MensajeSinInternet, Oscuro,
     Panel, Rosa, RutaManuales, TamanoFuente,
 )
@@ -27,7 +27,9 @@ from ..text import (
     EtiquetaUsuario, LimpiarEtiquetas, NombreCortoManual, ParsearHistorial,
 )
 from ..voz import MENSAJE_SIN_VOZ, Voz
-from .acciones import instalar_arrastre_origen, instalar_destino
+from .acciones import (ArrastreSeleccionCanvas, MenuContexto,
+                       aceptar_archivos_en_ventana, instalar_arrastre_origen,
+                       instalar_destino)
 from .consola_cabecera import CabeceraConsola, CompositorConsola, PipelineConsola
 from .dialogs import PedirTextoDialogo
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
@@ -112,8 +114,10 @@ class VentanaMemoriza:
         self._AvisoVozVisto = False
         self._TareaGuardarVelocidad = None
         self._RangosMensajes = []
-        self._MenuMensaje = None
         self._TextoMenu = ""
+        self._AnclaDerecha = None
+        self._ArrastreDerecha = False
+        self._PuntoDerecha = (0, 0)
         self._IdPulsacionLarga = None
         self._PuntoPulsacion = (0, 0)
         self._PulsacionLargaHecha = False
@@ -146,6 +150,9 @@ class VentanaMemoriza:
         self._CapturaAutorizada = False
         self._RangosMensajes = []
         self._TextoMenu = ""
+        self._AnclaDerecha = None
+        self._ArrastreDerecha = False
+        self._PuntoDerecha = (0, 0)
         self._AvisoVozVisto = False
         self._TareaGuardarVelocidad = None
         self._IdPulsacionLarga = None
@@ -350,6 +357,9 @@ class VentanaMemoriza:
             self.VentanaPadre.after(60, self._EnfocarEntrada)
         except tk.TclError:
             pass
+        # Arrastrar archivos .txt/.docx a la consola los agrega como manual.
+        aceptar_archivos_en_ventana(self.VentanaMemoriza,
+                                    self._SoltarArchivosChat)
         return True
 
     def _EnfocarEntrada(self):
@@ -1197,30 +1207,26 @@ class VentanaMemoriza:
 
 
     def _MenuParaTexto(self, Widget):
-        """Menú contextual del campo de escritura (pegado y selección)."""
-        Menu = tk.Menu(
-            Widget, tearoff=0, bd=0, bg=Panel, fg=ColorTexto,
-            activebackground=ColorSeleccion, activeforeground=ColorTextoSeleccion,
-        )
-        Menu.add_command(label="Pegar", command=lambda: Widget.event_generate("<<Paste>>"))
-        Menu.add_command(label="Cortar", command=lambda: Widget.event_generate("<<Cut>>"))
-        Menu.add_command(label="Copiar", command=lambda: Widget.event_generate("<<Copy>>"))
-        Menu.add_separator()
-        Menu.add_command(label="Seleccionar todo",
-                         command=lambda: Widget.event_generate("<<SelectAll>>"))
-        return Menu
+        """Opciones del menú contextual del campo de escritura."""
+        return [
+            ("Pegar", lambda: Widget.event_generate("<<Paste>>")),
+            ("Cortar", lambda: Widget.event_generate("<<Cut>>")),
+            ("Copiar", lambda: Widget.event_generate("<<Copy>>")),
+            None,
+            ("Seleccionar todo",
+             lambda: Widget.event_generate("<<SelectAll>>")),
+        ]
 
-    def _MostrarMenuTexto(self, Evento, Menu):
-        try:
-            Menu.tk_popup(Evento.x_root, Evento.y_root)
-        finally:
-            Menu.grab_release()
+    def _MostrarMenuTexto(self, Evento, Items):
+        MenuContexto(self.VentanaMemoriza, Items,
+                     Evento.x_root, Evento.y_root)
         return "break"
 
     def _PrepararMenuEntrada(self):
-        Menu = self._MenuParaTexto(self.CampoEntrada)
-        for Secuencia in ("<Button-3>", "<Button-2>"):
-            self.CampoEntrada.bind(Secuencia, lambda E, M=Menu: self._MostrarMenuTexto(E, M))
+        Items = self._MenuParaTexto(self.CampoEntrada)
+        for Secuencia in ("<ButtonRelease-3>", "<ButtonRelease-2>"):
+            self.CampoEntrada.bind(
+                Secuencia, lambda E, I=Items: self._MostrarMenuTexto(E, I))
         instalar_destino(self.CampoEntrada)
 
 
@@ -1344,19 +1350,15 @@ class VentanaMemoriza:
     # Selección de mensajes y menú contextual
     # ------------------------------------------------------------------
     def _PrepararMenuMensaje(self):
-        Menu = tk.Menu(
-            self.VentanaMemoriza, tearoff=0, bd=0, bg=Panel, fg=ColorTexto,
-            activebackground=ColorSeleccion, activeforeground=ColorTextoSeleccion,
-        )
-        Menu.add_command(label="Copiar", command=self._MenuCopiar)
-        Menu.add_command(label="Leer", command=self._MenuLeer)
-        Menu.add_command(label="Explicar", command=self._MenuExplicar)
-        Menu.add_command(label="Resumir", command=self._MenuResumir)
-        Menu.add_separator()
-        Menu.add_command(label="Copiar chat", command=self._MenuCopiarChat)
-        self._MenuMensaje = Menu
-        for Secuencia in ("<Button-3>", "<Button-2>", "<Control-Button-1>"):
-            self.Transcripcion.bind(Secuencia, self._MostrarMenuMensaje)
+        # Clic derecho: al arrastrar selecciona; si no se mueve, abre el menú.
+        self.Transcripcion.bind("<Button-3>", self._IniciarDerMensaje, add="+")
+        self.Transcripcion.bind("<B3-Motion>", self._MoverDerMensaje, add="+")
+        self.Transcripcion.bind("<ButtonRelease-3>",
+                                self._SoltarDerMensaje, add="+")
+        self.Transcripcion.bind("<ButtonRelease-2>",
+                                self._MostrarMenuMensaje, add="+")
+        self.Transcripcion.bind("<Control-ButtonRelease-1>",
+                                self._MostrarMenuMensaje, add="+")
         # Mantener pulsado (clic largo) = seleccionar y abrir el menú.
         self.Transcripcion.bind("<Button-1>", self._IniciarPulsacionLarga,
                                 add="+")
@@ -1439,7 +1441,7 @@ class VentanaMemoriza:
 
     def _PulsacionLarga(self):
         self._IdPulsacionLarga = None
-        if self.Transcripcion is None or self._MenuMensaje is None:
+        if self.Transcripcion is None:
             return
         try:
             if not self.Transcripcion.winfo_exists():
@@ -1455,15 +1457,51 @@ class VentanaMemoriza:
 
     def _AbrirMenuTexto(self, Texto, X, Y):
         self._TextoMenu = (Texto or "").strip()
-        if not self._TextoMenu or self._MenuMensaje is None:
+        if not self._TextoMenu:
             return
+        MenuContexto(self.VentanaMemoriza, [
+            ("Copiar", self._MenuCopiar),
+            ("Leer", self._MenuLeer),
+            ("Explicar", self._MenuExplicar),
+            ("Resumir", self._MenuResumir),
+            None,
+            ("Copiar chat", self._MenuCopiarChat),
+        ], X, Y)
+
+    # -- Clic derecho + arrastre sobre los mensajes ----------------------
+    def _IniciarDerMensaje(self, Evento):
+        self._ArrastreDerecha = False
+        self._PuntoDerecha = (Evento.x, Evento.y)
         try:
-            self._MenuMensaje.tk_popup(int(X), int(Y))
-        finally:
-            try:
-                self._MenuMensaje.grab_release()
-            except tk.TclError:
-                pass
+            self._AnclaDerecha = self.Transcripcion.index(
+                f"@{Evento.x},{Evento.y}")
+        except tk.TclError:
+            self._AnclaDerecha = None
+        return None
+
+    def _MoverDerMensaje(self, Evento):
+        if self._AnclaDerecha is None:
+            return None
+        X0, Y0 = self._PuntoDerecha
+        if (abs(Evento.x - X0) > 4 or abs(Evento.y - Y0) > 4):
+            self._ArrastreDerecha = True
+        if not self._ArrastreDerecha:
+            return None
+        try:
+            Actual = self.Transcripcion.index(f"@{Evento.x},{Evento.y}")
+            self.Transcripcion.tag_remove("sel", "1.0", "end")
+            self.Transcripcion.tag_add("sel", self._AnclaDerecha, Actual)
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _SoltarDerMensaje(self, Evento):
+        if self._ArrastreDerecha:
+            self._ArrastreDerecha = False
+            self._AnclaDerecha = None
+            return "break"
+        self._AnclaDerecha = None
+        return self._MostrarMenuMensaje(Evento)
 
     def _HaySeleccion(self):
         try:
@@ -1512,8 +1550,6 @@ class VentanaMemoriza:
         return "break"
 
     def _MostrarMenuMensaje(self, Evento):
-        if self._MenuMensaje is None:
-            return "break"
         Rango = self._MensajeBajoCursor(Evento)
         Texto = self._TextoSeleccionado()
         if not Texto:
@@ -1951,12 +1987,12 @@ class VentanaMemoriza:
             except tk.TclError:
                 pass
             self._TareaGuardarVelocidad = None
-        if self._MenuMensaje is not None:
+        Menu = MenuContexto._Activo
+        if Menu is not None:
             try:
-                self._MenuMensaje.destroy()
-            except tk.TclError:
+                Menu.Cerrar()
+            except Exception:
                 pass
-            self._MenuMensaje = None
         Voz = self.Voz
         self.Voz = None
         if Voz is not None:
@@ -2066,6 +2102,7 @@ class VentanaMemoriza:
 
         Seleccion = {}
         TodoActivo = {"valor": False}
+        Estado = {"convs": []}
 
         def DibujarCheck(Canvas, X, Y, Activo, Tag):
             Canvas.create_rectangle(
@@ -2195,6 +2232,7 @@ class VentanaMemoriza:
             Previas = dict(Seleccion)
             Seleccion.clear()
             Conversaciones = self.BaseDatos.ListarConversaciones()
+            Estado["convs"] = Conversaciones
             if not Conversaciones:
                 Lista.create_text(
                     380, 180, text="Todavía no hay conversaciones guardadas.",
@@ -2220,21 +2258,65 @@ class VentanaMemoriza:
                     740, Y + 21, anchor="e", text=str(Creado),
                     fill=Pal["bajo"], font=tokens.Fuente("dato"),
                     tags=(Tag,))
-                def AlternarUno(_E=None, I=IdConv):
-                    Seleccion[I] = not Seleccion.get(I, False)
-                    TodoActivo["valor"] = False
-                    Recargar()
-                    return "break"
-
-                Lista.tag_bind(Chk, "<Button-1>", AlternarUno)
-                Lista.tag_bind(Tag, "<Button-1>",
-                               lambda E, I=IdConv: Cargar(I))
                 Lista.tag_bind(Tag, "<Enter>",
                                lambda E: Lista.configure(cursor="hand2"))
                 Lista.tag_bind(Tag, "<Leave>",
                                lambda E: Lista.configure(cursor=""))
                 Y += 48
             Lista.configure(scrollregion=(0, 0, 760, Y + 8))
+
+        def AlternarUno(IdConv):
+            Seleccion[IdConv] = not Seleccion.get(IdConv, False)
+            TodoActivo["valor"] = False
+            Recargar()
+
+        def ClicFila(IdConv, EsCheck):
+            if EsCheck:
+                AlternarUno(IdConv)
+                return "break"
+            Cargar(IdConv)
+            return "break"
+
+        def MenuFila(IdConv, X, Y):
+            """Menú contextual de una conversación (clic derecho sin arrastrar)."""
+            Marcado = bool(Seleccion.get(IdConv, False))
+
+            def SoloEsta():
+                for Id in Seleccion:
+                    Seleccion[Id] = (Id == IdConv)
+                Recargar()
+
+            def RenombrarEsta():
+                SoloEsta()
+                Renombrar()
+
+            def BorrarEsta():
+                SoloEsta()
+                Borrar()
+
+            MenuContexto(Ventana, [
+                ("Abrir", lambda: Cargar(IdConv)),
+                ("Desmarcar" if Marcado else "Marcar",
+                 lambda: AlternarUno(IdConv)),
+                None,
+                ("Renombrar…", RenombrarEsta),
+                ("Borrar…", BorrarEsta),
+            ], X, Y)
+            return "break"
+
+        ArrastreSeleccionCanvas(
+            Lista,
+            Filas=lambda: [(IdConv, 8 + Indice * 48, 42)
+                           for Indice, (IdConv, _Tit, _Cr) in enumerate(
+                               Estado["convs"])],
+            Valor=lambda IdConv: bool(Seleccion.get(IdConv, False)),
+            AlMarcar=lambda IdConv, Valor: Seleccion.__setitem__(
+                IdConv, Valor),
+            AlRefrescar=Recargar,
+            AlClick=ClicFila,
+            CheckboxX=34,
+            AlMenuDer=MenuFila,
+        )
 
         Recargar()
 
@@ -2246,6 +2328,55 @@ class VentanaMemoriza:
                     Borrar, Variante="secundario")
         BotonCanvas(C, "Cerrar", 434, 560, 120, 38,
                     Ventana.destroy, Variante="secundario")
+
+    def _SoltarArchivosChat(self, Rutas):
+        """Agrega como manuales los archivos arrastrados a la consola."""
+        if str(self.BotonEnviar["state"]) == "disabled":
+            messagebox.showinfo(
+                "Agregar manual", "Espera a que Venus termine de responder.",
+                parent=self.VentanaMemoriza)
+            return
+        Agregados = []
+        Rechazados = []
+        DestinoBase = Path(RutaManuales)
+        for Ruta in Rutas:
+            Origen = Path(Ruta)
+            if (not Origen.is_file()
+                    or Origen.suffix.lower() not in (".txt", ".docx")):
+                Rechazados.append(Origen.name)
+                continue
+            Destino = DestinoBase / Origen.name
+            if Destino.exists() and not messagebox.askyesno(
+                    "Archivo existente",
+                    f"Ya existe '{Origen.name}' en la carpeta de manuales.\n"
+                    "¿Quieres reemplazarlo?",
+                    parent=self.VentanaMemoriza):
+                continue
+            try:
+                DestinoBase.mkdir(parents=True, exist_ok=True)
+                Destino.write_bytes(Origen.read_bytes())
+                Agregados.append(Origen.name)
+            except Exception as E:
+                logging.exception("No se pudo agregar el manual %s", Origen)
+                messagebox.showerror(
+                    "Error", f"No se pudo agregar el manual:\n\n{E}",
+                    parent=self.VentanaMemoriza)
+        if Agregados:
+            self.AgregarTexto(
+                "Sistema",
+                f"Se agregó '{', '.join(Agregados[:5])}' como manual. "
+                "Venus buscará en él cuando sea relevante para tu pregunta.")
+        elif Rechazados:
+            self.AgregarTexto(
+                "Sistema",
+                "Solo se aceptan archivos .txt y .docx como manuales.")
+        Modulo = getattr(self.VentanaPadre, "ModuloManuales", None)
+        if Modulo is not None and getattr(Modulo, "VentanaManuales", None):
+            try:
+                Modulo._RefrescarLista()
+            except Exception:
+                logging.exception(
+                    "No se pudo refrescar la lista de manuales")
 
     def AgregarManual(self):
         Ruta = filedialog.askopenfilename(

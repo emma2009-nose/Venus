@@ -1,6 +1,7 @@
 import time
 import tkinter as tk
 
+from .acciones import MenuContexto
 from .kit import tokens
 from .kit.lienzo import linea, punto, rect_redondeado, texto
 
@@ -19,7 +20,6 @@ class CabeceraConsola(tk.Canvas):
         self.AlIngles = AlIngles
         self.AlIdioma = AlIdioma
         self.Nivel = max(1, min(3, int(Nivel or 1)))
-        self._MenuIdioma = None
         self.AlMenu = AlMenu
         self.AlPerfil = AlPerfil
         self.AlCerrar = AlCerrar
@@ -118,50 +118,39 @@ class CabeceraConsola(tk.Canvas):
             self._Enlazar(f"cab:modo:{Clave}",
                           (lambda C=Clave: self._Modo(C)) if self.Permitidos.get(Clave, True) else None)
         if InglesOk:
-            self._Enlazar("cab:idioma", self._AbrirMenuIdioma)
+            self.tag_bind(
+                "cab:idioma", "<ButtonRelease-1>",
+                lambda E: (self._AbrirMenuIdioma(), "break")[1])
+            self.tag_bind("cab:idioma", "<Enter>",
+                          lambda E: self.configure(cursor="hand2"))
+            self.tag_bind("cab:idioma", "<Leave>",
+                          lambda E: self.configure(cursor=""))
         self._Enlazar("cab:perfil", self.AlPerfil)
 
     def _AbrirMenuIdioma(self):
-        if self._MenuIdioma is not None:
+        Activo = MenuContexto._Activo
+        if Activo is not None:
             try:
-                if self._MenuIdioma.winfo_ismapped():
-                    self._MenuIdioma.unpost()
-                    return
-            except tk.TclError:
-                self._MenuIdioma = None
-        Pal = tokens.Paleta()
-        Menu = tk.Menu(
-            self, tearoff=0, bg=Pal["superficie"], fg=Pal["texto"],
-            activebackground=Pal["oro"], activeforeground=Pal["oscuro"],
-            bd=0, relief="flat")
-        Menu.add_command(
-            label="Español (normal)",
-            command=lambda: self._ElegirIdioma(False, self.Nivel))
-        Menu.add_separator()
+                Activo.Cerrar()
+            except Exception:
+                pass
+            return
+        Items = [("Español (normal)",
+                  lambda: self._ElegirIdioma(False, self.Nivel)), None]
         for Nivel, Detalle in ((1, "~15% · conectores"),
                                (2, "~40% · vocabulario diario"),
                                (3, "~70% · frases y slang")):
-            Menu.add_command(
-                label=f"Nivel {Nivel} · {Detalle}",
-                command=lambda N=Nivel: self._ElegirIdioma(True, N))
-        self._MenuIdioma = Menu
+            Items.append((f"Nivel {Nivel} · {Detalle}",
+                          lambda N=Nivel: self._ElegirIdioma(True, N)))
         try:
             X = self.winfo_rootx() + max(0, self.winfo_width() - 176)
             Y = self.winfo_rooty() + 48
-            Menu.tk_popup(X, Y)
+            MenuContexto(self.winfo_toplevel(), Items, X, Y)
         except tk.TclError:
             pass
 
     def _ElegirIdioma(self, Ingles, Nivel):
         self.Nivel = max(1, min(3, int(Nivel or 1)))
-        Menu = self._MenuIdioma
-        self._MenuIdioma = None
-        try:
-            if Menu is not None:
-                Menu.unpost()
-                Menu.destroy()
-        except tk.TclError:
-            pass
         if callable(self.AlIdioma):
             self.AlIdioma(bool(Ingles), self.Nivel)
         elif callable(self.AlIngles):

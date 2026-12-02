@@ -8,7 +8,7 @@ from tkinter import messagebox
 from ia.codigo.ai import ErrorIA, NodoIA
 from ia.codigo.proveedores import CargarTodas
 from ..config import DirDatos, FuenteLectura, TamanoFuente
-from .acciones import instalar_texto
+from .acciones import MenuContexto, instalar_texto
 from .dialogs import PedirTextoDialogo
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
@@ -136,7 +136,7 @@ class VentanaNotasProfesor:
             C.create_text(X + 226, 141, anchor="e", text="⌄",
                           fill=Pal["medio"], font=tokens.Fuente("dato"),
                           tags=("sel", Tag))
-            C.tag_bind(Tag, "<Button-1>", lambda E, Co=Comando: Co(E))
+            C.tag_bind(Tag, "<ButtonRelease-1>", lambda E, Co=Comando: Co(E))
             C.tag_bind(Tag, "<Enter>", lambda E: C.configure(cursor="hand2"))
             C.tag_bind(Tag, "<Leave>", lambda E: C.configure(cursor=""))
         self._HabilitarEditor(self.Cuaderno is not None)
@@ -159,37 +159,25 @@ class VentanaNotasProfesor:
                 tags=("vacio",))
 
     def _AbrirMenuBiblioteca(self, _Evento=None):
-        Pal = tokens.Paleta()
-        Menu = tk.Menu(self.Ventana, tearoff=0, bg=Pal["superficie"],
-                       fg=Pal["texto"], activebackground=Pal["oro"],
-                       activeforeground=Pal["oscuro"], font=(FuenteLectura, 10))
-        for Biblioteca in self.Bibliotecas:
-            Menu.add_command(
-                label=Biblioteca["nombre"],
-                command=lambda N=Biblioteca["nombre"]: self._CambiarBiblioteca(N))
-        try:
-            Menu.tk_popup(self.Ventana.winfo_rootx() + 45,
-                          self.Ventana.winfo_rooty() + 158)
-        finally:
-            Menu.grab_release()
+        Items = [(Biblioteca["nombre"],
+                  lambda N=Biblioteca["nombre"]: self._CambiarBiblioteca(N))
+                 for Biblioteca in self.Bibliotecas]
+        if not Items:
+            Items = [("Sin bibliotecas", None)]
+        MenuContexto(self.Ventana, Items,
+                     self.Ventana.winfo_rootx() + 45,
+                     self.Ventana.winfo_rooty() + 158)
 
     def _AbrirMenuCuaderno(self, _Evento=None):
-        Pal = tokens.Paleta()
-        Menu = tk.Menu(self.Ventana, tearoff=0, bg=Pal["superficie"],
-                       fg=Pal["texto"], activebackground=Pal["oro"],
-                       activeforeground=Pal["oscuro"], font=(FuenteLectura, 10))
         Cuadernos = self._Cuadernos(self.Biblioteca)
-        if not Cuadernos:
-            Menu.add_command(label="Sin cuadernos", state="disabled")
-        for Cuaderno in Cuadernos:
-            Menu.add_command(
-                label=Cuaderno,
-                command=lambda N=Cuaderno: self._CambiarCuaderno(N))
-        try:
-            Menu.tk_popup(self.Ventana.winfo_rootx() + 335,
-                          self.Ventana.winfo_rooty() + 158)
-        finally:
-            Menu.grab_release()
+        Items = [(Cuaderno,
+                  lambda N=Cuaderno: self._CambiarCuaderno(N))
+                 for Cuaderno in Cuadernos]
+        if not Items:
+            Items = [("Sin cuadernos", None)]
+        MenuContexto(self.Ventana, Items,
+                     self.Ventana.winfo_rootx() + 335,
+                     self.Ventana.winfo_rooty() + 158)
 
     def _SiguienteBiblioteca(self):
         Nombres = [B["nombre"] for B in self.Bibliotecas]

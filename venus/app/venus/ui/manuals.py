@@ -8,7 +8,8 @@ from tkinter import filedialog, messagebox
 from ..config import RutaManuales
 from ..system import AbrirConSistema
 from ..text import LeerTextoArchivo, NombreCortoManual
-from .acciones import instalar_texto
+from .acciones import (ArrastreSeleccionCanvas, MenuContexto,
+                       aceptar_archivos_en_ventana, instalar_texto)
 from .dialogs import PedirTextoDialogo
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, texto
@@ -132,6 +133,23 @@ class VentanaManuales:
               "dato", Pal["bajo"])
         self.VentanaManuales.protocol("WM_DELETE_WINDOW", self.VentanaManuales.destroy)
         self._RefrescarLista()
+        # Marcar varios manuales arrastrando el ratón por la lista.
+        self._ArrastreLista = ArrastreSeleccionCanvas(
+            self.Lista,
+            Filas=lambda: [(Ruta, 8 + Indice * 44, 44)
+                           for Indice, Ruta in enumerate(
+                               getattr(self, "_FilasLista", []))],
+            Valor=lambda Ruta: bool(
+                self._SeleccionManuales.get(Ruta, False)),
+            AlMarcar=lambda Ruta, Valor: self._SeleccionManuales.__setitem__(
+                Ruta, Valor),
+            AlRefrescar=self._RefrescarLista,
+            AlClick=self._ClicFilaManual,
+            CheckboxX=30,
+            AlMenuDer=self._MenuRaton,
+        )
+        # Arrastrar archivos .txt/.docx a la ventana para agregarlos.
+        aceptar_archivos_en_ventana(self.VentanaManuales, self._SoltarArchivos)
 
     @staticmethod
     def _Rueda(Evento):
@@ -146,6 +164,7 @@ class VentanaManuales:
         Pal = tokens.Paleta()
         self.Lista.delete("all")
         Manuales = self._ListarManuales()
+        self._FilasLista = [Ruta for _Etiqueta, Ruta in Manuales]
         self._SeleccionManuales = {
             Ruta: self._SeleccionManuales.get(Ruta, False)
             for _Etiqueta, Ruta in Manuales
@@ -178,14 +197,10 @@ class VentanaManuales:
                                    font=tokens.Fuente("dato"), tags=(Tag,))
             self.Lista.create_line(6, Y + 40, 638, Y + 40, fill=Pal["borde"],
                                    tags=(Tag,))
-            self.Lista.tag_bind(Tag, "<Button-1>",
-                                lambda E, R=Ruta: self.AbrirManual(R))
-            self.Lista.tag_bind(f"chk:{Indice}", "<Button-1>",
-                                lambda E, R=Ruta: self._Alternar(R))
-            self.Lista.tag_bind(Tag, "<Button-3>",
-                                lambda E, R=Ruta: self._MenuRaton(E, R))
-            self.Lista.tag_bind(Tag, "<Button-2>",
-                                lambda E, R=Ruta: self._MenuRaton(E, R))
+            self.Lista.tag_bind(Tag, "<Enter>",
+                                lambda E: self.Lista.configure(cursor="hand2"))
+            self.Lista.tag_bind(Tag, "<Leave>",
+                                lambda E: self.Lista.configure(cursor=""))
             Y += 44
         if not Manuales:
             self.Lista.create_text(320, 60, anchor="center",
@@ -213,16 +228,11 @@ class VentanaManuales:
             self._SeleccionManuales[Ruta] = self._Todo
         self._RefrescarLista()
 
-    def _MenuRaton(self, Evento, Ruta):
-        Menu = tk.Menu(self.VentanaManuales, tearoff=0, bg=tokens.Paleta()["superficie"],
-                       fg=tokens.Paleta()["texto"], activebackground=tokens.Paleta()["oro"],
-                       activeforeground=tokens.Paleta()["oscuro"], bd=0)
-        Menu.add_command(label="Renombrar", command=lambda: self.RenombrarManual(Ruta))
-        Menu.add_command(label="Borrar", command=lambda: self.BorrarManual(Ruta))
-        try:
-            Menu.tk_popup(Evento.x_root, Evento.y_root)
-        finally:
-            Menu.grab_release()
+    def _MenuRaton(self, Ruta, X, Y):
+        MenuContexto(self.VentanaManuales, [
+            ("Renombrar", lambda: self.RenombrarManual(Ruta)),
+            ("Borrar", lambda: self.BorrarManual(Ruta)),
+        ], X, Y)
         return "break"
 
     def RenombrarManual(self, RutaPath):
@@ -384,3 +394,47 @@ class VentanaManuales:
         T.insert("1.0", Contenido)
         T.config(state="disabled")
         instalar_texto(T, Editable=False)
+
+    def _ClicFilaManual(self, Ruta, EsCheck):
+        if EsCheck:
+            return self._Alternar(Ruta)
+        self.AbrirManual(Ruta)
+        return "break"
+
+    def _SoltarArchivos(self, Rutas):
+        """Agrega los archivos arrastrados desde el sistema."""
+        Agregados = []
+        Rechazados = []
+        for Ruta in Rutas:
+            Origen = Path(Ruta)
+            if (not Origen.is_file()
+                    or Origen.suffix.lower() not in Extensiones):
+                Rechazados.append(Origen.name)
+                continue
+            Destino = self.RutaManualesUsuario / Origen.name
+            if Destino.exists() and not messagebox.askyesno(
+                    "Agregar manual",
+                    f"Ya existe '{Origen.name}'.\n¿Quieres reemplazarlo?",
+                    parent=self.VentanaManuales):
+                continue
+            try:
+                self.RutaManualesUsuario.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(Origen, Destino)
+                Agregados.append(Origen.name)
+            except OSError as E:
+                logging.exception("No se pudo agregar %s", Origen)
+                messagebox.showerror(
+                    "Manuales", f"No se pudo agregar '{Origen.name}':\n{E}",
+                    parent=self.VentanaManuales)
+        self._RefrescarLista()
+        if Agregados:
+            messagebox.showinfo(
+                "Manuales",
+                "Se agregó:\n" + "\n".join(Agregados[:8]) +
+                ("\n…" if len(Agregados) > 8 else "") +
+                "\n\nVenus buscará en sus fragmentos cuando sea relevante.",
+                parent=self.VentanaManuales)
+        elif Rechazados:
+            messagebox.showinfo(
+                "Manuales", "Solo se aceptan archivos .txt y .docx.",
+                parent=self.VentanaManuales)

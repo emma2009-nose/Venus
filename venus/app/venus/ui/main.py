@@ -9,6 +9,7 @@ from ..reminders import Recordatorios
 from ..text import LimpiarNombre
 from ia.codigo.control import CerrarServicio
 from ..theme import AplicarTema, CambiarTemaEnVivo, ElegirFuenteMono, TemaEnUso
+from .acciones import habilitar_dnd
 from .chat import VentanaMemoriza
 from .config_ias import VentanaConfigIA
 from .dialogs import PedirNombreDialogo
@@ -29,6 +30,8 @@ class VentanaPrincipal(tk.Tk):
         super().__init__()
         ElegirFuenteMono()
         AplicarTema(self)
+        # Arrastrar archivos desde el sistema a las ventanas de la app.
+        habilitar_dnd(self)
 
         self.title("Venus")
         Ancho = min(GeometriaPrincipal[0], self.winfo_screenwidth() - 80)

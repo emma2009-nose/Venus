@@ -29,7 +29,7 @@ CONSOLA = os.environ.get("VENUS_CONSOLA") == "1"
 
 # pyttsx3 carga su driver con importlib: PyInstaller no lo detecta solo.
 # Se incluye únicamente el driver de la plataforma de compilación.
-HIDDENIMPORTS = ["pyttsx3", "pyttsx3.drivers"]
+HIDDENIMPORTS = ["pyttsx3", "pyttsx3.drivers", "tkinterdnd2"]
 if sys.platform == "win32":
     HIDDENIMPORTS += ["pyttsx3.drivers.sapi5"]
 elif sys.platform == "darwin":

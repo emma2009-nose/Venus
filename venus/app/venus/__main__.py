@@ -8,7 +8,7 @@ from ia.codigo.proveedores import Completa
 from . import state
 from .config import VersionApp
 from .database import BaseDatos
-from .logging_setup import ConfigurarLogging
+from .logging_setup import ConfigurarLogging, InstalarRegistroErroresUI
 from .reminders import EjecutarAviso
 from .system import EsWine
 from .theme import AplicarTema, ElegirFuenteMono
@@ -36,6 +36,7 @@ def _ConfigurarIAsAntesDeAbrir(BaseDatos):
 
 def Main():
     ConfigurarLogging()
+    InstalarRegistroErroresUI()
     logging.info("Venus %s | Wine=%s | frozen=%s | notify-send=%s",
                  VersionApp, EsWine(), getattr(sys, "frozen", False),
                  Path("Z:/usr/bin/notify-send").exists())

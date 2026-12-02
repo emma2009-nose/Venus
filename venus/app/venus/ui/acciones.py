@@ -12,9 +12,11 @@ Uso típico:
     instalar_texto(mi_entrada, Editable=True)
 """
 
+import logging
 import tkinter as tk
 
 from .kit import tokens
+from .kit.lienzo import linea, rect_redondeado
 
 # ---------------------------------------------------------------------------
 # Estado del arrastre interno de texto (un solo arrastre a la vez).
@@ -33,16 +35,6 @@ _Destinos = set()
 
 # Estado de la pulsación larga, por widget.
 _Estado = {}
-
-
-def _Menu(Padre):
-    Pal = tokens.Paleta()
-    Menu = tk.Menu(
-        Padre, tearoff=0, bd=0, relief="flat",
-        bg=Pal["superficie"], fg=Pal["texto"],
-        activebackground=Pal["oro"], activeforeground=Pal["oscuro"],
-    )
-    return Menu
 
 
 def _Copiar(Widget):
@@ -93,30 +85,25 @@ def _Seleccion(Widget):
     return ""
 
 
-def _Mostrar(Menu, Evento):
-    try:
-        Menu.tk_popup(Evento.x_root, Evento.y_root)
-    finally:
-        try:
-            Menu.grab_release()
-        except tk.TclError:
-            pass
+def _Mostrar(Items, Widget, Evento):
+    MenuContexto(Widget.winfo_toplevel(), Items,
+                 Evento.x_root, Evento.y_root)
     return "break"
 
 
 def _MenuTexto(Widget, Editable, Leer=None):
-    Menu = _Menu(Widget.winfo_toplevel())
+    Items = []
     if Editable:
-        Menu.add_command(label="Cortar", command=lambda: _Cortar(Widget))
-    Menu.add_command(label="Copiar", command=lambda: _Copiar(Widget))
+        Items.append(("Cortar", lambda: _Cortar(Widget)))
+    Items.append(("Copiar", lambda: _Copiar(Widget)))
     if Editable:
-        Menu.add_command(label="Pegar", command=lambda: _Pegar(Widget))
-    Menu.add_separator()
-    Menu.add_command(label="Seleccionar todo",
-                     command=lambda: _SeleccionarTodo(Widget))
+        Items.append(("Pegar", lambda: _Pegar(Widget)))
+    Items.append(None)
+    Items.append(("Seleccionar todo",
+                  lambda: _SeleccionarTodo(Widget)))
     if callable(Leer):
-        Menu.add_command(label="Leer", command=lambda: Leer(Widget))
-    return Menu
+        Items.append(("Leer", lambda: Leer(Widget)))
+    return Items
 
 
 # ---------------------------------------------------------------------------
@@ -135,7 +122,7 @@ def _CancelarLarga(Widget):
     _Estado.pop(Widget, None)
 
 
-def _PresionarIzq(Widget, Evento, Menu):
+def _PresionarIzq(Widget, Evento):
     _CancelarLarga(Widget)
     _Estado[Widget] = {"x": Evento.x, "y": Evento.y, "larga": False,
                        "timer": None}
@@ -171,7 +158,7 @@ def _MoverIzq(Widget, Evento):
     return None
 
 
-def _SoltarIzq(Widget, Evento, Menu):
+def _SoltarIzq(Widget, Evento, Items):
     Estado = _Estado.pop(Widget, None)
     if Estado is not None and Estado.get("timer") is not None:
         try:
@@ -179,7 +166,7 @@ def _SoltarIzq(Widget, Evento, Menu):
         except tk.TclError:
             pass
     if Estado is not None and Estado.get("larga"):
-        return _Mostrar(Menu, Evento)
+        return _Mostrar(Items, Widget, Evento)
     return None
 
 
@@ -211,11 +198,11 @@ def _MoverDer(Widget, Evento):
     return "break"
 
 
-def _SoltarDer(Widget, Evento, Menu):
+def _SoltarDer(Widget, Evento, Items):
     Estado = _Estado.pop(Widget, None)
     if Estado is None or Estado.get("arrastrado"):
         return None
-    return _Mostrar(Menu, Evento)
+    return _Mostrar(Items, Widget, Evento)
 
 
 # ---------------------------------------------------------------------------
@@ -321,7 +308,7 @@ def _SoltarArrastre(Widget, Evento):
 def instalar_texto(Widget, Editable=True, Leer=None):
     """Instala menú contextual, atajos, pulsación larga, clic derecho +
     arrastre y (según el caso) arrastrar-y-soltar en un Text o Entry."""
-    Menu = _MenuTexto(Widget, Editable, Leer)
+    Items = _MenuTexto(Widget, Editable, Leer)
 
     if isinstance(Widget, tk.Text):
         # En algunos textos hay tags con fondo propio; la selección debe
@@ -334,15 +321,17 @@ def instalar_texto(Widget, Editable=True, Leer=None):
     Widget.bind("<Button-3>", lambda E: _IniciarDer(Widget, E), add="+")
     Widget.bind("<B3-Motion>", lambda E: _MoverDer(Widget, E), add="+")
     Widget.bind("<ButtonRelease-3>",
-                lambda E: _SoltarDer(Widget, E, Menu), add="+")
-    Widget.bind("<Button-2>", lambda E: _Mostrar(Menu, E), add="+")
-    Widget.bind("<Control-Button-1>", lambda E: _Mostrar(Menu, E), add="+")
+                lambda E: _SoltarDer(Widget, E, Items), add="+")
+    Widget.bind("<ButtonRelease-2>",
+                lambda E: _Mostrar(Items, Widget, E), add="+")
+    Widget.bind("<Control-ButtonRelease-1>",
+                lambda E: _Mostrar(Items, Widget, E), add="+")
 
-    Widget.bind("<Button-1>", lambda E: _PresionarIzq(Widget, E, Menu),
+    Widget.bind("<Button-1>", lambda E: _PresionarIzq(Widget, E),
                 add="+")
     Widget.bind("<B1-Motion>", lambda E: _MoverIzq(Widget, E), add="+")
     Widget.bind("<ButtonRelease-1>",
-                lambda E: _SoltarIzq(Widget, E, Menu), add="+")
+                lambda E: _SoltarIzq(Widget, E, Items), add="+")
 
     Widget.bind("<Control-a>",
                 lambda E: (_SeleccionarTodo(Widget), "break")[1], add="+")
@@ -364,7 +353,7 @@ def instalar_texto(Widget, Editable=True, Leer=None):
         Widget.bind("<ButtonRelease-1>",
                     lambda E: _SoltarArrastre(Widget, E), add="+")
 
-    return Menu
+    return Items
 
 
 def instalar_destino(Widget):
@@ -386,27 +375,21 @@ def instalar_listbox(Listbox, Acciones=None, Ventana=None):
     """Menú contextual para un Listbox. Acciones = lista de (etiqueta, callable
     sin argumentos); además se añade «Copiar» y «Seleccionar todo»."""
     Ventana = Ventana or Listbox.winfo_toplevel()
-    Menu = _Menu(Ventana)
-    Menu.add_command(label="Copiar", command=lambda: _CopiarLista(Listbox))
+    Items = [("Copiar", lambda: _CopiarLista(Listbox))]
     for Etiqueta, Comando in (Acciones or []):
-        Menu.add_command(label=Etiqueta, command=Comando)
-    Menu.add_separator()
-    Menu.add_command(label="Seleccionar todo",
-                     command=lambda: Listbox.selection_set(0, "end"))
+        Items.append((Etiqueta, Comando))
+    Items.append(None)
+    Items.append(("Seleccionar todo",
+                  lambda: Listbox.selection_set(0, "end")))
 
     def Mostrar(Evento):
-        try:
-            Menu.tk_popup(Evento.x_root, Evento.y_root)
-        finally:
-            try:
-                Menu.grab_release()
-            except tk.TclError:
-                pass
+        MenuContexto(Ventana, Items, Evento.x_root, Evento.y_root)
         return "break"
 
-    for Secuencia in ("<Button-3>", "<Button-2>", "<Control-Button-1>"):
+    for Secuencia in ("<ButtonRelease-3>", "<ButtonRelease-2>",
+                      "<Control-ButtonRelease-1>"):
         Listbox.bind(Secuencia, Mostrar, add="+")
-    return Menu
+    return Items
 
 
 def _CopiarLista(Listbox):
@@ -421,3 +404,384 @@ def _CopiarLista(Listbox):
             Listbox.clipboard_append(Texto)
         except tk.TclError:
             pass
+
+
+# ---------------------------------------------------------------------------
+# Menú contextual propio (dibujado dentro de la ventana, sin ventanas nativas)
+# ---------------------------------------------------------------------------
+class MenuContexto:
+    """Menú contextual dibujado en un Canvas dentro de la ventana.
+
+    Evita los problemas de los tk.Menu nativos (posición y cierre en Wayland):
+    aparece exactamente en el punto pedido, no se cuelga sobre otras apps y se
+    cierra al elegir una opción, con Escape, al hacer clic fuera o al cambiar
+    de ventana.
+    """
+
+    _Activo = None
+
+    def __init__(self, Ventana, Filas, XRaiz, YRaiz, AnchoMin=150):
+        Pal = tokens.Paleta()
+        self.Ventana = Ventana
+        self.Pal = Pal
+        self._Cerrado = False
+        self._Binds = []
+        Anterior = MenuContexto._Activo
+        if Anterior is not None:
+            try:
+                Anterior.Cerrar()
+            except Exception:
+                pass
+        MenuContexto._Activo = self
+
+        Ancho = AnchoMin
+        for Fila in Filas:
+            if Fila is None:
+                continue
+            try:
+                Ancho = max(Ancho, tokens.AnchoTexto(
+                    Ventana, str(Fila[0]), "pequeno") + 46)
+            except tk.TclError:
+                pass
+        self.Ancho = int(Ancho)
+        self.Alto = int(10 + sum(9 if F is None else 30 for F in Filas)
+                        + 10)
+        try:
+            RX = Ventana.winfo_rootx()
+            RY = Ventana.winfo_rooty()
+            AW = max(Ventana.winfo_width(), 240)
+            AH = max(Ventana.winfo_height(), 240)
+        except tk.TclError:
+            RX = RY = 0
+            AW = AH = 1200
+        X = int(XRaiz - RX)
+        Y = int(YRaiz - RY)
+        X = max(4, min(X, AW - self.Ancho - 4))
+        Y = max(4, min(Y, AH - self.Alto - 4))
+
+        self.Canvas = tk.Canvas(
+            Ventana, bg=Pal["superficie"], bd=0, highlightthickness=1,
+            highlightbackground=Pal["borde"])
+        self.Canvas.place(x=X, y=Y, width=self.Ancho, height=self.Alto)
+        try:
+            Ventana.tk.call("raise", self.Canvas._w)
+        except tk.TclError:
+            pass
+        rect_redondeado(self.Canvas, 0, 0, self.Ancho, self.Alto, 8,
+                        Pal["superficie"], Pal["borde"], 1)
+        Y0 = 10
+        for Indice, Fila in enumerate(Filas):
+            if Fila is None:
+                linea(self.Canvas, 14, Y0 + 4, self.Ancho - 14, Y0 + 4,
+                      Pal["borde"])
+                Y0 += 9
+                continue
+            Etiqueta, Comando = Fila
+            Tag = f"menu:{Indice}"
+            self.Canvas.create_rectangle(
+                4, Y0, self.Ancho - 4, Y0 + 28, fill=Pal["superficie"],
+                outline="", tags=(Tag,))
+            self.Canvas.create_text(
+                16, Y0 + 14, anchor="w", text=str(Etiqueta),
+                fill=Pal["texto"], font=tokens.Fuente("pequeno"),
+                tags=(Tag,))
+            if callable(Comando):
+                self.Canvas.tag_bind(
+                    Tag, "<Button-1>",
+                    lambda E, Co=Comando: self._Elegir(Co))
+                self.Canvas.tag_bind(
+                    Tag, "<Enter>", lambda E, T=Tag: self._Hover(T, True))
+                self.Canvas.tag_bind(
+                    Tag, "<Leave>", lambda E, T=Tag: self._Hover(T, False))
+                self.Canvas.tag_bind(
+                    Tag, "<Enter>", lambda E: self.Canvas.configure(
+                        cursor="hand2"), add="+")
+                self.Canvas.tag_bind(
+                    Tag, "<Leave>", lambda E: self.Canvas.configure(
+                        cursor=""), add="+")
+            Y0 += 30
+        # Cerrar con clic fuera / Escape / cambio de ventana: se enlaza en idle
+        # para no cerrar con el mismo evento que abrió el menú.
+        try:
+            Ventana.after_idle(self._InstalarCierre)
+        except tk.TclError:
+            pass
+
+    def _InstalarCierre(self):
+        if self._Cerrado:
+            return
+        for Secuencia in ("<Button-1>", "<ButtonRelease-1>", "<Button-3>",
+                          "<ButtonRelease-3>", "<Button-2>",
+                          "<ButtonRelease-2>", "<Escape>", "<FocusOut>"):
+            try:
+                Id = self.Ventana.bind(Secuencia, self._ClicFuera, add="+")
+                self._Binds.append((Secuencia, Id))
+            except tk.TclError:
+                pass
+
+    def _ClicFuera(self, Evento=None):
+        if Evento is not None and getattr(Evento, "widget", None) is self.Canvas:
+            return None
+        self.Cerrar()
+        return None
+
+    def _Hover(self, Tag, Activo):
+        try:
+            for Item in self.Canvas.find_withtag(Tag):
+                if self.Canvas.type(Item) == "rectangle":
+                    self.Canvas.itemconfigure(
+                        Item, fill=self.Pal["borde"] if Activo
+                        else self.Pal["superficie"])
+        except tk.TclError:
+            pass
+
+    def _Elegir(self, Comando):
+        self.Cerrar()
+        try:
+            Comando()
+        except Exception:
+            logging.exception("Error en una opción del menú contextual")
+        return "break"
+
+    def Cerrar(self):
+        if self._Cerrado:
+            return
+        self._Cerrado = True
+        for Secuencia, Id in self._Binds:
+            try:
+                self.Ventana.unbind(Secuencia, Id)
+            except tk.TclError:
+                pass
+        self._Binds = []
+        try:
+            self.Canvas.destroy()
+        except tk.TclError:
+            pass
+        if MenuContexto._Activo is self:
+            MenuContexto._Activo = None
+
+
+def abrir_menu(Ventana, Filas, X, Y, AnchoMin=150):
+    """Abre un menú contextual propio en la ventana indicada."""
+    return MenuContexto(Ventana, Filas, X, Y, AnchoMin)
+
+
+# ---------------------------------------------------------------------------
+# Arrastrar-y-soltar archivos del sistema (tkdnd)
+# ---------------------------------------------------------------------------
+_DnDInterps = set()
+_DnDFallidos = set()
+
+
+def habilitar_dnd(Raiz):
+    """Carga el soporte de arrastrar-y-soltar del sistema (tkdnd)."""
+    try:
+        Clave = Raiz.tk.interpaddr()
+    except Exception:
+        Clave = id(Raiz)
+    if Clave in _DnDInterps:
+        return True
+    if Clave in _DnDFallidos:
+        return False
+    try:
+        from tkinterdnd2 import TkinterDnD
+        TkinterDnD._require(Raiz)
+        _DnDInterps.add(Clave)
+        return True
+    except Exception:
+        logging.exception(
+            "No se pudo activar el arrastrar-y-soltar de archivos")
+        _DnDFallidos.add(Clave)
+        return False
+
+
+def aceptar_archivos(Widget, AlSoltar):
+    """Registra Widget como destino de archivos arrastrados desde el sistema.
+
+    AlSoltar recibe la lista de rutas soltadas.
+    """
+    if not habilitar_dnd(Widget):
+        return False
+    try:
+        from tkinterdnd2 import DND_FILES
+        Widget.drop_target_register(DND_FILES)
+
+        def Soltar(Evento):
+            try:
+                Datos = Widget.tk.splitlist(Evento.data)
+            except Exception:
+                Datos = [Evento.data]
+            Rutas = [str(Dato).strip("{}") for Dato in Datos
+                     if str(Dato).strip()]
+            if Rutas:
+                try:
+                    AlSoltar(Rutas)
+                except Exception:
+                    logging.exception("Error al soltar archivos")
+            return "copy"
+
+        Widget.dnd_bind("<<Drop>>", Soltar)
+        return True
+    except Exception:
+        logging.exception("No se pudo registrar el destino de archivos")
+        return False
+
+
+def aceptar_archivos_en_ventana(Ventana, AlSoltar):
+    """Hace que toda una ventana (y sus hijos) acepte archivos arrastrados."""
+    Registrados = 0
+
+    def Registrar(Widget):
+        nonlocal Registrados
+        if aceptar_archivos(Widget, AlSoltar):
+            Registrados += 1
+        try:
+            Hijos = Widget.winfo_children()
+        except tk.TclError:
+            return
+        for Hijo in Hijos:
+            Registrar(Hijo)
+
+    try:
+        Registrar(Ventana)
+    except tk.TclError:
+        pass
+    return Registrados
+
+
+# ---------------------------------------------------------------------------
+# Selección de varios elementos de una lista arrastrando (rubber-band)
+# ---------------------------------------------------------------------------
+class ArrastreSeleccionCanvas:
+    """Selecciona varios elementos de una lista dibujada en un Canvas.
+
+    Se puede arrastrar con el botón izquierdo o con el derecho: al arrastrar
+    se marcan/desmarcan las filas por las que pasa el ratón. Un clic normal
+    (sin arrastrar) en una fila ejecuta ``AlClick``; con el botón derecho
+    abre el menú de ``AlMenuDer`` (si se pasó).
+
+    Filas: callable -> [(clave, y_inicio, alto), ...] en coordenadas del canvas.
+    Valor(clave) -> bool; AlMarcar(clave, bool) -> None;
+    AlRefrescar() -> redibuja la lista; AlClick(clave, es_check) -> acción;
+    AlMenuDer(clave, x_raiz, y_raiz) -> menú contextual de la fila.
+    """
+
+    def __init__(self, Canvas, Filas, Valor, AlMarcar, AlRefrescar,
+                 AlClick=None, CheckboxX=None, AlMenuDer=None):
+        self.Canvas = Canvas
+        self.Filas = Filas
+        self.Valor = Valor
+        self.AlMarcar = AlMarcar
+        self.AlRefrescar = AlRefrescar
+        self.AlClick = AlClick
+        self.AlMenuDer = AlMenuDer
+        self.CheckboxX = CheckboxX
+        self._Inicio = None
+        self._Activo = False
+        self._Presionado = False
+        self._Snapshot = {}
+        self._Punto = (0, 0)
+        self._Modo = False
+        try:
+            Canvas.bind("<Button-1>", self._Presionar, add="+")
+            Canvas.bind("<B1-Motion>", self._Mover, add="+")
+            Canvas.bind("<ButtonRelease-1>", self._Soltar, add="+")
+            # Clic derecho + arrastre: selecciona filas igual que el izquierdo.
+            Canvas.bind("<Button-3>", self._Presionar, add="+")
+            Canvas.bind("<B3-Motion>", self._Mover, add="+")
+            Canvas.bind("<ButtonRelease-3>", self._SoltarDer, add="+")
+        except tk.TclError:
+            pass
+
+    def _Fila(self, Evento):
+        try:
+            Y = self.Canvas.canvasy(Evento.y)
+            Filas = self.Filas()
+        except tk.TclError:
+            return None
+        for Indice, Fila in enumerate(Filas):
+            Clave, Y0, Alto = Fila[0], Fila[1], Fila[2]
+            if Y0 <= Y < Y0 + Alto:
+                return Indice, Clave
+        return None
+
+    def _Presionar(self, Evento):
+        self._Presionado = True
+        self._Inicio = self._Fila(Evento)
+        self._Activo = False
+        self._Punto = (Evento.x, Evento.y)
+        self._Snapshot = {}
+        if self._Inicio is None:
+            return None
+        try:
+            self._Snapshot = {Clave: bool(self.Valor(Clave))
+                              for Clave, _Y, _A in self.Filas()}
+        except tk.TclError:
+            self._Snapshot = {}
+        return None
+
+    def _Mover(self, Evento):
+        if not self._Presionado or self._Inicio is None:
+            return None
+        if not self._Activo:
+            if (abs(Evento.x - self._Punto[0]) <= 4
+                    and abs(Evento.y - self._Punto[1]) <= 4):
+                return None
+            self._Activo = True
+            self._Modo = not self._Snapshot.get(self._Inicio[1], False)
+        Fila = self._Fila(Evento)
+        if Fila is None:
+            return "break"
+        Inicio = self._Inicio[0]
+        Actual = Fila[0]
+        Bajo, Alto = min(Inicio, Actual), max(Inicio, Actual)
+        try:
+            Filas = self.Filas()
+        except tk.TclError:
+            return "break"
+        Cambio = False
+        for Indice, FilaLista in enumerate(Filas):
+            Clave = FilaLista[0]
+            Quiero = (self._Modo if Bajo <= Indice <= Alto
+                      else self._Snapshot.get(Clave, False))
+            if bool(self.Valor(Clave)) != Quiero:
+                self.AlMarcar(Clave, Quiero)
+                Cambio = True
+        if Cambio:
+            self.AlRefrescar()
+        return "break"
+
+    def _Terminar(self, Evento):
+        """Cierra el gesto y devuelve (fila, presionado, arrastrado)."""
+        Presionado = self._Presionado
+        self._Presionado = False
+        Fila = self._Fila(Evento) or self._Inicio
+        Activo = self._Activo
+        self._Inicio = None
+        self._Activo = False
+        return Fila, Presionado, Activo
+
+    def _Soltar(self, Evento):
+        Fila, Presionado, Activo = self._Terminar(Evento)
+        if not Presionado:
+            # Llegó una liberación sin pulsación previa en esta lista (por
+            # ejemplo, el clic que abrió la ventana). No se hace nada: antes
+            # se abría la conversación o el manual que hubiera debajo.
+            return "break"
+        if Activo:
+            return "break"
+        if Fila is None or not callable(self.AlClick):
+            return None
+        EsCheck = self.CheckboxX is not None and Evento.x < self.CheckboxX
+        return self.AlClick(Fila[1], EsCheck)
+
+    def _SoltarDer(self, Evento):
+        Fila, Presionado, Activo = self._Terminar(Evento)
+        if not Presionado:
+            return "break"
+        if Activo:
+            # Arrastre con el botón derecho: solo selecciona, no abre el menú.
+            return "break"
+        if Fila is None or not callable(self.AlMenuDer):
+            return None
+        return self.AlMenuDer(Fila[1], Evento.x_root, Evento.y_root)

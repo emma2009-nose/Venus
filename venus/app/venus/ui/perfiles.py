@@ -6,6 +6,7 @@ from ia.codigo.proveedores import (
     BorrarIAsPerfil, BorrarPerfil, CambiarPerfil, CrearPerfil, LeerPerfil,
     LeerPerfilActivo, PerfilesDisponibles, RenombrarPerfil, Roles,
 )
+from .acciones import MenuContexto
 from .dialogs import PedirTextoDialogo
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
@@ -78,9 +79,9 @@ class VentanaPerfiles:
                              lambda N=Nombre: self._Usar(N), Pal)
             self._Enlace(C, "Renombrar equipo", Ancho - 160, Y + 62,
                          lambda N=Nombre, E=Etiqueta: self._Renombrar(N, E), Pal)
-            C.tag_bind(f"perf:{Nombre}", "<Button-3>",
+            C.tag_bind(f"perf:{Nombre}", "<ButtonRelease-3>",
                        lambda E, N=Nombre, Et=Etiqueta: self._Menu(E, N, Et))
-            C.tag_bind(f"perf:{Nombre}", "<Button-2>",
+            C.tag_bind(f"perf:{Nombre}", "<ButtonRelease-2>",
                        lambda E, N=Nombre, Et=Etiqueta: self._Menu(E, N, Et))
             Y += 96
 
@@ -104,21 +105,14 @@ class VentanaPerfiles:
                LineaSiempre=False)
 
     def _Menu(self, Evento, Nombre, Etiqueta):
-        Pal = tokens.Paleta()
-        Menu = tk.Menu(self.Ventana, tearoff=0, bd=0, bg=Pal["superficie"],
-                       fg=Pal["texto"], activebackground=Pal["oro"],
-                       activeforeground=Pal["oscuro"])
-        Menu.add_command(label="Usar",
-                         command=lambda: self._Usar(Nombre))
-        Menu.add_command(label="Renombrar equipo",
-                         command=lambda: self._Renombrar(Nombre, Etiqueta))
-        Menu.add_separator()
-        Menu.add_command(label="Borrar perfil",
-                         command=lambda: self._BorrarPerfil(Nombre, Etiqueta))
-        try:
-            Menu.tk_popup(Evento.x_root, Evento.y_root)
-        finally:
-            Menu.grab_release()
+        MenuContexto(self.Ventana, [
+            ("Usar", lambda: self._Usar(Nombre)),
+            ("Renombrar equipo",
+             lambda: self._Renombrar(Nombre, Etiqueta)),
+            None,
+            ("Borrar perfil",
+             lambda: self._BorrarPerfil(Nombre, Etiqueta)),
+        ], Evento.x_root, Evento.y_root)
         return "break"
 
     @staticmethod
