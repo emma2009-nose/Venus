@@ -79,6 +79,15 @@ Cada prompt tiene versión corta (para IA local y API gratuita) y completa
 (para API de pago). La app arma el prompt por capas, cuenta los tokens y
 recorta lo de menor prioridad para no pasar el tope del nivel:
 local8 500 · local16 1000 · apiGratis 800 · apiPago 3000.
+
+El nivel se detecta solo, por IA:
+  - local: local16 si el equipo tiene 13 GB de RAM o más; si no, local8.
+  - API de pago conocida (DeepSeek, OpenAI, Anthropic, Mistral, Google…):
+    apiPago.
+  - cualquier otra API (Groq, OpenRouter…): apiGratis.
+Puedes forzarlo por IA añadiendo "nivel" a su config.json
+(auto / local8 / local16 / apiGratis / apiPago) o para todo el proceso con la
+variable VENUS_NIVEL.
 En modo Venus/generación se carga el núcleo y un solo bloque (la familia del
 manual); R y C solo reciben el artefacto y lo que tienen que revisar.
 
@@ -197,6 +206,7 @@ class Proveedor:
     Razonamiento: str = "auto"
     Tipo: str = "api"
     Modo: str = "auto"
+    Nivel: str = "auto"
 
     def Lista(self):
         """True si tiene lo mínimo para llamar a la API."""
@@ -219,6 +229,7 @@ def _Defecto(IdIA):
         "razonamiento": "auto",
         "tipo": "api",
         "modo": "auto",
+        "nivel": "auto",
     }
 
 
@@ -331,6 +342,7 @@ def _JsonDeProveedor(Proveedor):
         "razonamiento": Proveedor.Razonamiento,
         "tipo": Proveedor.Tipo,
         "modo": Proveedor.Modo,
+        "nivel": Proveedor.Nivel,
         "habilitada": Proveedor.Habilitada,
         "max_tokens": Proveedor.MaxTokens,
     }
@@ -354,6 +366,9 @@ def _ProveedorDesdeDict(IdIA, Datos):
     Modo = str(Datos.get("modo", "auto")).strip().lower()
     if Modo not in ("auto", "alto", "medio", "bajo"):
         Modo = "auto"
+    Niveles = {"auto": "auto", "local8": "local8", "local16": "local16",
+               "apigratis": "apiGratis", "apipago": "apiPago"}
+    Nivel = Niveles.get(str(Datos.get("nivel", "auto")).strip().lower(), "auto")
     return Proveedor(
         Id=IdIA,
         Rol=Rol["clave"],
@@ -370,6 +385,7 @@ def _ProveedorDesdeDict(IdIA, Datos):
         Razonamiento=Razonamiento,
         Tipo=Tipo,
         Modo=Modo,
+        Nivel=Nivel,
     )
 
 
@@ -566,7 +582,7 @@ def LeerConfig(IdIA):
 def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
                   Alias=None, BaseUrlRespaldo=None, ApiKeyRespaldo=None,
                   ModeloRespaldo=None, Habilitada=None, MaxTokens=None,
-                  Razonamiento=None, Tipo=None, Modo=None):
+                  Razonamiento=None, Tipo=None, Modo=None, Nivel=None):
     """Guarda la config en el modo activo. api_key=None conserva la clave."""
     AsegurarPerfiles()
     Nombre = LeerPerfilActivo()
@@ -601,6 +617,10 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
     Datos["modo"] = Actual.Modo if Modo is None else str(Modo).strip().lower()
     if Datos["modo"] not in ("auto", "alto", "medio", "bajo"):
         Datos["modo"] = "auto"
+    Niveles = {"auto": "auto", "local8": "local8", "local16": "local16",
+               "apigratis": "apiGratis", "apipago": "apiPago"}
+    Datos["nivel"] = Niveles.get(
+        (Actual.Nivel if Nivel is None else str(Nivel)).strip().lower(), "auto")
     Ias[str(IdIA)] = {
         "alias": Datos["alias"],
         "base_url": Datos["base_url"],
@@ -612,6 +632,7 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
         "razonamiento": Datos["razonamiento"],
         "tipo": Datos["tipo"],
         "modo": Datos["modo"],
+        "nivel": Datos["nivel"],
         "habilitada": Datos["habilitada"],
         "max_tokens": Datos["max_tokens"],
     }

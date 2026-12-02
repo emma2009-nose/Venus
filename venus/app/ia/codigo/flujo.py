@@ -451,7 +451,8 @@ class Orquestador:
         if not Tareas:
             return {}
         Resultados = {}
-        if limites.esLocal(self._NivelDe("P")):
+        RolesLocal = {Rol for Rol, _Paso, _Piezas in Tareas}
+        if any(limites.esLocal(self._NivelDe(Rol)) for Rol in RolesLocal):
             for Rol, Paso, Piezas in Tareas:
                 Cuerpo = self._Cuerpo(Rol, Paso, Texto, Contexto, Piezas, Idioma)
                 try:

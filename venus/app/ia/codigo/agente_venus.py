@@ -10,7 +10,7 @@ from . import biblioteca, control, limites, metricas
 from .ai import ErrorIA, NodoIA
 from .proveedores import CargarTodas, Roles
 from .prompt_ingles import TextoIngles
-from .terminal_guia import BloqueGuia
+from .terminal_guia import Sistema
 
 PROMPT_RESPALDO = """Eres Venus (P) con visión y control del equipo.
 
@@ -268,9 +268,11 @@ class AgenteVenus:
                 "con pantalla, ratón y teclado. Si de verdad necesitas terminal, "
                 "responde que el usuario la active."
             )
-            if self.Terminal and self.Nivel == "apiPago":
-                ReglaTerminal += limites.limitarTexto(
-                    BloqueGuia(), self.Nivel, tokensReservados=400)
+            if self.Terminal:
+                # Solo el sistema operativo: la guía completa de comandos se
+                # reserva para el agente de terminal. Aquí ocuparía la mitad
+                # del prompt y dejaría sin contexto a la tarea.
+                ReglaTerminal += f"\n[SISTEMA OPERATIVO: {Sistema()}]"
             ReglaInternet = (
                 "INTERNET ACTIVADA."
                 if self.Internet else

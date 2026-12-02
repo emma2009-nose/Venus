@@ -117,21 +117,68 @@ def esLocal(nivel):
     return nivel in ("local8", "local16")
 
 
+# Hosts de API que se consideran de pago. Groq y similares quedan como
+# gratuitos salvo que el proveedor tenga un nivel explícito.
+HostsPago = ("deepseek.com", "openai.com", "anthropic.com", "mistral.ai",
+             "x.ai", "googleapis.com", "azure.com", "cohere.com")
+
+_RamGB = None
+
+
+def ramGB():
+    """RAM total aproximada del equipo, en GB."""
+    global _RamGB
+    if _RamGB is None:
+        _RamGB = 0.0
+        try:
+            _RamGB = (os.sysconf("SC_PHYS_PAGES")
+                      * os.sysconf("SC_PAGE_SIZE")) / (1024 ** 3)
+        except (ValueError, OSError, AttributeError):
+            try:
+                with open("/proc/meminfo", encoding="utf-8") as Archivo:
+                    for Linea in Archivo:
+                        if Linea.startswith("MemTotal:"):
+                            _RamGB = int(Linea.split()[1]) / (1024 ** 2)
+                            break
+            except OSError:
+                pass
+    return _RamGB
+
+
+def esApiPago(BaseUrl):
+    Bajo = (BaseUrl or "").lower()
+    return any(Host in Bajo for Host in HostsPago)
+
+
 def nivelDeProveedor(proveedor):
-    """Deduce el nivel a partir del proveedor configurado."""
+    """Nivel del proveedor: explícito, por entorno o automático.
+
+    Automático:
+      - local: local16 si el equipo tiene 13 GB o más; si no, local8.
+      - API de pago conocida: apiPago.
+      - cualquier otra API: apiGratis.
+    """
+    Mapa = {N.lower(): N for N in niveles}
+    Explicito = str(getattr(proveedor, "Nivel", "auto") or "auto").strip()
+    if Explicito.lower() in Mapa:
+        return Mapa[Explicito.lower()]
     Forzado = (os.environ.get("VENUS_NIVEL") or "").strip()
-    if Forzado in niveles:
-        return Forzado
+    if Forzado.lower() in Mapa:
+        return Mapa[Forzado.lower()]
     Base = ((getattr(proveedor, "BaseUrl", "") or "") + " "
             + (getattr(proveedor, "Tipo", "") or "")).lower()
     EsLocal = (getattr(proveedor, "Tipo", "") == "local"
                or "localhost" in Base or "127.0.0.1" in Base
                or "11434" in Base or "0.0.0.0" in Base)
     if EsLocal:
-        Preferido = (os.environ.get("VENUS_NIVEL_LOCAL") or "local8").strip()
-        return Preferido if Preferido in ("local8", "local16") else "local8"
-    Preferido = (os.environ.get("VENUS_NIVEL_API") or "apiGratis").strip()
-    return Preferido if Preferido in ("apiGratis", "apiPago") else "apiGratis"
+        Preferido = (os.environ.get("VENUS_NIVEL_LOCAL") or "").strip()
+        if Preferido in ("local8", "local16"):
+            return Preferido
+        return "local16" if ramGB() >= 13 else "local8"
+    Preferido = (os.environ.get("VENUS_NIVEL_API") or "").strip()
+    if Preferido in ("apiGratis", "apiPago"):
+        return Preferido
+    return "apiPago" if esApiPago(Base) else "apiGratis"
 
 
 def configurarOllama():

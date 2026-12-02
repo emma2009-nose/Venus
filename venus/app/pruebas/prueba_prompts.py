@@ -313,6 +313,84 @@ class PruebasComposicion(unittest.TestCase):
                     f"{Nivel}/{Rol}/{Paso}: {Total} tokens")
 
 
+class PruebasNivelAutomatico(unittest.TestCase):
+    """El nivel se deduce por proveedor y RAM, sin variables obligatorias."""
+
+    def setUp(self):
+        self._Env = {C: os.environ.pop(C, None) for C in
+                     ("VENUS_NIVEL", "VENUS_NIVEL_LOCAL", "VENUS_NIVEL_API")}
+        self._Ram = limites._RamGB
+
+    def tearDown(self):
+        limites._RamGB = self._Ram
+        for Clave, Valor in self._Env.items():
+            if Valor is not None:
+                os.environ[Clave] = Valor
+
+    @staticmethod
+    def _Proveedor(BaseUrl, Tipo="api", Nivel="auto"):
+        return SimpleNamespace(BaseUrl=BaseUrl, Tipo=Tipo, Nivel=Nivel)
+
+    def test_api_de_pago_por_host(self):
+        self.assertEqual(limites.nivelDeProveedor(
+            self._Proveedor("https://api.deepseek.com/v1")), "apiPago")
+        self.assertEqual(limites.nivelDeProveedor(
+            self._Proveedor("https://api.openai.com/v1")), "apiPago")
+
+    def test_api_gratuita_por_host(self):
+        self.assertEqual(limites.nivelDeProveedor(
+            self._Proveedor("https://api.groq.com/openai/v1")), "apiGratis")
+
+    def test_local_por_ram(self):
+        limites._RamGB = 8
+        self.assertEqual(limites.nivelDeProveedor(
+            self._Proveedor("http://localhost:11434/v1", "local")), "local8")
+        limites._RamGB = 16
+        self.assertEqual(limites.nivelDeProveedor(
+            self._Proveedor("http://localhost:11434/v1", "local")), "local16")
+
+    def test_nivel_explicito_manda(self):
+        limites._RamGB = 16
+        self.assertEqual(limites.nivelDeProveedor(
+            self._Proveedor("https://api.groq.com/openai/v1", "api",
+                            "apiPago")), "apiPago")
+        self.assertEqual(limites.nivelDeProveedor(
+            self._Proveedor("http://localhost:11434/v1", "local",
+                            "local8")), "local8")
+
+    def test_guardar_y_leer_nivel(self):
+        from ia.codigo import proveedores
+        proveedores.GuardarConfig(4, Nivel="apiPago")
+        self.assertEqual(proveedores.LeerConfig(4).Nivel, "apiPago")
+        proveedores.GuardarConfig(4, Nivel="auto")
+        self.assertEqual(proveedores.LeerConfig(4).Nivel, "auto")
+
+    def test_serie_si_un_rol_es_local(self):
+        Orden = []
+
+        class NodoSerie(NodoFalso):
+            def Completar(self, *A, **K):
+                Orden.append("in-" + self.Rol)
+                import time as _t
+                _t.sleep(0.01)
+                Orden.append("out-" + self.Rol)
+                return "ok"
+
+        Obj = flujo.Orquestador("venus")
+        Obj._Nodos = {"P": NodoSerie("P", 4, {}),
+                      "R1": NodoSerie("R1", 2, {})}
+        Obj._Nodos["P"].Proveedor = SimpleNamespace(
+            Id=4, BaseUrl="https://api.deepseek.com/v1", Tipo="api",
+            Nivel="auto")
+        Obj._Nodos["R1"].Proveedor = SimpleNamespace(
+            Id=2, BaseUrl="http://localhost:11434/v1", Tipo="local",
+            Nivel="auto")
+        limites._RamGB = 16
+        Obj._ParaleloPasos([("P", "AMPLIAR", []),
+                            ("R1", "REVISION_1", [])], "texto", "")
+        self.assertEqual(Orden, ["in-P", "out-P", "in-R1", "out-R1"])
+
+
 class PruebasInterfaz(unittest.TestCase):
     """Comprobaciones estáticas de la UI (sin abrir ventanas)."""
 
@@ -323,6 +401,18 @@ class PruebasInterfaz(unittest.TestCase):
         self.assertIn("AlMenuIA", Firma.parameters)
         self.assertTrue(hasattr(CompositorConsola, "_IA"))
         self.assertTrue(hasattr(CompositorConsola, "control"))
+
+    def test_ajustes_separa_config_y_perfiles(self):
+        from venus.ui.settings import VentanaAjustes
+
+        class Falso:
+            pass
+
+        Ajustes = VentanaAjustes(Falso(), Falso(), Falso(),
+                                 AbrirConfig="config",
+                                 AbrirPerfiles="perfiles")
+        self.assertEqual(Ajustes.AbrirConfig, "config")
+        self.assertEqual(Ajustes.AbrirPerfiles, "perfiles")
 
     def test_chat_tiene_pedir_control(self):
         from venus.ui.chat import VentanaMemoriza
@@ -353,7 +443,7 @@ class PruebasAgentes(unittest.TestCase):
         finally:
             agente_venus.CargarTodas, agente_venus.NodoIA = Originales
         self.assertIsNotNone(Agente.NodoP)
-        self.assertEqual(Agente.Nivel, "local8")
+        self.assertIn(Agente.Nivel, ("local8", "local16"))
         self.assertTrue(Agente.InstruccionesPrompt)
         self.assertFalse(Agente.IgnorarPropio)
 
@@ -433,6 +523,33 @@ class PruebasAgentes(unittest.TestCase):
         self.assertAlmostEqual(Registro[0][2] * 1920 / control.ABS_MAXIMO,
                                960, delta=2)
 
+    def test_agente_venus_no_lleva_la_guia_de_terminal(self):
+        from ia.codigo import agente_venus
+        Originales = (agente_venus.CargarTodas, agente_venus.NodoIA,
+                      agente_venus.control.CapturarPantalla)
+        Capturado = {}
+
+        class NodoTexto(self.NodoFalso):
+            def Completar(self, Mensajes, **Claves):
+                Capturado["texto"] = Mensajes[0]["content"][0]["text"]
+                return '{"accion":"responder","texto":"ok"}'
+
+        agente_venus.CargarTodas = lambda ParaUso=False: self._proveedores()
+        agente_venus.NodoIA = NodoTexto
+        agente_venus.control.CapturarPantalla = lambda Padre=None: {
+            "b64": "", "ancho": 800, "alto": 600,
+            "pantalla_ancho": 800, "pantalla_alto": 600}
+        try:
+            Agente = agente_venus.AgenteVenus(Terminal=True)
+            Agente.Ejecutar("abre visual studio code")
+        finally:
+            (agente_venus.CargarTodas, agente_venus.NodoIA,
+             agente_venus.control.CapturarPantalla) = Originales
+        Texto = Capturado["texto"]
+        self.assertIn("[SISTEMA OPERATIVO", Texto)
+        self.assertNotIn("MANEJO DE ARCHIVOS EN LINUX", Texto)
+        self.assertLess(limites.contarTokens(Texto), 1600)
+
     def test_navegador_sin_confirmacion(self):
         from ia.codigo import agente_venus
         Originales = (agente_venus.CargarTodas, agente_venus.NodoIA,
@@ -492,7 +609,7 @@ class PruebasAgentes(unittest.TestCase):
         finally:
             agente_terminal.CargarTodas, agente_terminal.NodoIA = Originales
         self.assertIsNotNone(Agente.Nodo)
-        self.assertEqual(Agente.Nivel, "local8")
+        self.assertIn(Agente.Nivel, ("local8", "local16"))
 
 
 class PruebasPresupuesto(unittest.TestCase):
@@ -521,7 +638,7 @@ class PruebasPresupuesto(unittest.TestCase):
     def test_nivel_del_proveedor(self):
         Local = SimpleNamespace(BaseUrl="http://localhost:11434/v1", Tipo="local")
         Remoto = SimpleNamespace(BaseUrl="https://api.deepseek.com/v1", Tipo="api")
-        self.assertEqual(limites.nivelDeProveedor(Local), "local8")
+        self.assertIn(limites.nivelDeProveedor(Local), ("local8", "local16"))
         self.assertIn(limites.nivelDeProveedor(Remoto), ("apiGratis", "apiPago"))
 
     def test_cache_de_respuestas(self):

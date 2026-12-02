@@ -53,6 +53,10 @@ pasarse y, si ni el texto fijo cabe, baja a la variante corta. Los topes se
 pueden subir con VENUS_TOPE_LOCAL8, VENUS_TOPE_LOCAL16, VENUS_TOPE_APIGRATIS
 y VENUS_TOPE_APIPAGO.
 
-El nivel se deduce del proveedor: VENUS_NIVEL fuerzo uno, VENUS_NIVEL_LOCAL
-(local8/local16) para las IA locales y VENUS_NIVEL_API (apiGratis/apiPago)
-para las remotas.
+El nivel se deduce del proveedor y del equipo:
+  - IA local: local16 si hay 13 GB de RAM o más; si no, local8.
+  - API de pago conocida (DeepSeek, OpenAI, Anthropic, Mistral, Google):
+    apiPago.
+  - otra API (Groq, OpenRouter...): apiGratis.
+Cada IA puede fijar el suyo con "nivel" en su config.json; VENUS_NIVEL fuerza
+uno para todas, y VENUS_NIVEL_LOCAL / VENUS_NIVEL_API solo para su grupo.

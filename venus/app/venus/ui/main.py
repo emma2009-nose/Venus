@@ -85,7 +85,8 @@ class VentanaPrincipal(tk.Tk):
         if self._ModuloAjustes is None:
             self._ModuloAjustes = VentanaAjustes(
                 self, self.BaseDatos, self.ModuloNotas,
-                self.AbrirConfigIA, self.AbrirPerfiles)
+                AbrirConfig=self.AbrirConfigIA,
+                AbrirPerfiles=self.AbrirPerfiles)
         return self._ModuloAjustes
 
     def AbrirConsola(self):

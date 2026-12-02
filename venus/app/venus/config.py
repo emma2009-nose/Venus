@@ -159,8 +159,10 @@ Espera429 = float(os.environ.get("VENUS_ESPERA_429", "15"))
 
 
 
-# Modo Venus con pipeline P/R1/R2/C (si está a 0, Venus responde sola).
-PipelineVenus = os.environ.get("VENUS_PIPELINE_VENUS", "1").strip() != "0"
+# En Venus el usuario habla con P y P responde directamente. R1/R2/C solo
+# auditan en el modo Generación (o si P pide ayuda al agente). Se puede
+# activar el pipeline P/R1/R2/C también en Venus con VENUS_PIPELINE_VENUS=1.
+PipelineVenus = os.environ.get("VENUS_PIPELINE_VENUS", "0").strip() != "0"
 
 # Usar ia/prompts/ cuando la IA no tiene prompts propios en ~/.venus/ias/.
 PromptsBiblioteca = os.environ.get("VENUS_PROMPTS_BIBLIOTECA", "1").strip() != "0"

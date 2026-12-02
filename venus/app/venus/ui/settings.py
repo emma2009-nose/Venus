@@ -16,12 +16,11 @@ from .kit.lienzo import linea, texto
 
 class VentanaAjustes:
     def __init__(self, VentanaPadre, BaseDatos, ModuloNotas,
-                 AbrirConfig, AbrirEditorIAs, AbrirPerfiles=None):
+                 AbrirConfig, AbrirPerfiles=None):
         self.VentanaPadre = VentanaPadre
         self.BaseDatos = BaseDatos
         self.ModuloNotas = ModuloNotas
         self.AbrirConfig = AbrirConfig
-        self.AbrirEditorIAs = AbrirEditorIAs
         self.AbrirPerfiles = AbrirPerfiles or AbrirConfig
         self.VentanaAjustes = None
         self.VentanaIa = None
