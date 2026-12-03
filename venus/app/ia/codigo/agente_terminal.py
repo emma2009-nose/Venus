@@ -43,9 +43,15 @@ class AgenteTerminal:
     MaxPasos = 20
 
     def __init__(self, AlProgreso=None, Confirmar=None, Parar=None, Ingles=False,
-                 NivelIngles=1):
+                 NivelIngles=1, SoloPeligrosos=False, Permisos="escritura"):
         self.AlProgreso = AlProgreso
         self.Confirmar = Confirmar
+        # lectura | escritura | completo (solo aplica con SoloPeligrosos).
+        self.Permisos = (Permisos if Permisos in control.NIVELES_PERMISO
+                         else "escritura")
+        # True (Normal y Profesor): los comandos normales se ejecutan sin
+        # preguntar y solo los dañinos piden autorización.
+        self.SoloPeligrosos = bool(SoloPeligrosos)
         self.Parar = Parar
         self.Ingles = bool(Ingles)
         self.NivelIngles = max(1, min(3, int(NivelIngles or 1)))
@@ -68,6 +74,22 @@ class AgenteTerminal:
                 self.AlProgreso(Texto)
             except Exception:
                 pass
+
+    def _LineaPermisos(self):
+        if not self.SoloPeligrosos:
+            return ""
+        if self.Permisos == "lectura":
+            return ("\nPERMISOS: SOLO LECTURA. Solo puedes ejecutar comandos "
+                    "que leen (ls, cat, grep, find, ps, git status…). Todo "
+                    "lo que modifique algo se bloquea; no lo intentes: dile "
+                    "al usuario qué haría falta y que cambie el permiso.\n")
+        if self.Permisos == "escritura":
+            return ("\nPERMISOS: ESCRITURA EN EL ESPACIO DE TRABAJO. Puedes "
+                    "crear y modificar dentro de la carpeta de trabajo; "
+                    "fuera de ella y para comandos dañinos se pide permiso "
+                    "al usuario.\n")
+        return ("\nPERMISOS: ACCESO COMPLETO. Los comandos dañinos siguen "
+                "pidiendo permiso al usuario.\n")
 
     def _Parado(self):
         return callable(self.Parar) and self.Parar()
@@ -102,7 +124,7 @@ class AgenteTerminal:
                            if self.Ingles else "")
             Guia = (limites.limitarTexto(BloqueGuia(), self.Nivel, 400)
                     if self.Nivel == "apiPago" else "")
-            Prefijo = PROMPT + Guia + ReglaIngles
+            Prefijo = PROMPT + self._LineaPermisos() + Guia + ReglaIngles
             Ventana = limites.turnosHistorial(self.Nivel) * 2
             Piezas = [
                 ("OBJETIVO", Objetivo, 100),
@@ -158,14 +180,51 @@ class AgenteTerminal:
                 if Comando.lower().startswith("sudo "):
                     # sudo no puede pedir contraseña aquí; pkexec sí.
                     Comando = "pkexec " + Comando[5:].lstrip()
-                if not callable(self.Confirmar):
-                    return ("La terminal exige confirmación del usuario. "
-                            "Activa el diálogo de confirmación e inténtalo de nuevo.")
-                if not self.Confirmar("Venus quiere ejecutar en la terminal:",
-                                      [{"tipo": "terminal", "comando": Comando}]):
-                    return "Comando cancelado por el usuario."
+                Autorizado = False
+                if self.SoloPeligrosos and self.Permisos == "lectura":
+                    if not control.EsComandoLectura(Comando):
+                        self._Avisar("Venus · bloqueado (solo lectura)")
+                        Historial.append(
+                            f"COMANDO: {Comando}\nSALIDA:\nBLOQUEADO: modo "
+                            "SOLO LECTURA. Este comando puede modificar algo. "
+                            "Usa solo comandos de lectura o explica al "
+                            "usuario qué habría que hacer.")
+                        continue
+                elif self.SoloPeligrosos:
+                    Fuera = (self.Permisos == "escritura"
+                             and control.FueraDelEspacio(Comando))
+                    if Fuera and not control.EsComandoDanino(Comando):
+                        if not callable(self.Confirmar):
+                            return ("Este comando toca archivos fuera del "
+                                    "espacio de trabajo y exige confirmación.")
+                        if not self.Confirmar(
+                                "Venus quiere modificar algo fuera del "
+                                "espacio de trabajo:",
+                                [{"tipo": "terminal", "comando": Comando,
+                                  "peligroso": True}]):
+                            return "Comando cancelado por el usuario."
+                    if control.EsComandoDanino(Comando):
+                        if not callable(self.Confirmar):
+                            return ("Este comando puede ser dañino y exige "
+                                    "confirmación del usuario. Activa el "
+                                    "diálogo de confirmación e inténtalo "
+                                    "de nuevo.")
+                        if not self.Confirmar(
+                                "Venus quiere ejecutar un comando que puede "
+                                "ser dañino:",
+                                [{"tipo": "terminal", "comando": Comando,
+                                  "peligroso": True}]):
+                            return "Comando cancelado por el usuario."
+                        Autorizado = True
+                else:
+                    if not callable(self.Confirmar):
+                        return ("La terminal exige confirmación del usuario. "
+                                "Activa el diálogo de confirmación e inténtalo de nuevo.")
+                    if not self.Confirmar("Venus quiere ejecutar en la terminal:",
+                                          [{"tipo": "terminal", "comando": Comando}]):
+                        return "Comando cancelado por el usuario."
                 self._Avisar("Venus · ejecutando en terminal…")
-                Resultado = control.EjecutarTerminal(Comando)
+                Resultado = control.EjecutarTerminal(Comando, Autorizado=Autorizado)
                 self.Comandos += 1
                 Historial.append(f"COMANDO: {Comando}\nSALIDA:\n{Resultado[:4000]}")
                 continue

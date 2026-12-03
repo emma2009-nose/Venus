@@ -143,6 +143,16 @@ class VentanaMemoriza:
             self.ControlEquipo = self.BaseDatos.LeerAjuste("venus_control") == "1"
         except Exception:
             self.ControlEquipo = False
+        try:
+            Permiso = self.BaseDatos.LeerAjuste("permiso_terminal")
+        except Exception:
+            Permiso = None
+        self.PermisoTerminal = (
+            Permiso if Permiso in ("lectura", "escritura", "completo")
+            else "escritura")
+        self._PermisoAntesDeLectura = (
+            self.PermisoTerminal if self.PermisoTerminal != "lectura"
+            else "escritura")
         self._MenuCanvas = None
         self._PararVenus = threading.Event()
         self._Cancelar = threading.Event()
@@ -266,6 +276,9 @@ class VentanaMemoriza:
             AlExplicar=self._UsarExplicar,
             AlNotas=self._AbrirNotasProfesor,
             MostrarNotas=(self.Modo in ("normal", "profesor")),
+            AlLectura=self._AlternarLectura,
+            MostrarLectura=(self.Modo in ("normal", "profesor")),
+            LecturaActiva=(self.PermisoTerminal == "lectura"),
             AlGeneracion=self._AlternarGeneracion,
             MostrarGeneracion=(self.Modo in ("venus", "generacion")),
             GeneracionActiva=(self.Modo == "generacion"))
@@ -419,8 +432,9 @@ class VentanaMemoriza:
         self._MenuCanvas = C
         Ancho = 260
         Filas = []
-        Filas.append(("control", "No volver a pedir permiso", True, self.ControlEquipo,
-                      self._AlternarControl))
+        if self.Modo not in ("normal", "profesor"):
+            Filas.append(("control", "No volver a pedir permiso", True,
+                          self.ControlEquipo, self._AlternarControl))
         Filas.append(("terminal", "Terminal " + (
             "activada" if self.TerminalActiva else "apagada"),
             True, self.TerminalActiva, self._AlternarTerminal))
@@ -670,6 +684,33 @@ class VentanaMemoriza:
         if getattr(self, "Compositor", None) is not None:
             self.Compositor.terminal(self.TerminalActiva)
 
+    def _ElegirPermiso(self, Nivel):
+        """Permisos de la terminal en Normal y Profesor."""
+        if Nivel not in ("lectura", "escritura", "completo"):
+            Nivel = "escritura"
+        if Nivel != "lectura":
+            self._PermisoAntesDeLectura = Nivel
+        self.PermisoTerminal = Nivel
+        try:
+            self.BaseDatos.GuardarAjuste("permiso_terminal", Nivel)
+        except Exception:
+            logging.exception("No se pudo guardar el permiso de terminal")
+        Compositor = getattr(self, "Compositor", None)
+        try:
+            if Compositor is not None and Compositor.winfo_exists():
+                Compositor.lectura(self.Modo in ("normal", "profesor"),
+                                   Nivel == "lectura")
+        except tk.TclError:
+            pass
+
+    def _AlternarLectura(self):
+        """Botón «lectura»: activa o quita el modo solo lectura de la terminal."""
+        if self.PermisoTerminal == "lectura":
+            self._ElegirPermiso(
+                getattr(self, "_PermisoAntesDeLectura", "escritura"))
+        else:
+            self._ElegirPermiso("lectura")
+
     def _ElegirNivelIA(self, Nivel):
         if Nivel not in ("alto", "medio", "bajo"):
             Nivel = "medio"
@@ -769,7 +810,8 @@ class VentanaMemoriza:
                           False, lambda I=Id: self._ConfigurarExtra(I)))
         Ancho = 330
         try:
-            X = self.Compositor.winfo_x() + 660
+            X = self.Compositor.winfo_x() + (
+                696 if self.Modo in ("normal", "profesor") else 660)
             Y = (self.Compositor.winfo_y() + 64
                  - self._AltoMenuIA(Filas) - 2)
         except tk.TclError:
@@ -784,10 +826,22 @@ class VentanaMemoriza:
         Filas = [
             ("terminal · " + ("activada" if self.TerminalActiva else "apagada"),
              self.TerminalActiva, self._AlternarTerminal),
-            ("Control · pedir permiso de pantalla",
-             self._CapturaAutorizada, self._PedirControl),
         ]
         Ancho = 292
+        # En Normal y Profesor solo se ofrece la terminal, con su nivel de
+        # permisos; Control (pantalla) queda para Venus y Generación.
+        if self.Modo in ("normal", "profesor"):
+            Filas.append(None)
+            for Clave, Etiqueta in (
+                    ("lectura", "Sólo lectura"),
+                    ("escritura", "Escritura en el espacio de trabajo"),
+                    ("completo", "Acceso completo")):
+                Filas.append((Etiqueta, self.PermisoTerminal == Clave,
+                              lambda C=Clave: self._ElegirPermiso(C)))
+            Ancho = 330
+        else:
+            Filas.append(("Control · pedir permiso de pantalla",
+                          self._CapturaAutorizada, self._PedirControl))
         Alto = self._AltoMenuIA(Filas)
         try:
             if XRaiz is None:
@@ -1057,9 +1111,12 @@ class VentanaMemoriza:
         if self._PararVenus.is_set():
             return False
         # En Venus, y cuando el usuario pidió la terminal explícitamente,
-        # los comandos de terminal se ejecutan sin diálogo.
-        if _SoloTerminal(Acciones) and (self.Modo == "venus"
-                                        or self._TerminalExplicita):
+        # los comandos de terminal se ejecutan sin diálogo. Un comando marcado
+        # como dañino (Normal y Profesor) siempre pregunta.
+        Peligroso = any(A.get("peligroso") for A in (Acciones or [])
+                        if isinstance(A, dict))
+        if (not Peligroso and _SoloTerminal(Acciones)
+                and (self.Modo == "venus" or self._TerminalExplicita)):
             return True
         Detalle = "\n".join(
             f"· {A.get('tipo')}: {A.get('comando') or A.get('texto') or A.get('tecla') or ''}"
@@ -1069,9 +1126,16 @@ class VentanaMemoriza:
 
         def Preguntar():
             try:
-                Respuesta["ok"] = messagebox.askyesno(
-                    "Venus · control", f"{Resumen}\n\n{Detalle}",
-                    parent=self.VentanaMemoriza)
+                if Peligroso:
+                    Respuesta["ok"] = messagebox.askyesno(
+                        "Venus · comando dañino",
+                        f"⚠ {Resumen}\n\n{Detalle}\n\n¿Autorizas ejecutarlo?",
+                        icon="warning", default="no",
+                        parent=self.VentanaMemoriza)
+                else:
+                    Respuesta["ok"] = messagebox.askyesno(
+                        "Venus · control", f"{Resumen}\n\n{Detalle}",
+                        parent=self.VentanaMemoriza)
             except Exception:
                 Respuesta["ok"] = False
             finally:
@@ -1108,6 +1172,9 @@ class VentanaMemoriza:
         Compositor = getattr(self, "Compositor", None)
         try:
             if Compositor is not None and Compositor.winfo_exists():
+                Compositor.lectura(
+                    self.Modo in ("normal", "profesor"),
+                    self.PermisoTerminal == "lectura")
                 Compositor.notas_visible(
                     self.Modo in ("normal", "profesor"))
                 Compositor.generacion(
@@ -1744,8 +1811,8 @@ class VentanaMemoriza:
                       and self._PareceTareaDeEquipo(PreguntaIA))
         # El permiso de pantalla va pegado al Enviar. La terminal no necesita
         # ver la pantalla: en modo Venus no se pide permiso para tareas que se
-        # resuelven solo con comandos (normal y profesor sí piden confirmación
-        # de cada comando desde su propio flujo).
+        # resuelven solo con comandos (normal y profesor ejecutan sin preguntar
+        # y solo piden autorización para los comandos dañinos).
         PedirPantalla = (not Especial and self.Modo == "venus"
                          and not UsarTerminal
                          and not self._CapturaAutorizada)
@@ -1831,6 +1898,8 @@ class VentanaMemoriza:
                             Confirmar=self._Confirmar,
                             Parar=self._Cancelar.is_set,
                             Ingles=False, NivelIngles=NivelIngles,
+                            SoloPeligrosos=Modo in ("normal", "profesor"),
+                            Permisos=self.PermisoTerminal,
                         )
                         Respuesta = AgenteT.Ejecutar(PreguntaIA)
                         self._UltimoAgente = (

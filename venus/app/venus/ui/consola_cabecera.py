@@ -280,7 +280,8 @@ class CompositorConsola(tk.Canvas):
                  RespaldoActivo=False, RespaldoDisponible=False,
                  AlResumir=None, AlExplicar=None,
                  AlRazonamiento=None, RazonamientoActivo=False,
-                 EtiquetaIA=None, AlMenuIA=None):
+                 EtiquetaIA=None, AlMenuIA=None,
+                 AlLectura=None, MostrarLectura=False, LecturaActiva=False):
         self.paleta = tokens.Paleta()
         Fondo = self.paleta["fondo"]
         super().__init__(Master, height=128, bg=Fondo, highlightthickness=0, bd=0)
@@ -303,6 +304,9 @@ class CompositorConsola(tk.Canvas):
         self.RespaldoDisponible = bool(RespaldoDisponible)
         self.AlResumir = AlResumir
         self.AlExplicar = AlExplicar
+        self.AlLectura = AlLectura
+        self.MostrarLectura = bool(MostrarLectura)
+        self.LecturaActiva = bool(LecturaActiva)
         self.AlRazonamiento = AlRazonamiento
         self.RazonamientoActivo = bool(RazonamientoActivo)
         self.EtiquetaIA = EtiquetaIA
@@ -330,6 +334,9 @@ class CompositorConsola(tk.Canvas):
         self.tag_bind("comp:razonamiento", "<Button-1>", self._Razonamiento)
         self.tag_bind("comp:resumir", "<Button-1>", self._Resumir)
         self.tag_bind("comp:explicar", "<Button-1>", self._Explicar)
+        self.tag_bind("comp:lectura", "<Button-1>", self._Lectura)
+        self.tag_bind("comp:lectura", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:lectura", "<Leave>", lambda E: self.configure(cursor=""))
         for Nivel in ("alto", "medio", "bajo"):
             self.tag_bind(f"comp:nivel:{Nivel}", "<Button-1>",
                           lambda E, N=Nivel: self._Nivel(N))
@@ -437,6 +444,16 @@ class CompositorConsola(tk.Canvas):
         if callable(self.AlExplicar):
             self.AlExplicar()
         return "break"
+
+    def _Lectura(self, _Evento=None):
+        if callable(self.AlLectura):
+            self.AlLectura()
+        return "break"
+
+    def lectura(self, Mostrar, Activa):
+        self.MostrarLectura = bool(Mostrar)
+        self.LecturaActiva = bool(Activa)
+        self.redibujar()
 
     def _Generacion(self, _Evento=None):
         if callable(self.AlGeneracion):
@@ -590,8 +607,22 @@ class CompositorConsola(tk.Canvas):
         ColorResp = (Pal["oro"] if self.RespaldoActivo
                      else (Pal["medio"] if self.RespaldoDisponible
                            else Pal["bajo"]))
+        # Con el botón "lectura" (Normal y Profesor) la fila se compacta.
+        if self.MostrarLectura:
+            XResp, FinResp, XRes, XExp = 696, 786, 792, 864
+            rect_redondeado(
+                self, 540, 78, 606, 100, 11,
+                Pal["oro"] if self.LecturaActiva else Pal["superficie"],
+                Pal["oro"] if self.LecturaActiva else Pal["borde"], 1,
+                ("comp", "comp:lectura"))
+            self.create_text(
+                573, 89, text="lectura",
+                fill=Pal["oscuro"] if self.LecturaActiva else Pal["medio"],
+                font=tokens.Fuente("dato"), tags=("comp", "comp:lectura"))
+        else:
+            XResp, FinResp, XRes, XExp = 660, 780, 786, 860
         rect_redondeado(
-            self, 660, 78, 780, 100, 11,
+            self, XResp, 78, FinResp, 100, 11,
             Pal["oro"] if self.RespaldoActivo else Pal["superficie"],
             ColorResp if self.RespaldoDisponible else Pal["borde"], 1,
             ("comp", "comp:respaldo"))
@@ -601,11 +632,11 @@ class CompositorConsola(tk.Canvas):
                                else "IA 1")))
         EtiquetaResp += "  ▾"
         self.create_text(
-            720, 89, text=EtiquetaResp,
+            (XResp + FinResp) / 2, 89, text=EtiquetaResp,
             fill=Pal["oscuro"] if self.RespaldoActivo else ColorResp,
             font=tokens.Fuente("dato"), tags=("comp", "comp:respaldo"))
         for Nombre, Inicio, Fin in (
-                ("resumir", 786, 852), ("explicar", 860, 930)):
+                ("resumir", XRes, XRes + 66), ("explicar", XExp, XExp + 70)):
             rect_redondeado(
                 self, Inicio, 78, Fin, 100, 11,
                 Pal["superficie"], Pal["borde"], 1,
@@ -615,12 +646,13 @@ class CompositorConsola(tk.Canvas):
                 fill=Pal["medio"],
                 font=tokens.Fuente("dato"), tags=("comp", f"comp:{Nombre}"))
         if self.MostrarNotas:
+            XNotas, FinNotas = (612, 690) if self.MostrarLectura else (540, 650)
             rect_redondeado(
-                self, 540, 78, 650, 100, 11,
+                self, XNotas, 78, FinNotas, 100, 11,
                 Pal["superficie"], Pal["borde"], 1,
                 ("comp", "comp:notas"))
             self.create_text(
-                595, 89, text="cuaderno", fill=Pal["medio"],
+                (XNotas + FinNotas) / 2, 89, text="cuaderno", fill=Pal["medio"],
                 font=tokens.Fuente("dato"), tags=("comp", "comp:notas"))
         self.coords(self._Ventana, 18, 16)
         self.itemconfigure(self._Ventana, width=max(120, Ancho - 138), height=54)

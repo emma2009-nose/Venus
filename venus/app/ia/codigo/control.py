@@ -702,6 +702,29 @@ _PELIGROSOS = re.compile(
     r"ScreenCast.*Close)",
     re.IGNORECASE)
 
+# Comandos que borran, sobrescriben, apagan o cambian el sistema de forma
+# difícil de deshacer. Se suman a _PELIGROSOS para decidir cuándo pedir
+# autorización al usuario en los modos Normal y Profesor.
+_DANINOS = re.compile(
+    r"(\brm\b|\brmdir\b|\bshred\b|\btruncate\b|\bunlink\b|"
+    r"\bwipefs\b|\bfdisk\b|\bparted\b|\bmkswap\b|\bdd\b|"
+    r">\s*/dev/(sd|nvme|hd|vd|mmcblk)|"
+    r"\bchmod\s+-[a-z]*R|\bchown\s+-[a-z]*R|"
+    r"\bmv\b[^|;&]*/dev/null|"
+    r"\b(apt(-get)?|dnf|yum|pacman|zypper)\s+(-\S+\s+)*"
+    r"(remove|purge|autoremove|erase|del|-R\w*|-r)\b|"
+    r"\bpip3?\s+uninstall\b|\bsnap\s+remove\b|\bflatpak\s+uninstall\b|"
+    r"\bsystemctl\s+(stop|disable|mask|kill)\b|\bcrontab\s+-r\b|"
+    r"\bgit\s+(reset\s+--hard|clean\s+-\S*f|push\s+(-\S+\s+)*--force|"
+    r"push\s+(-\S+\s+)*-f\b)|"
+    r"(curl|wget)\b[^|;&]*\|\s*(sudo\s+|pkexec\s+)?(ba|z|da)?sh\b|"
+    r"\buserdel\b|\bgroupdel\b|(^|[;&|]\s*)passwd\b|"
+    r"\bufw\s+(disable|reset|delete)\b|\biptables\s+-F\b|"
+    r"Remove-Item|\bdel\s+/|\brd\s+/s\b|\bformat\b\s+[a-z]:|"
+    r"Format-Volume|Clear-Disk|Stop-Computer|Restart-Computer|"
+    r"Stop-Process|\btaskkill\b)",
+    re.IGNORECASE)
+
 _TEXTO_SEGURO = re.compile(r"^[A-Za-z0-9 ]+$")
 
 _RED = re.compile(
@@ -775,12 +798,275 @@ def _MatarProceso(Proceso):
             pass
 
 
-def EjecutarTerminal(Comando):
+# ---------------------------------------------------------------------------
+# Permisos de terminal: Solo lectura / Escritura en el espacio de trabajo /
+# Acceso completo. El modo "Solo lectura" se impone aquí, en el código: la IA
+# no puede saltárselo aunque lo intente.
+# ---------------------------------------------------------------------------
+
+NIVELES_PERMISO = ("lectura", "escritura", "completo")
+
+
+def EspacioTrabajo():
+    """Carpeta de trabajo de la terminal (hoy, la carpeta personal)."""
+    return Path.home()
+
+
+# Comandos que solo leen. Los valores son funciones que validan los
+# argumentos (False = ese uso modifica algo y se rechaza).
+def _sin(*Prohibidos):
+    Prohibidos = {P.lower() for P in Prohibidos}
+    return lambda A: not any(X.lower().split("=")[0] in Prohibidos for X in A)
+
+
+def _git_lectura(A):
+    if not A:
+        return False
+    Sub, Resto = A[0], A[1:]
+    if any(X.startswith("--output") or X in ("-o",) for X in Resto):
+        return False
+    if Sub in ("status", "log", "diff", "show", "ls-files", "rev-parse",
+               "blame", "shortlog", "describe", "grep", "ls-tree",
+               "cat-file", "rev-list", "reflog"):
+        return Sub != "reflog" or not any(
+            X in ("expire", "delete") for X in Resto)
+    if Sub == "branch":
+        return all(X in ("-a", "-r", "-v", "-vv", "--list", "-l",
+                         "--show-current", "--all", "--remotes")
+                   for X in Resto)
+    if Sub == "tag":
+        return all(X in ("-l", "--list", "-n") for X in Resto)
+    if Sub == "remote":
+        return all(X in ("-v", "show", "get-url") for X in Resto)
+    if Sub == "config":
+        return bool(Resto) and Resto[0] in ("--get", "--list", "-l",
+                                            "--get-all")
+    if Sub == "stash":
+        return Resto[:1] == ["list"]
+    return False
+
+
+def _systemctl_lectura(A):
+    A = [X for X in A if not X.startswith("-")]
+    return bool(A) and A[0] in (
+        "status", "is-active", "is-enabled", "is-failed", "list-units",
+        "list-unit-files", "list-timers", "list-sockets", "show", "cat")
+
+
+def _ip_lectura(A):
+    Mala = {"add", "del", "delete", "set", "flush", "change", "replace",
+            "append", "up", "down", "exec", "netns", "monitor"}
+    return not any(X.lower() in Mala for X in A)
+
+
+def _pip_lectura(A):
+    A = [X for X in A if not X.startswith("-")] or A
+    return bool(A) and A[0] in ("list", "show", "freeze", "check",
+                                "--version", "-V")
+
+
+def _apt_lectura(A):
+    A = [X for X in A if not X.startswith("-")]
+    return bool(A) and A[0] in ("list", "show", "search", "policy",
+                                "depends", "rdepends", "madison")
+
+
+def _dpkg_lectura(A):
+    return bool(A) and A[0] in ("-l", "-L", "-s", "-S", "-p", "--list",
+                                "--listfiles", "--status", "--search",
+                                "--print-avail")
+
+
+def _uniq_lectura(A):
+    return len([X for X in A if not X.startswith("-")]) <= 1
+
+
+def _solo_sin_args(A):
+    return not A
+
+
+def _command_lectura(A):
+    return bool(A) and A[0] in ("-v", "-V")
+
+
+def _version(A):
+    return bool(A) and all(X in ("--version", "-V", "-v", "-version")
+                           for X in A)
+
+
+_LECTURA = {
+    "ls": None, "cat": None, "head": None, "tail": _sin("-f", "-F"),
+    "grep": None, "egrep": None, "fgrep": None, "zgrep": None,
+    "rg": _sin("--pre", "--pre-glob"), "wc": None, "sort": _sin("-o", "--output"),
+    "uniq": _uniq_lectura, "cut": None, "tr": None, "nl": None, "tac": None,
+    "rev": None, "fold": None, "column": None, "strings": None,
+    "od": None, "hexdump": None, "diff": None, "cmp": None, "jq": None,
+    "tree": _sin("-o"), "stat": None, "file": None, "du": None, "df": None,
+    "pwd": None, "echo": None, "printf": None, "whoami": None, "id": None,
+    "groups": None, "uname": None, "hostname": _solo_sin_args,
+    "date": _sin("-s", "--set"), "uptime": None, "free": None, "ps": None,
+    "pgrep": None, "ss": None, "netstat": None, "lsof": None,
+    "lsblk": None, "lscpu": None, "lsusb": None, "lspci": None,
+    "lsmod": None, "lshw": None, "nproc": None, "which": None,
+    "whereis": None, "type": None, "realpath": None, "readlink": None,
+    "basename": None, "dirname": None, "md5sum": None, "sha1sum": None,
+    "sha256sum": None, "sha512sum": None, "locale": None,
+    "printenv": None, "env": _solo_sin_args, "true": None, "cd": None,
+    "man": None, "timedatectl": lambda A: not A or A[0] in ("status", "show"),
+    "find": _sin("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint",
+                 "-fprint0", "-fprintf", "-fls"),
+    "git": _git_lectura, "systemctl": _systemctl_lectura,
+    "ip": _ip_lectura, "pip": _pip_lectura, "pip3": _pip_lectura,
+    "apt": _apt_lectura, "apt-cache": None, "dpkg": _dpkg_lectura,
+    "journalctl": _sin("--rotate", "--vacuum-size", "--vacuum-time",
+                       "--vacuum-files", "--flush", "--sync"),
+    "dmesg": _sin("-c", "-C", "--clear", "-D", "--console-off", "-E",
+                  "--console-on", "-n", "--console-level"),
+    "ufw": lambda A: A[:1] == ["status"],
+    "command": _command_lectura,
+    "python3": _version, "python": _version, "node": _version,
+}
+
+_LECTURA_PS = {
+    "dir", "ls", "gci", "type", "cat", "gc", "pwd", "gl", "echo", "where",
+    "findstr", "hostname", "whoami", "tree", "tasklist", "systeminfo",
+    "ver", "ipconfig", "netstat", "gps", "gsv", "select", "sort", "measure",
+    "group", "sls", "ft", "fl", "fw", "ogv",
+}
+_PS_CMDLET = re.compile(
+    r"^(get|test|select|measure|where|sort|group|format|compare|"
+    r"convertto|resolve|split)-[a-z0-9]+$|^out-(string|host|null)$|"
+    r"^write-(output|host)$", re.IGNORECASE)
+_PS_MALOS = {"invoke-expression", "iex", "invoke-command", "icm",
+             "invoke-webrequest", "iwr", "invoke-restmethod", "irm",
+             "start-process", "set-content", "out-file", "add-content"}
+
+
+def _segmentos(Comando):
+    """Parte el comando en segmentos (|, &&, ||, ;). None si no es seguro de
+    analizar (sustituciones, subshells, redirecciones a archivos...)."""
+    import shlex
+    if "`" in Comando or "\n" in Comando or "\r" in Comando:
+        return None
+    try:
+        Lexer = shlex.shlex(Comando, posix=True, punctuation_chars=True)
+        Lexer.whitespace_split = True
+        Fichas = list(Lexer)
+    except ValueError:
+        return None
+    Segmentos, Actual, I = [], [], 0
+    while I < len(Fichas):
+        F = Fichas[I]
+        if F in ("|", "||", "&&", ";"):
+            Segmentos.append(Actual)
+            Actual = []
+        elif F in ("(", ")", "&", "<<", "<<<", "<(", ">(", ">>", "&>",
+                   ">|"):
+            return None
+        elif F == ">":
+            # Solo se permite descartar salida: > /dev/null
+            if I + 1 >= len(Fichas) or Fichas[I + 1] != "/dev/null":
+                return None
+            I += 1
+        elif F == ">&":
+            if I + 1 >= len(Fichas) or not Fichas[I + 1].isdigit():
+                return None
+            I += 1
+        elif F == "<":
+            I += 1  # leer de un archivo es lectura
+        elif F in ("1", "2") and I + 1 < len(Fichas) and Fichas[I + 1] in (">", ">&"):
+            pass
+        else:
+            Actual.append(F)
+        I += 1
+    Segmentos.append(Actual)
+    return [Seg for Seg in Segmentos if Seg] or None
+
+
+def EsComandoLectura(Comando):
+    """True si el comando solo lee: no escribe, no borra, no instala y no
+    ejecuta otra cosa. Todo lo que no se pueda demostrar se rechaza."""
+    Comando = _ExpandirAtajos(Comando)
+    if not Comando or "$(" in Comando or "${" in Comando:
+        return False
+    if os.name == "nt":
+        if re.search(r"[>`&]|\$\(|<", Comando):
+            return False
+        for Seg in re.split(r"\|\||&&|\||;", Comando):
+            Fichas = Seg.split()
+            if not Fichas:
+                continue
+            Nombre = Fichas[0].lower()
+            if Nombre in _PS_MALOS or any(
+                    X.lower() in _PS_MALOS for X in Fichas):
+                return False
+            if Nombre in _LECTURA_PS or _PS_CMDLET.match(Nombre):
+                continue
+            return False
+        return True
+    Segmentos = _segmentos(Comando)
+    if not Segmentos:
+        return False
+    for Seg in Segmentos:
+        while Seg and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=\S*$", Seg[0]):
+            Seg = Seg[1:]  # LC_ALL=C ls
+        if not Seg:
+            return False
+        Nombre, Args = Seg[0], Seg[1:]
+        if "/" in Nombre or Nombre not in _LECTURA:
+            return False
+        Valida = _LECTURA[Nombre]
+        if Valida is not None and not Valida(Args):
+            return False
+    return True
+
+
+_RUTA = re.compile(
+    r"""(?:^|(?<=[\s"'=>:]))(~[^\s;|&"']*|/[^\s;|&"']*|\.\.(?:/[^\s;|&"']*)?)""")
+_RUTAS_LIBRES = ("/dev/null", "/dev/zero", "/dev/stdout", "/dev/stderr",
+                 "/tmp", "/var/tmp", "/dev/shm")
+
+
+def FueraDelEspacio(Comando, Espacio=None):
+    """True si un comando que NO es de solo lectura toca rutas fuera del
+    espacio de trabajo (heurística sobre el texto del comando; no es un
+    sandbox del sistema operativo)."""
+    Comando = _ExpandirAtajos(Comando)
+    if EsComandoLectura(Comando):
+        return False
+    Espacio = Path(Espacio or EspacioTrabajo()).expanduser().resolve()
+    Limpio = re.sub(r"\b[a-z][a-z0-9+.-]*://\S+", "", Comando or "",
+                    flags=re.IGNORECASE)
+    for Ruta in _RUTA.findall(Limpio):
+        try:
+            Destino = (Path(os.path.expanduser(Ruta)) if Ruta.startswith(
+                ("/", "~")) else Espacio / Ruta).resolve()
+        except (OSError, RuntimeError, ValueError):
+            return True
+        Texto = str(Destino)
+        if any(Texto == L or Texto.startswith(L + "/") for L in _RUTAS_LIBRES):
+            continue
+        if Destino == Espacio or Espacio in Destino.parents:
+            continue
+        return True
+    return False
+
+
+def EsComandoDanino(Comando):
+    """True si el comando puede borrar, apagar o romper algo."""
+    Comando = _ExpandirAtajos(Comando)
+    return bool(_PELIGROSOS.search(Comando or "")
+                or _DANINOS.search(Comando or ""))
+
+
+def EjecutarTerminal(Comando, Autorizado=False):
+    """Ejecuta un comando. Autorizado=True: el usuario ya aprobó, en un
+    diálogo, este comando dañino (Normal y Profesor); sin eso se bloquea."""
     Comando = _ExpandirAtajos(Comando)
     if re.search(r"\bsudo\b", Comando or ""):
         return ("BLOQUEADO: sudo necesita tu contraseña. Ejecútalo tú o "
                 "configura NOPASSWD para ese comando.")
-    if _PELIGROSOS.search(Comando or ""):
+    if not Autorizado and _PELIGROSOS.search(Comando or ""):
         return "BLOQUEADO: el comando parece destructivo."
     if not InternetActiva and _RED.search(Comando or ""):
         return "BLOQUEADO: internet está desactivada."
