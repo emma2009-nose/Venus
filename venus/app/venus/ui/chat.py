@@ -1555,12 +1555,88 @@ class VentanaMemoriza:
             bg=Fondo, fg=ColorTexto, font=(FuenteLectura, 10),
         ).pack(anchor="w")
         Caja = tk.Text(
-            Marco, width=62, height=10, wrap="word",
+            Marco, width=62, height=10, wrap="word", undo=True,
             bg=Panel, fg=ColorTexto, insertbackground=ColorTexto,
             relief="flat", font=(FuenteMono, 9),
         )
         Caja.pack(fill=tk.BOTH, expand=True, pady=(6, 10))
         Caja.insert("1.0", self._InstruccionesChat)
+
+        def SeleccionarTodo():
+            Caja.tag_add("sel", "1.0", "end-1c")
+            Caja.mark_set("insert", "1.0")
+            Caja.focus_set()
+
+        def CargarTxt():
+            from tkinter import filedialog
+            Ruta = filedialog.askopenfilename(
+                parent=Ventana, title="Cargar instrucciones .txt",
+                filetypes=[("Texto", "*.txt"), ("Todos", "*.*")])
+            if not Ruta:
+                return
+            try:
+                with open(Ruta, "r", encoding="utf-8") as F:
+                    Contenido = F.read()
+            except OSError as E:
+                messagebox.showerror(
+                    "Instrucciones", f"No se pudo leer el archivo:\n{E}",
+                    parent=Ventana)
+                return
+            Caja.delete("1.0", tk.END)
+            Caja.insert("1.0", Contenido)
+            Caja.focus_set()
+
+        def GuardarTxt():
+            from tkinter import filedialog
+            Ruta = filedialog.asksaveasfilename(
+                parent=Ventana, title="Guardar instrucciones .txt",
+                defaultextension=".txt",
+                filetypes=[("Texto", "*.txt"), ("Todos", "*.*")])
+            if not Ruta:
+                return
+            try:
+                with open(Ruta, "w", encoding="utf-8") as F:
+                    F.write(Caja.get("1.0", "end-1c"))
+            except OSError as E:
+                messagebox.showerror(
+                    "Instrucciones", f"No se pudo guardar:\n{E}",
+                    parent=Ventana)
+                return
+
+        Menu = tk.Menu(Ventana, tearoff=0)
+        Menu.add_command(label="Deshacer",
+                         command=lambda: Caja.event_generate("<<Undo>>"))
+        Menu.add_command(label="Rehacer",
+                         command=lambda: Caja.event_generate("<<Redo>>"))
+        Menu.add_separator()
+        Menu.add_command(label="Cortar",
+                         command=lambda: Caja.event_generate("<<Cut>>"))
+        Menu.add_command(label="Copiar",
+                         command=lambda: Caja.event_generate("<<Copy>>"))
+        Menu.add_command(label="Pegar",
+                         command=lambda: Caja.event_generate("<<Paste>>"))
+        Menu.add_separator()
+        Menu.add_command(label="Seleccionar todo", command=SeleccionarTodo)
+        Menu.add_command(label="Borrar",
+                         command=lambda: Caja.delete("1.0", tk.END))
+        Menu.add_separator()
+        Menu.add_command(label="Cargar .txt…", command=CargarTxt)
+        Menu.add_command(label="Guardar .txt…", command=GuardarTxt)
+
+        def MostrarMenu(Evento):
+            try:
+                Menu.tk_popup(Evento.x_root, Evento.y_root)
+            finally:
+                Menu.grab_release()
+            return "break"
+
+        Caja.bind("<Button-3>", MostrarMenu)
+        Caja.bind("<Control-a>", lambda E: (SeleccionarTodo(), "break")[1])
+        Caja.bind("<Control-z>",
+                  lambda E: (Caja.event_generate("<<Undo>>"), "break")[1])
+        Caja.bind("<Control-Z>",
+                  lambda E: (Caja.event_generate("<<Redo>>"), "break")[1])
+
         Fila = tk.Frame(Marco, bg=Fondo)
         Fila.pack(fill=tk.X)
 
@@ -1590,7 +1666,13 @@ class VentanaMemoriza:
         Caja.focus_set()
 
     def _PersistirInstrucciones(self):
-        if self.BaseDatos is None or self._IdConversacion is None:
+        if self.BaseDatos is None:
+            return
+        if self._IdConversacion is None:
+            # Si el chat aún no tiene fila, se crea ahora (si hay contenido)
+            # para no perder las instrucciones al cerrar.
+            self.GuardarConversacionAutomatica()
+        if self._IdConversacion is None:
             return
         try:
             self.BaseDatos.GuardarAjuste(
@@ -2027,6 +2109,10 @@ class VentanaMemoriza:
             if self.VentanaMemoriza.focus_get() is not self.CampoEntrada:
                 self._MostrarPlaceholder()
         self.AgregarTexto("User", PreguntaUsuario)
+        try:
+            self.GuardarConversacionAutomatica()
+        except Exception:
+            logging.exception("No se pudo guardar la conversación al enviar")
         self._Solicitud += 1
         Solicitud = self._Solicitud
         self._Cancelar.clear()
@@ -2217,6 +2303,10 @@ class VentanaMemoriza:
             self._LeerRespuesta(Respuesta)
         self.BotonEnviar.config(state="normal")
         self.Compositor.habilitar(True)
+        try:
+            self.GuardarConversacionAutomatica()
+        except Exception:
+            logging.exception("No se pudo autoguardar la conversación")
 
     def DetenerRespuesta(self):
         if str(self.BotonEnviar["state"]) != "disabled":
@@ -2682,6 +2772,19 @@ class VentanaHistorial:
         Lista.configure(yscrollcommand=Barra.set)
         Barra.pack(side=tk.RIGHT, fill=tk.Y)
         Lista.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        def _Rueda(Evento):
+            if getattr(Evento, "num", None) == 4:
+                Lista.yview_scroll(-3, "units")
+            elif getattr(Evento, "num", None) == 5:
+                Lista.yview_scroll(3, "units")
+            elif getattr(Evento, "delta", 0):
+                Lista.yview_scroll(-3 if Evento.delta > 0 else 3, "units")
+            return "break"
+
+        Lista.bind("<Button-4>", _Rueda)
+        Lista.bind("<Button-5>", _Rueda)
+        Lista.bind("<MouseWheel>", _Rueda)
 
         def Cargar(IdConv):
             if not callable(self.AlAbrir):
