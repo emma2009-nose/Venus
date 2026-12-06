@@ -35,6 +35,7 @@ from .acciones import (ArrastreSeleccionCanvas, MenuContexto,
                        instalar_destino)
 from .consola_cabecera import CabeceraConsola, CompositorConsola, PipelineConsola
 from .dialogs import PedirTextoDialogo
+from .selector_archivos import ElegirArchivos
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
 from .voz_consola import VEL_DEF, VEL_MAX, VEL_MIN, BarraVoz
@@ -68,6 +69,7 @@ class VentanaMemoriza:
         self._TareaProgreso = None
         self.EtiquetaProgreso = None
         self.AbrirPerfiles = None
+        self.AbrirAyuda = None
         self.VentanaMemoriza = None
         self.ProfeIngles = False
         self.NivelIngles = 1
@@ -447,6 +449,8 @@ class VentanaMemoriza:
         Filas.append(("sep",))
         Filas.append(("accion", "Historial", True, False,
                       self.MostrarHistorialConversaciones))
+        Filas.append(("accion", "Ayuda y notas", True, False,
+                      self._AbrirAyuda))
         Alto = 12 + sum(9 if F[0] == "sep" else 30 for F in Filas) + 12
         # Debajo de la cabecera y de la línea de agentes (no encima).
         Y = 112
@@ -527,6 +531,10 @@ class VentanaMemoriza:
             except tk.TclError:
                 pass
             self._MenuCanvas = None
+
+    def _AbrirAyuda(self):
+        if callable(self.AbrirAyuda):
+            self.AbrirAyuda()
 
     def _AbrirPerfilCabecera(self):
         self._AbrirPerfiles()
@@ -2668,9 +2676,10 @@ class VentanaMemoriza:
                     "No se pudo refrescar la lista de manuales")
 
     def AgregarManual(self):
-        Rutas = filedialog.askopenfilenames(
-            filetypes=[
-                ("Manuales y paquetes",
+        Rutas = ElegirArchivos(
+            self.VentanaMemoriza, "Agregar manual",
+            [
+                ("Todos los compatibles",
                  "*.pdf *.txt *.md *.csv *.json *.html *.htm *.docx *.xlsx "
                  "*.pptx *.odt *.epub *.mm *.zip"),
                 ("PDF", "*.pdf"),
@@ -2679,7 +2688,6 @@ class VentanaMemoriza:
                 ("Libros y mapas mentales", "*.epub *.mm"),
                 ("ZIP", "*.zip"),
             ],
-            title="Agregar manual",
         )
         if not Rutas:
             return

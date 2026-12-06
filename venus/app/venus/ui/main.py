@@ -67,6 +67,7 @@ class VentanaPrincipal(tk.Tk):
         if self._ModuloMemoriza is None:
             self._ModuloMemoriza = VentanaMemoriza(self, self.BaseDatos)
             self._ModuloMemoriza.AbrirPerfiles = self.AbrirPerfiles
+            self._ModuloMemoriza.AbrirAyuda = self.ModuloNotas.MostrarVentanaNotas
         return self._ModuloMemoriza
 
     @property
@@ -99,6 +100,10 @@ class VentanaPrincipal(tk.Tk):
 
     def AbrirAjustes(self):
         self.ModuloAjustes.MostrarVentanaAjustes()
+
+    def AbrirMenuIA(self):
+        """Menú IA (perfiles / APIs / carpeta) sin pasar por Ajustes."""
+        self.ModuloAjustes.MenuIa(self)
 
     def AbrirHistorial(self):
         if not self.ModuloMemoriza.MostrarVentanaMemoriza():
@@ -160,6 +165,7 @@ class VentanaPrincipal(tk.Tk):
             AlCalendario=self.AbrirCalendario,
             AlCuadernos=self.AbrirCuadernos,
             AlTema=self.AlternarTema,
+            AlIA=self.AbrirMenuIA,
         )
         self.Inicio.pack(fill=tk.BOTH, expand=True)
         self.Inicio.focus_set()

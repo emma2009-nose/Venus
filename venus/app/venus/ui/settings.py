@@ -65,16 +65,23 @@ class VentanaAjustes:
         self.VentanaAjustes.protocol("WM_DELETE_WINDOW", self.VentanaAjustes.destroy)
         self._Centrar(self.VentanaAjustes, 440, 430)
 
-    def MenuIa(self):
+    def MenuIa(self, VentanaPadre=None):
+        """Menú de IAs. Se puede abrir desde Ajustes o directamente (chip de Inicio)."""
         if self.VentanaIa is not None and self.VentanaIa.winfo_exists():
             self.VentanaIa.lift()
             return
-        self.VentanaIa = tk.Toplevel(self.VentanaAjustes)
+        if VentanaPadre is None:
+            if (self.VentanaAjustes is not None
+                    and self.VentanaAjustes.winfo_exists()):
+                VentanaPadre = self.VentanaAjustes
+            else:
+                VentanaPadre = self.VentanaPadre
+        self.VentanaIa = tk.Toplevel(VentanaPadre)
         self.VentanaIa.title("IA")
         self.VentanaIa.resizable(False, False)
         self.VentanaIa.configure(bg=tokens.Paleta()["fondo"])
         try:
-            self.VentanaIa.transient(self.VentanaAjustes)
+            self.VentanaIa.transient(VentanaPadre)
         except tk.TclError:
             pass
         C = Lienzo(self.VentanaIa, width=400, height=330)
@@ -104,8 +111,10 @@ class VentanaAjustes:
             AbrirConSistema(CarpetaBase())
         except Exception as E:
             logging.exception("No se pudo abrir la carpeta de IAs")
+            Padre = next((V for V in (self.VentanaIa, self.VentanaAjustes)
+                          if V is not None and V.winfo_exists()), None)
             messagebox.showerror("IAs", f"No se pudo abrir la carpeta:\n\n{E}",
-                                 parent=self.VentanaAjustes)
+                                 parent=Padre)
 
     def CambiarNombre(self):
         Actual = state.NombreUsuario if state.NombreUsuario != NombrePredeterminado else ""

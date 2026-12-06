@@ -1,3 +1,4 @@
+import ipaddress
 import math
 import sys
 import time
@@ -22,13 +23,14 @@ class Inicio(Lienzo):
     MaxPlanetasManuales = 4
     def __init__(self, Master, BaseDatos, AlConsola=None, AlManuales=None,
                  AlAjustes=None, AlHistorial=None, AlTema=None,
-                 AlCalendario=None, AlCuadernos=None):
+                 AlCalendario=None, AlCuadernos=None, AlIA=None):
         self.BaseDatos = BaseDatos
         self.AlConsola = AlConsola
         self.AlManuales = AlManuales
         self.AlAjustes = AlAjustes
         self.AlHistorial = AlHistorial
         self.AlTema = AlTema
+        self.AlIA = AlIA
         self.AlCalendario = AlCalendario
         self.AlCuadernos = AlCuadernos
         self._Focos = []
@@ -77,27 +79,46 @@ class Inicio(Lienzo):
             "TXT": sum(1 for Nombre, _B in self._Manuales if Nombre.lower().endswith(".txt")),
             "DOCX": sum(1 for Nombre, _B in self._Manuales if Nombre.lower().endswith(".docx")),
         }
-        self._Proveedor = self._HostProveedor()
+        self._Modo = self._ModoConexion()
         self._Estado, self._ColorEstado = self._EstadoIAs()
 
-    def _HostProveedor(self):
+    @staticmethod
+    def _EsLocal(Perfil):
+        """True si el perfil apunta a un modelo en esta máquina o en la red local."""
         try:
-            for P in CargarTodas():
-                if not P.BaseUrl:
-                    continue
-                Host = (urlsplit(P.BaseUrl).hostname or "").lower()
-                if "groq" in Host:
-                    return "Groq"
-                if "deepseek" in Host:
-                    return "DeepSeek"
-                if "openrouter" in Host:
-                    return "OpenRouter"
-                if "11434" in P.BaseUrl or "localhost" in Host or "127.0.0.1" in Host:
-                    return "Local"
-                return (Host.split(".")[0] or "").title() or "API"
+            Partes = urlsplit(Perfil.BaseUrl or "")
+            Host = (Partes.hostname or "").lower()
+            Puerto = Partes.port or 0
+        except ValueError:
+            return False
+        if Host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or Puerto == 11434:
+            return True
+        if str(getattr(Perfil, "Tipo", "api")).strip().lower() != "local":
+            return False
+        # «tipo: local» solo cuenta si la URL es de la red privada; un dominio
+        # público con ese tipo es una configuración vieja y en realidad es API.
+        if Host.endswith((".local", ".lan", ".home")):
+            return True
+        try:
+            return ipaddress.ip_address(Host).is_private
+        except ValueError:
+            return False
+
+    def _ModoConexion(self):
+        """«api», «local» o «api&local» según las IAs que usa Venus."""
+        try:
+            Perfiles = [P for P in CargarTodas()
+                        if P.Id in (1, 2, 3, 4) and (P.BaseUrl or "").strip()]
         except Exception:
-            return ""
-        return ""
+            Perfiles = []
+        if not Perfiles:
+            return "api"
+        Locales = sum(1 for P in Perfiles if self._EsLocal(P))
+        if Locales == 0:
+            return "api"
+        if Locales == len(Perfiles):
+            return "local"
+        return "api&local"
 
     @staticmethod
     def _EstadoIAs():
@@ -136,6 +157,15 @@ class Inicio(Lienzo):
     def _Recortar(Texto, Limite):
         Texto = " ".join((Texto or "").split())
         return Texto if len(Texto) <= Limite else Texto[:Limite - 1].rstrip() + "…"
+
+    def _RecortarAncho(self, Texto, Rol, Ancho):
+        """Recorta con «…» hasta que quepa en Ancho píxeles (una sola línea)."""
+        Texto = " ".join((Texto or "").split())
+        if tokens.AnchoTexto(self, Texto, Rol) <= Ancho:
+            return Texto
+        while Texto and tokens.AnchoTexto(self, Texto + "…", Rol) > Ancho:
+            Texto = Texto[:-1].rstrip()
+        return (Texto + "…") if Texto else "…"
 
     @staticmethod
     def _Cuando(Creado):
@@ -312,8 +342,8 @@ class Inicio(Lienzo):
 
     def _DibujarChip(self, Derecha, Y, Pal):
         Texto = self._Perfil if self._Perfil != "Sin perfil" else "Sin perfil"
-        if self._Proveedor:
-            Texto += f" · {self._Proveedor}"
+        if self._Modo:
+            Texto += f" · {self._Modo}"
         Ancho = int(tokens.AnchoTexto(self, Texto, "pequeno")) + 34
         X1 = Derecha - Ancho
         rect_redondeado(self, X1, Y, Derecha, Y + 28, 14, Pal["superficie"],
@@ -322,7 +352,8 @@ class Inicio(Lienzo):
         texto(self, X1 + 22, Y + 14, Texto, "pequeno", Pal["medio"], "w",
               Tags=("chip",))
         self.tag_bind("chip", "<Button-1>",
-                      lambda E: self._EjecutarIcono(self.AlAjustes))
+                      lambda E: self._EjecutarIcono(
+                          self.AlIA or self.AlAjustes))
         self.tag_bind("chip", "<Enter>", lambda E: self.configure(cursor="hand2"))
         self.tag_bind("chip", "<Leave>", lambda E: self.configure(cursor=""))
 
@@ -349,32 +380,49 @@ class Inicio(Lienzo):
     def _DibujarConsola(self, X1, Y1, X2, Y2, Pal):
         self._Tarjeta(X1, Y1, X2, Y2, Pal)
         P = tokens.u(self, 22)
+        PX = X1 + int((X2 - X1) * 0.52)
+        # El divisor va debajo del contenido: en ventanas estrechas el botón
+        # llega más lejos que la línea y si no, ésta se dibuja encima.
+        linea(self, PX, Y1 + tokens.u(self, 20), PX, Y2 - tokens.u(self, 20),
+              Pal["borde"])
+        # Todo el texto se queda dentro de la columna izquierda: en ventanas
+        # estrechas el ancho fijo hacía que la descripción se montara sobre el
+        # estado y que la última conversación cruzara el divisor.
+        Columna = max(tokens.u(self, 96), PX - X1 - P - tokens.u(self, 12))
         texto(self, X1 + P, Y1 + tokens.u(self, 18), "Consola", "dato", self.paleta["bajo"])
         texto(self, X1 + P, Y1 + tokens.u(self, 34), "Venus IA",
               "tituloGrande", Pal["texto"])
-        texto(self, X1 + P, Y1 + tokens.u(self, 82),
-              "Cuatro agentes trabajan juntos: contexto, dos revisores y una voz principal.",
-              "pequeno", Pal["medio"], Ancho=int((X2 - X1) * 0.46))
-        punto(self, X1 + P + 4, Y1 + tokens.u(self, 146), 3, self._ColorEstado)
+        Desc = texto(self, X1 + P, Y1 + tokens.u(self, 82),
+                     "Cuatro agentes trabajan juntos: contexto, dos revisores y una voz principal.",
+                     "pequeno", Pal["medio"], Ancho=Columna)
+        _, _, _, FinDesc = self.bbox(Desc)
+        FilaEstado = max(Y1 + tokens.u(self, 141),
+                         FinDesc + tokens.u(self, 12))
+        punto(self, X1 + P + 4, FilaEstado + 5, 3, self._ColorEstado)
         TextoEstado = {
             "sistema en línea": "Listo para trabajar",
             "modo normal": "Modo normal disponible",
         }.get(self._Estado, "Faltan IAs")
-        texto(self, X1 + P + 16, Y1 + tokens.u(self, 141),
+        texto(self, X1 + P + 16, FilaEstado,
               TextoEstado, "pequeno", Pal["medio"])
         Ultima = ("Sin conversaciones todavía" if not self._Conversaciones else
                   f"{self._Conversaciones[0][1]} · {self._Cuando(self._Conversaciones[0][2])}")
-        texto(self, X1 + P, Y1 + tokens.u(self, 166), self._Recortar(Ultima, 46),
-              "pequeno", self.paleta["bajo"])
+        FilaUltima = max(Y1 + tokens.u(self, 166),
+                         FilaEstado + tokens.u(self, 30))
+        Item = texto(self, X1 + P, FilaUltima, self._Recortar(Ultima, 46),
+                     "pequeno", self.paleta["bajo"], Ancho=Columna)
+        if self.bbox(Item)[3] > Y2 - tokens.u(self, 66):
+            # No cabe en varias líneas: una sola, recortada al ancho de columna.
+            self.delete(Item)
+            texto(self, X1 + P, FilaUltima,
+                  self._RecortarAncho(self._Recortar(Ultima, 46), "pequeno", Columna),
+                  "pequeno", self.paleta["bajo"])
         self._AnadirFoco(BotonCanvas(
             self, "Abrir consola", X1 + P, Y2 - tokens.u(self, 58),
             tokens.u(self, 176), tokens.u(self, 38), self.AlConsola,
             Variante="primario", ConFlecha=True,
         ))
 
-        PX = X1 + int((X2 - X1) * 0.52)
-        linea(self, PX, Y1 + tokens.u(self, 20), PX, Y2 - tokens.u(self, 20),
-              Pal["borde"])
         self._DibujarOrbita(PX, X2, Y1, Y2, Pal)
 
     def _PuntoElipse(self, CX, CY, RX, RY, Angulo, T):
@@ -529,9 +577,16 @@ class Inicio(Lienzo):
             self.AlManuales, Rol="pequeno", Color=Pal["medio"],
             ColorHover=Pal["oro"], ColorLinea=Pal["oro"], LineaSiempre=False,
         ))
-        texto(self, X1 + P, Y1 + tokens.u(self, 30), str(len(self._Manuales)),
-              "hero", Pal["oro"])
-        texto(self, X1 + P + tokens.u(self, 46), Y1 + tokens.u(self, 58),
+        Numero = str(len(self._Manuales))
+        HeroY = Y1 + tokens.u(self, 30)
+        texto(self, X1 + P, HeroY, Numero, "hero", Pal["oro"])
+        # Etiqueta medida y centrada con el número: antes iba a 46 px fijos y
+        # se montaba encima de las cifras cuando el número era más ancho.
+        AnchoNumero = tokens.AnchoTexto(self, Numero, "hero")
+        LineaAlto = tokens.AltoTexto(self, "pequeno")
+        EtiquetaY = HeroY + max(0, (tokens.AltoTexto(self, "hero")
+                                    - 2 * LineaAlto) // 2)
+        texto(self, X1 + P + AnchoNumero + tokens.u(self, 12), EtiquetaY,
               "manuales\nindexados", "pequeno", Pal["medio"])
         texto(self, X1 + P, Y1 + tokens.u(self, 104),
               "Busca por fragmentos en tus PDF, DOCX y TXT. Venus cita la sección exacta.",

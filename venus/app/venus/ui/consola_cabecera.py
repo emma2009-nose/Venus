@@ -137,9 +137,9 @@ class CabeceraConsola(tk.Canvas):
             return
         Items = [("Español (normal)",
                   lambda: self._ElegirIdioma(False, self.Nivel)), None]
-        for Nivel, Detalle in ((1, "~15% · conectores"),
-                               (2, "~40% · vocabulario diario"),
-                               (3, "~70% · frases y slang")):
+        for Nivel, Detalle in ((1, " conectores"),
+                               (2, " vocabulario diario"),
+                               (3, " frases y slang")):
             Items.append((f"Nivel {Nivel} · {Detalle}",
                           lambda N=Nivel: self._ElegirIdioma(True, N)))
         try:
@@ -343,8 +343,8 @@ class CompositorConsola(tk.Canvas):
                           lambda E, N=Nivel: self._Nivel(N))
         self.tag_bind("comp:enviar", "<Enter>", lambda E: self.configure(cursor="hand2"))
         self.tag_bind("comp:enviar", "<Leave>", lambda E: self.configure(cursor=""))
-        self.tag_bind("comp:adjuntar", "<Enter>", lambda E: self.configure(cursor="hand2"))
-        self.tag_bind("comp:adjuntar", "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind("comp:adjuntar", "<Enter>", self._EntrarAdjuntar)
+        self.tag_bind("comp:adjuntar", "<Leave>", self._SalirAdjuntar)
         self.tag_bind("comp:detener", "<Enter>", lambda E: self.configure(cursor="hand2"))
         self.tag_bind("comp:detener", "<Leave>", lambda E: self.configure(cursor=""))
         self.tag_bind("comp:ia", "<Enter>", lambda E: self.configure(cursor="hand2"))
@@ -504,6 +504,16 @@ class CompositorConsola(tk.Canvas):
             self.AlAdjuntar()
         return "break"
 
+    def _EntrarAdjuntar(self, _Evento=None):
+        self.configure(cursor="hand2")
+        self.itemconfigure("comp:adjuntar:aro", outline=self.paleta["oro"])
+        self.itemconfigure("comp:adjuntar:signo", fill=self.paleta["oro"])
+
+    def _SalirAdjuntar(self, _Evento=None):
+        self.configure(cursor="")
+        self.itemconfigure("comp:adjuntar:aro", outline=self.paleta["medio"])
+        self.itemconfigure("comp:adjuntar:signo", fill=self.paleta["medio"])
+
     def redibujar(self):
         Pal = tokens.Paleta()
         self.paleta = Pal
@@ -535,12 +545,21 @@ class CompositorConsola(tk.Canvas):
                              width=1, tags=("comp", "comp:enviar"))
             self.create_line(Ancho - 43, 55, Ancho - 36, 48, fill=ColorFlecha,
                              width=1, tags=("comp", "comp:enviar"))
-        self.create_oval(Ancho - 108, 38, Ancho - 88, 58, outline=Pal["medio"],
-                         width=1, tags=("comp", "comp:adjuntar"))
-        self.create_line(Ancho - 98, 44, Ancho - 98, 52, fill=Pal["medio"],
-                         width=1, tags=("comp", "comp:adjuntar"))
-        self.create_line(Ancho - 102, 48, Ancho - 94, 48, fill=Pal["medio"],
-                         width=1, tags=("comp", "comp:adjuntar"))
+        # «+» adjuntar: un disco invisible más grande que el aro absorbe el
+        # clic (antes solo respondía el trazo de 1 px) y el aro/signo crecen
+        # para que el botón se vea y se pulse con comodidad.
+        self.create_oval(Ancho - 118, 28, Ancho - 78, 68,
+                         fill=Pal["superficie"], outline="",
+                         tags=("comp", "comp:adjuntar"))
+        self.create_oval(Ancho - 113, 33, Ancho - 83, 63, outline=Pal["medio"],
+                         width=1,
+                         tags=("comp", "comp:adjuntar", "comp:adjuntar:aro"))
+        self.create_line(Ancho - 98, 39, Ancho - 98, 57, fill=Pal["medio"],
+                         width=2,
+                         tags=("comp", "comp:adjuntar", "comp:adjuntar:signo"))
+        self.create_line(Ancho - 107, 48, Ancho - 89, 48, fill=Pal["medio"],
+                         width=2,
+                         tags=("comp", "comp:adjuntar", "comp:adjuntar:signo"))
         rect_redondeado(
             self, 18, 78, 126, 100, 11,
             Pal["oro"] if self.RazonamientoActivo else Pal["superficie"],
