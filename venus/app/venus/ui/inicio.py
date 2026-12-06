@@ -3,6 +3,7 @@ import math
 import sys
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -20,7 +21,9 @@ _Meses = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
 
 
 class Inicio(Lienzo):
-    MaxPlanetasManuales = 4
+    # Capacidad de planetas (manuales) por anillo: exterior, medio e interior.
+    AnillosPlanetas = ((1.0, 16), (0.74, 12), (0.48, 8))
+    MaxPlanetasManuales = sum(Capacidad for _F, Capacidad in AnillosPlanetas)
     def __init__(self, Master, BaseDatos, AlConsola=None, AlManuales=None,
                  AlAjustes=None, AlHistorial=None, AlTema=None,
                  AlCalendario=None, AlCuadernos=None, AlIA=None):
@@ -49,6 +52,9 @@ class Inicio(Lienzo):
         self.bind("<Return>", self._Activar)
         self.bind("<space>", self._Activar)
         self.bind("<Button-1>", self._FondoPulsado, add="+")
+        self.bind("<Destroy>",
+                  lambda E: self._DetenerAnimacionOrbita()
+                  if E.widget is self else None, add="+")
         self.dibujar()
 
     def _Datos(self):
@@ -188,9 +194,9 @@ class Inicio(Lienzo):
 
     def dibujar(self, Ancho=None, Alto=None):
         if Ancho is None or Ancho <= 1:
-            Ancho = max(self.winfo_width(), 1180)
+            Ancho = max(self.winfo_width(), 1000)
         if Alto is None or Alto <= 1:
-            Alto = max(self.winfo_height(), 780)
+            Alto = max(self.winfo_height(), 680)
         self._DetenerAnimacionOrbita()
         self._Datos()
         Pal = tokens.Paleta()
@@ -201,55 +207,69 @@ class Inicio(Lienzo):
         self._IndiceFoco = -1
         self._HoraId = None
 
-        Rail = tokens.u(self, 76)
-        self._DibujarRail(Rail, Alto, Pal)
-        self._DibujarCabecera(Rail, Ancho, Pal)
-        Izquierda = Rail + tokens.u(self, 32)
-        Derecha = Ancho - tokens.u(self, 56)
-        Y1 = tokens.u(self, 112)
-        Alto1 = tokens.u(self, 300)
-        Y2 = Y1 + Alto1
-        Util = Derecha - Izquierda
-        Hueco = tokens.u(self, 20)
-        Ancho1 = int(Util * 0.58)
-        self._DibujarConsola(Izquierda, Y1, Izquierda + Ancho1, Y2, Pal)
-        self._DibujarArchivo(Izquierda + Ancho1 + Hueco, Y1, Derecha, Y2, Pal)
-        Y3 = Y2 + Hueco
-        Alto3 = min(tokens.u(self, 250), Alto - Y3 - tokens.u(self, 84))
-        if Alto3 < tokens.u(self, 170):
-            Alto3 = tokens.u(self, 170)
-        self._DibujarActividad(Izquierda, Y3, Derecha, Y3 + Alto3, Pal)
-        self._DibujarPie(Izquierda, Derecha, Alto, Pal)
+        self.Rail = tokens.u(self, 56)
+        self.Ancho = Ancho
+        self.Izquierda = self.Rail + tokens.u(self, 24)
+        self.Derecha = Ancho - tokens.u(self, 28)
+        self.Cabecera = tokens.u(self, 76)
+        self.Pie = Alto - tokens.u(self, 36)
+        Util = max(tokens.u(self, 240), self.Pie - self.Cabecera)
+        self.FinConsola = self.Cabecera + int(Util * 0.48)
+        self.FinArchivo = self.Cabecera + int(Util * 0.78)
+
+        self._DibujarRail(self.Rail, Alto, Pal)
+        self._DibujarCabecera(Pal)
+        self._DibujarConsola(Pal)
+        self._DibujarArchivo(Pal)
+        self._DibujarActividad(Pal)
+        self._DibujarPie(Alto, Pal)
+
+    def _Metrica(self, Rol, Clave):
+        Cache = getattr(self, "_Metricas", None)
+        if Cache is None:
+            Cache = self._Metricas = {}
+        if (Rol, Clave) not in Cache:
+            Fuente = tkfont.Font(root=self, font=tokens.Fuente(Rol))
+            Cache[(Rol, Clave)] = Fuente.metrics(Clave)
+        return Cache[(Rol, Clave)]
+
+    def _T(self, X, Y, Texto, Rol="cuerpo", Color=None, Anchor="w",
+           Ancho=0, Justify="left", Tags=()):
+        """texto() con Y = línea base (el lienzo no tiene anclaje de base)."""
+        Asc = self._Metrica(Rol, "ascent")
+        # «w»/«e»: Y es la línea base. «n»/«s»: Y es el borde (arriba/abajo),
+        # que es como se colocan las etiquetas de los nodos de la órbita.
+        Mapa = {"w": ("nw", -Asc), "e": ("ne", -Asc), "n": ("n", 0),
+                "s": ("s", 0), "nw": ("nw", -Asc)}
+        TkAnchor, Dy = Mapa.get(Anchor, ("nw", -Asc))
+        return texto(self, X, Y + Dy, Texto, Rol, Color, TkAnchor,
+                     Ancho=Ancho, Justify=Justify, Tags=Tags)
 
     def _DibujarRail(self, Rail, Alto, Pal):
         ColorRail = Pal["superficie"] if Pal.get("tema") == "blueberry" else Pal["fondo"]
         rect(self, 0, 0, Rail, Alto, ColorRail)
         linea(self, Rail, 0, Rail, Alto, Pal["borde"])
-        texto(self, Rail / 2, tokens.u(self, 18), "V", "hero", Pal["oro"], "n")
+        self._T(Rail / 2, tokens.u(self, 12), "V", "hero", Pal["oro"], "n")
+        Centro = Rail / 2
         Nav = (
-            ("Consola", self.AlConsola, self._IconoConsola, True),
-            ("Manuales", self.AlManuales, self._IconoLibro, False),
-            ("Cuadernos", self.AlCuadernos, self._IconoCuadernos, False),
-            ("Calendario", self.AlCalendario, self._IconoCalendario, False),
-            ("Ajustes", self.AlAjustes, self._IconoEngranaje, False),
+            ("Consola", self._IconoConsola),
+            ("Manuales", self._IconoLibro),
+            ("Cuadernos", self._IconoCuadernos),
+            ("Calendario", self._IconoCalendario),
+            ("Ajustes", self._IconoEngranaje),
         )
-        for Indice, (Nombre, Comando, Icono, Activo) in enumerate(Nav):
-            Y = tokens.u(self, 116) + Indice * tokens.u(self, 78)
+        for Indice, (Nombre, Icono) in enumerate(Nav):
+            Y = tokens.u(self, 96) + Indice * tokens.u(self, 44)
+            Activo = Indice == 0
+            if Activo:
+                rect(self, Centro - tokens.u(self, 15), Y - tokens.u(self, 15),
+                     Centro + tokens.u(self, 15), Y + tokens.u(self, 15),
+                     Pal["superficie"], Pal["bordeFuerte"], 1)
+                rect(self, tokens.u(self, 6), Y - tokens.u(self, 8),
+                     tokens.u(self, 8), Y + tokens.u(self, 8), Pal["oro"])
             Color = Pal["oro"] if Activo else Pal["medio"]
-            Icono(tokens.u(self, 26), Y, Color, Pal, ColorRail, Nombre)
-            EnlaceObj = Enlace(self, Nombre, Rail / 2, Y + tokens.u(self, 32),
-                               Comando, Rol="pequeno", Color=Color,
-                               ColorHover=Pal["texto"], ColorLinea=Pal["oro"],
-                               LineaSiempre=False, Fondo=ColorRail,
-                               Centrar=True)
-            self._AnadirFoco(EnlaceObj)
-        YTema = Alto - tokens.u(self, 104)
-        self._IconoTema(tokens.u(self, 38), YTema, Pal["medio"], Pal, ColorRail)
-        EnlaceTema = Enlace(self, "Tema", Rail / 2, YTema + tokens.u(self, 18),
-                            self.AlTema, Rol="pequeno", Color=Pal["medio"],
-                            ColorHover=Pal["texto"], ColorLinea=Pal["oro"],
-                            LineaSiempre=False, Fondo=ColorRail, Centrar=True)
-        self._AnadirFoco(EnlaceTema)
+            Icono(Centro - 12, Y - 12, Color, Pal, ColorRail, Nombre)
+        self._IconoTema(Centro, Alto - tokens.u(self, 72), Pal["medio"], Pal, ColorRail)
 
     def _IconoConsola(self, X, Y, Color, Pal, Fondo, Nombre):
         rect_redondeado(self, X, Y, X + 24, Y + 24, 4, Fondo, Color, 1,
@@ -319,45 +339,48 @@ class Inicio(Lienzo):
         """Convierte una fila de texto en un acceso con clic y cursor de mano."""
         if not callable(Comando):
             return
-        self.tag_bind(Tag, "<Button-1>", lambda E, C=Comando: self._EjecutarIcono(C))
-        self.tag_bind(Tag, "<Enter>", lambda E: self.configure(cursor="hand2"))
-        self.tag_bind(Tag, "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind(Tag, "<Button-1>",
+                      lambda E, C=Comando: self._EjecutarIcono(C), add="+")
+        self.tag_bind(Tag, "<Enter>", lambda E: self.configure(cursor="hand2"),
+                      add="+")
+        self.tag_bind(Tag, "<Leave>", lambda E: self.configure(cursor=""),
+                      add="+")
 
     def _EjecutarIcono(self, Comando):
         if callable(Comando):
             Comando()
         return "break"
 
-    def _DibujarCabecera(self, Rail, Ancho, Pal):
-        linea(self, 0, tokens.u(self, 88), Ancho, tokens.u(self, 88), Pal["borde"])
-        X = Rail + tokens.u(self, 32)
-        texto(self, X, tokens.u(self, 22), self._Saludo, "saludo", Pal["texto"])
+    def _DibujarCabecera(self, Pal):
+        X = self.Izquierda
+        linea(self, 0, self.Cabecera, self.Ancho, self.Cabecera, Pal["borde"])
+        self._T(X, tokens.u(self, 41), self._Saludo, "saludo", Pal["texto"])
         AnchoSaludo = tokens.AnchoTexto(self, self._Saludo, "saludo")
-        texto(self, X + AnchoSaludo + 6, tokens.u(self, 22),
+        self._T(X + AnchoSaludo + 6, tokens.u(self, 41),
               self._Nombre + ".", "saludo", Pal["texto"])
-        texto(self, X, tokens.u(self, 58), "Tus manuales y tus IAs, en órbita.",
+        self._T(X, tokens.u(self, 62), "Tus manuales y tus IAs, en órbita.",
               "pequeno", Pal["medio"])
-        self._DibujarChip(Ancho - tokens.u(self, 58), tokens.u(self, 26), Pal)
-        self._DibujarEngranaje(Ancho - tokens.u(self, 30), tokens.u(self, 40), Pal)
+        self._DibujarChip(Pal)
 
-    def _DibujarChip(self, Derecha, Y, Pal):
+    def _DibujarChip(self, Pal):
         Texto = self._Perfil if self._Perfil != "Sin perfil" else "Sin perfil"
         if self._Modo:
             Texto += f" · {self._Modo}"
-        Ancho = int(tokens.AnchoTexto(self, Texto, "pequeno")) + 34
-        X1 = Derecha - Ancho
-        rect_redondeado(self, X1, Y, Derecha, Y + 28, 14, Pal["superficie"],
-                        Pal["borde"], 1, ("chip",))
-        punto(self, X1 + 13, Y + 14, 3, self._ColorEstado, ("chip",))
-        texto(self, X1 + 22, Y + 14, Texto, "pequeno", Pal["medio"], "w",
+        Ancho = tokens.AnchoTexto(self, Texto, "dato")
+        X = self.Derecha
+        punto(self, X - Ancho - tokens.u(self, 12), tokens.u(self, 37), 3,
+              self._ColorEstado, ("chip",))
+        self._T(X, tokens.u(self, 41), Texto, "dato", Pal["medio"], "e",
               Tags=("chip",))
+        self._DibujarEngranaje(X - Ancho - tokens.u(self, 42),
+                               tokens.u(self, 37), Pal)
         self.tag_bind("chip", "<Button-1>",
-                      lambda E: self._EjecutarIcono(
-                          self.AlIA or self.AlAjustes))
+                      lambda E: self._EjecutarIcono(self.AlIA or self.AlAjustes))
         self.tag_bind("chip", "<Enter>", lambda E: self.configure(cursor="hand2"))
         self.tag_bind("chip", "<Leave>", lambda E: self.configure(cursor=""))
 
     def _DibujarEngranaje(self, CX, CY, Pal):
+        # El mismo engranaje de siempre (8/3/8→11), sin reescalarlo.
         Color = Pal["medio"]
         self.create_oval(CX - 8, CY - 8, CX + 8, CY + 8, outline=Color,
                          width=1, tags=("engranaje",))
@@ -373,159 +396,211 @@ class Inicio(Lienzo):
         self.tag_bind("engranaje", "<Enter>", lambda E: self.configure(cursor="hand2"))
         self.tag_bind("engranaje", "<Leave>", lambda E: self.configure(cursor=""))
 
-    def _Tarjeta(self, X1, Y1, X2, Y2, Pal):
-        rect_redondeado(self, X1, Y1, X2, Y2, tokens.u(self, 9),
-                        Pal["superficie"], Pal["borde"], 1)
-
-    def _DibujarConsola(self, X1, Y1, X2, Y2, Pal):
-        self._Tarjeta(X1, Y1, X2, Y2, Pal)
-        P = tokens.u(self, 22)
-        PX = X1 + int((X2 - X1) * 0.52)
-        # El divisor va debajo del contenido: en ventanas estrechas el botón
-        # llega más lejos que la línea y si no, ésta se dibuja encima.
-        linea(self, PX, Y1 + tokens.u(self, 20), PX, Y2 - tokens.u(self, 20),
-              Pal["borde"])
-        # Todo el texto se queda dentro de la columna izquierda: en ventanas
-        # estrechas el ancho fijo hacía que la descripción se montara sobre el
-        # estado y que la última conversación cruzara el divisor.
-        Columna = max(tokens.u(self, 96), PX - X1 - P - tokens.u(self, 12))
-        texto(self, X1 + P, Y1 + tokens.u(self, 18), "Consola", "dato", self.paleta["bajo"])
-        texto(self, X1 + P, Y1 + tokens.u(self, 34), "Venus IA",
-              "tituloGrande", Pal["texto"])
-        Desc = texto(self, X1 + P, Y1 + tokens.u(self, 82),
-                     "Cuatro agentes trabajan juntos: contexto, dos revisores y una voz principal.",
-                     "pequeno", Pal["medio"], Ancho=Columna)
-        _, _, _, FinDesc = self.bbox(Desc)
-        FilaEstado = max(Y1 + tokens.u(self, 141),
-                         FinDesc + tokens.u(self, 12))
-        punto(self, X1 + P + 4, FilaEstado + 5, 3, self._ColorEstado)
-        TextoEstado = {
+    def _TextoEstado(self):
+        return {
             "sistema en línea": "Listo para trabajar",
             "modo normal": "Modo normal disponible",
         }.get(self._Estado, "Faltan IAs")
-        texto(self, X1 + P + 16, FilaEstado,
-              TextoEstado, "pequeno", Pal["medio"])
+
+    def _DibujarConsola(self, Pal):
+        X = self.Izquierda
+        Y1 = self.Cabecera
+        Y2 = self.FinConsola
+        K = max(0.75, min(1.8, (Y2 - Y1) / float(tokens.u(self, 274))))
+        PX = X + tokens.u(self, 292)
+        self.PXRadar = PX
+        Columna = PX - X - tokens.u(self, 24)
+        self._T(X, Y1 + tokens.u(self, 22) * K, "CONSOLA", "dato", Pal["bajo"])
+        self._T(X, Y1 + tokens.u(self, 64) * K, "Venus IA", "hero", Pal["texto"])
+        Desc = self._T(X, Y1 + tokens.u(self, 96) * K,
+                       "Cuatro agentes trabajan juntos: contexto, dos revisores "
+                       "y una voz principal.", "pequeno", Pal["medio"],
+                       Ancho=Columna)
+        _, _, _, FinDesc = self.bbox(Desc)
+        FilaEstado = max(Y1 + tokens.u(self, 160) * K,
+                         FinDesc + tokens.u(self, 16))
+        punto(self, X + 4, FilaEstado - 4, 3, self._ColorEstado)
+        self._T(X + 16, FilaEstado, self._TextoEstado(), "pequeno", Pal["medio"])
         Ultima = ("Sin conversaciones todavía" if not self._Conversaciones else
-                  f"{self._Conversaciones[0][1]} · {self._Cuando(self._Conversaciones[0][2])}")
-        FilaUltima = max(Y1 + tokens.u(self, 166),
-                         FilaEstado + tokens.u(self, 30))
-        Item = texto(self, X1 + P, FilaUltima, self._Recortar(Ultima, 46),
-                     "pequeno", self.paleta["bajo"], Ancho=Columna)
-        if self.bbox(Item)[3] > Y2 - tokens.u(self, 66):
-            # No cabe en varias líneas: una sola, recortada al ancho de columna.
+                  f"{self._Conversaciones[0][1]} · "
+                  f"{self._Cuando(self._Conversaciones[0][2])}")
+        FilaUltima = FilaEstado + tokens.u(self, 32) * K
+        Item = self._T(X, FilaUltima, self._Recortar(Ultima, 62),
+                       "dato", Pal["bajo"], Ancho=Columna)
+        if self.bbox(Item)[3] > Y2 - tokens.u(self, 74) * K:
             self.delete(Item)
-            texto(self, X1 + P, FilaUltima,
-                  self._RecortarAncho(self._Recortar(Ultima, 46), "pequeno", Columna),
-                  "pequeno", self.paleta["bajo"])
+            self._T(X, FilaUltima,
+                    self._RecortarAncho(self._Recortar(Ultima, 62), "dato", Columna),
+                    "dato", Pal["bajo"])
         self._AnadirFoco(BotonCanvas(
-            self, "Abrir consola", X1 + P, Y2 - tokens.u(self, 58),
-            tokens.u(self, 176), tokens.u(self, 38), self.AlConsola,
-            Variante="primario", ConFlecha=True,
+            self, "Abrir consola", X, Y2 - tokens.u(self, 60) * K,
+            tokens.u(self, 160), tokens.u(self, 38), self.AlConsola,
+            Variante="secundario", ConFlecha=True,
         ))
-
-        self._DibujarOrbita(PX, X2, Y1, Y2, Pal)
-
+        linea(self, PX, Y1 + tokens.u(self, 16), PX, Y2 - tokens.u(self, 16),
+              Pal["borde"])
+        self._DibujarOrbita(Pal, K)
     def _PuntoElipse(self, CX, CY, RX, RY, Angulo, T):
         X = RX * math.cos(T)
         Y = RY * math.sin(T)
         return (CX + X * math.cos(Angulo) - Y * math.sin(Angulo),
                 CY + X * math.sin(Angulo) + Y * math.cos(Angulo))
 
-    def _ElipseRotada(self, CX, CY, RX, RY, Angulo, Color):
+    def _ElipseGuiones(self, CX, CY, RX, RY, Color):
         Puntos = []
-        for Indice in range(72):
-            T = 2 * math.pi * Indice / 72
-            X, Y = self._PuntoElipse(CX, CY, RX, RY, Angulo, T)
+        for Indice in range(96):
+            T = 2 * math.pi * Indice / 96
+            X, Y = self._PuntoElipse(CX, CY, RX, RY, 0, T)
             Puntos.extend([X, Y])
-        self.create_polygon(Puntos, smooth=True, splinesteps=4, fill="",
-                            outline=Color, width=1)
+        self.create_line(Puntos, fill=Color, width=1, smooth=True,
+                         splinesteps=4, dash=(4, 4))
 
-    def _DibujarOrbita(self, PX, X2, Y1, Y2, Pal):
-        CX = PX + (X2 - PX) // 2
-        CY = Y1 + tokens.u(self, 138)
-        RXMax = (X2 - PX) // 2 - tokens.u(self, 18)
-        Angulo = math.radians(-16)
-        RX = min(tokens.u(self, 112), RXMax)
-        RY = min(tokens.u(self, 74), tokens.u(self, 74))
-        if RX < tokens.u(self, 60):
+    def _DibujarOrbita(self, Pal, K=1.0):
+        X1 = self.PXRadar
+        X2 = self.Derecha
+        Y1 = self.Cabecera
+        Y2 = self.FinConsola
+        CX = (X1 + X2) // 2
+        CY = Y1 + tokens.u(self, 136) * K
+        RXMax = (X2 - X1) // 2 - tokens.u(self, 24)
+        RY = min(tokens.u(self, 116) * K, (Y2 - Y1) // 2 - tokens.u(self, 16))
+        RX = int(RY / 0.43)
+        if RX > RXMax:
+            RX = RXMax
+            RY = int(RX * 0.43)
+        if RX < tokens.u(self, 80):
             return
         self._OrbitaNodos = []
-        RXIA, RYIA = RX * 0.78, RY * 0.70
-        self._ElipseRotada(CX, CY, RX, RY, Angulo, Pal["borde"])
-        self._ElipseRotada(CX, CY, RXIA, RYIA, Angulo, Pal["borde"])
-        self._ElipseRotada(CX, CY, RX * 0.55, RY * 0.42, Angulo, Pal["borde"])
+        for Factor in (1.0, 0.74, 0.48):
+            self._ElipseGuiones(CX, CY, RX * Factor, RY * Factor, Pal["borde"])
 
-        # Venus está en el centro: el usuario.
         self.create_oval(CX - 8, CY - 8, CX + 8, CY + 8,
                          fill=Pal["oro"], outline=Pal["oroOscuro"], width=1,
                          tags=("orb:tu",))
         self.create_oval(CX - 13, CY - 13, CX + 13, CY + 13,
                          outline=Pal["bordeFuerte"], width=1, tags=("orb:tu",))
-        texto(self, CX, CY + 17, "Tú", "datoFuerte", Pal["texto"], "n",
-              Tags=("orb:tu",))
+        self._T(CX, CY + 18, "Tú", "datoFuerte", Pal["texto"], "n",
+                Tags=("orb:tu",))
 
-        Nodos = (
-            ("C", "Amy", "Contexto", 0, 1, 0),
-            ("R1", "Lost", "Revisora 1", -math.pi / 2, 0, -1),
-            ("R2", "Vape", "Revisora 2", math.pi / 2, 0, 1),
-            ("P", "Venus", "Principal", math.pi, -1, 0),
-        )
-        for Clave, Nombre, Descriptor, T, DX, DY in Nodos:
-            Tag = f"orb:ia:{Clave}"
-            self._CrearNodoOrbita(
-                CX, CY, RXIA, RYIA, Angulo, T, Tag, Nombre, Descriptor,
-                Pal["oro"] if Clave == "P" else Pal["medio"],
-                Activo=(Clave == "P"), DX=DX, DY=DY)
-
-        Manuales = list(self._Manuales[:self.MaxPlanetasManuales])
-        if Manuales:
-            RXManual, RYManual = RX, RY
-            Total = len(Manuales)
-            for Indice, (Nombre, _Bytes) in enumerate(Manuales):
-                T = -math.pi / 2 + (2 * math.pi * Indice / max(1, Total)) + 0.36
-                Tag = f"orb:manual:{Indice}"
+        # Planetas: los manuales del usuario, repartidos por los tres anillos.
+        Planetas = list(self._Manuales[:self.MaxPlanetasManuales])
+        Total = len(Planetas)
+        ConEtiqueta = Total <= 4
+        Capacidades = [Capacidad for _Factor, Capacidad in self.AnillosPlanetas]
+        Suma = sum(Capacidades) or 1
+        Cuentas = [min(C, (Total * C) // Suma)
+                   for C in Capacidades]
+        Falta = Total - sum(Cuentas)
+        for Indice in range(len(Cuentas)):
+            if Falta <= 0:
+                break
+            Sumar = min(Falta, Capacidades[Indice] - Cuentas[Indice])
+            Cuentas[Indice] += Sumar
+            Falta -= Sumar
+        Pos = 0
+        for (Factor, Capacidad), Cuantos in zip(self.AnillosPlanetas, Cuentas):
+            if Cuantos <= 0:
+                continue
+            Fase = (math.radians(22.5) if Factor == 0.74 else
+                    (math.radians(45) if Factor == 0.48 else
+                     -math.pi / 2 + math.radians(15)))
+            for Indice in range(Cuantos):
+                Nombre, _Bytes = Planetas[Pos]
+                T = Fase + 2 * math.pi * Indice / Capacidad
+                Tag = f"orb:manual:{Pos}"
                 self._CrearNodoOrbita(
-                    CX, CY, RXManual, RYManual, Angulo, T, Tag,
-                    Nombre[:15], "manual", Pal["verde"], Activo=False,
-                    DX=0, DY=1, Radio=3, EtiquetaPequena=True)
+                    CX, CY, RX * Factor, RY * Factor, 0, T, Tag,
+                    Nombre, "manual", Pal["verde"], Radio=3,
+                    EtiquetaPequena=ConEtiqueta, Hover=not ConEtiqueta,
+                    Placa=Pal["fondo"],
+                    Velocidad=0.06 + 0.07 * (1.0 - Factor))
+                self._HacerClicable(Tag, self.AlManuales)
+                Pos += 1
 
+        # Los agentes van al final: sus placas tapan los planetas que pasen.
+        RadioIA = 0.74
+        Nodos = (
+            ("C", "Amy", 0, 1, 0),
+            ("R1", "Lost", -math.pi / 2, 0, -1),
+            ("R2", "Vape", math.pi / 2, 0, 1),
+            ("P", "Venus", math.pi, -1, 0),
+        )
+        for Clave, Nombre, T, DX, DY in Nodos:
+            self._CrearNodoOrbita(
+                CX, CY, RX * RadioIA, RY * RadioIA, 0, T, f"orb:ia:{Clave}",
+                Nombre, "ia", Pal["oro"] if Clave == "P" else Pal["medio"],
+                DX=DX, DY=DY, Radio=4, Placa=Pal["fondo"])
         self._IniciarAnimacionOrbita()
-
     def _CrearNodoOrbita(self, CX, CY, RX, RY, Angulo, T, Tag, Nombre,
                          Descriptor, Color, Activo=False, DX=0, DY=1,
-                         Radio=4, EtiquetaPequena=False):
+                         Radio=4, EtiquetaPequena=False, Placa=None,
+                         Hover=False, Velocidad=0.05):
         X, Y = self._PuntoElipse(CX, CY, RX, RY, Angulo, T)
-        if Activo:
-            self.create_oval(X - 4, Y - 4, X + 4, Y + 4,
-                             fill=Color, outline=Color, tags=(Tag,))
-        else:
-            self.create_oval(X - Radio, Y - Radio, X + Radio, Y + Radio,
-                             fill=Color, outline=Color, tags=(Tag,))
+        self.create_oval(X - Radio, Y - Radio, X + Radio, Y + Radio,
+                         fill=Color, outline=Color, tags=(Tag,))
         if EtiquetaPequena:
             Etiqueta = Nombre[:14]
             if Y >= CY:
-                texto(self, X, Y + 10, Etiqueta, "pequeno", self.paleta["texto"],
+                self._T(X, Y + 10, Etiqueta, "dato", self.paleta["texto"],
                       "n", Tags=(Tag,))
             else:
-                texto(self, X, Y - 10, Etiqueta, "pequeno", self.paleta["texto"],
+                self._T(X, Y - 10, Etiqueta, "dato", self.paleta["texto"],
                       "s", Tags=(Tag,))
-        else:
+        elif Descriptor != "manual":
+            if Placa:
+                self._PlacaTexto(X, Y, Nombre, DX, DY, Placa)
             if DY < 0:
-                texto(self, X, Y - 10, Nombre, "datoFuerte", Color, "s",
+                self._T(X, Y - 10, Nombre, "datoFuerte", Color, "s",
                       Tags=(Tag,))
             elif DY > 0:
-                texto(self, X, Y + 10, Nombre, "datoFuerte", Color, "n",
+                self._T(X, Y + 10, Nombre, "datoFuerte", Color, "n",
                       Tags=(Tag,))
             elif DX > 0:
-                texto(self, X - 10, Y, Nombre, "datoFuerte", Color, "e",
+                self._T(X - 10, Y, Nombre, "datoFuerte", Color, "e",
                       Tags=(Tag,))
             else:
-                texto(self, X + 10, Y, Nombre, "datoFuerte", Color, "w",
+                self._T(X + 10, Y, Nombre, "datoFuerte", Color, "w",
                       Tags=(Tag,))
+        if Hover:
+            self.tag_bind(Tag, "<Enter>",
+                          lambda E, T=Tag, N=Nombre: self._MostrarPlaneta(T, N),
+                          add="+")
+            self.tag_bind(Tag, "<Leave>",
+                          lambda E, T=Tag: self.delete(f"{T}:nombre"), add="+")
         self._OrbitaNodos.append({
             "Tag": Tag, "T": T, "RX": RX, "RY": RY, "Angulo": Angulo,
-            "CX": CX, "CY": CY, "X": X, "Y": Y,
+            "CX": CX, "CY": CY, "X": X, "Y": Y, "V": Velocidad,
         })
+
+    def _PlacaTexto(self, X, Y, Nombre, DX, DY, Color):
+        """Rectángulo del color del fondo detrás de la etiqueta: la línea del
+        anillo se interrumpe y el nombre se lee sin subir el contraste."""
+        Ancho = tokens.AnchoTexto(self, Nombre, "datoFuerte")
+        Alto = tokens.AltoTexto(self, "datoFuerte")
+        if DY < 0:
+            X1, Y1 = X - Ancho / 2 - 2, Y - 12 - Alto
+            X2, Y2 = X + Ancho / 2 + 2, Y - 10
+        elif DY > 0:
+            X1, Y1 = X - Ancho / 2 - 2, Y + 9
+            X2, Y2 = X + Ancho / 2 + 2, Y + 12 + Alto
+        elif DX > 0:
+            X1, Y1 = X - 13 - Ancho, Y - Alto / 2 - 2
+            X2, Y2 = X - 8, Y + Alto / 2 + 2
+        else:
+            X1, Y1 = X + 8, Y - Alto / 2 - 2
+            X2, Y2 = X + 13 + Ancho, Y + Alto / 2 + 2
+        self.create_rectangle(X1, Y1, X2, Y2, fill=Color, outline="")
+
+    def _MostrarPlaneta(self, Tag, Nombre):
+        self.delete(f"{Tag}:nombre")
+        Coords = self.coords(Tag)
+        if len(Coords) < 4:
+            return
+        CX = (Coords[0] + Coords[2]) / 2
+        CY = (Coords[1] + Coords[3]) / 2
+        self.create_text(CX, CY - 11, text=Nombre[:24], anchor="s",
+                         fill=self.paleta["texto"], font=tokens.Fuente("dato"),
+                         tags=(f"{Tag}:nombre",))
 
     def _IniciarAnimacionOrbita(self):
         self._DetenerAnimacionOrbita()
@@ -557,7 +632,7 @@ class Inicio(Lienzo):
                 self._AnimacionOrbitaId = self.after(200, self._AnimarOrbita)
                 return
             for Nodo in self._OrbitaNodos:
-                Nodo["T"] += 0.05 * Delta
+                Nodo["T"] += Nodo.get("V", 0.05) * Delta
                 X, Y = self._PuntoElipse(
                     Nodo["CX"], Nodo["CY"], Nodo["RX"], Nodo["RY"],
                     Nodo["Angulo"], Nodo["T"])
@@ -567,59 +642,39 @@ class Inicio(Lienzo):
         except tk.TclError:
             self._AnimacionOrbitaId = None
 
-    def _DibujarArchivo(self, X1, Y1, X2, Y2, Pal):
-        self._Tarjeta(X1, Y1, X2, Y2, Pal)
-        P = tokens.u(self, 20)
-        texto(self, X1 + P, Y1 + tokens.u(self, 18), "Archivo", "dato", self.paleta["bajo"])
-        AnchoEnlace = int(tokens.AnchoTexto(self, "Abrir manuales", "pequeno"))
+    def _DibujarArchivo(self, Pal):
+        X1 = self.Izquierda
+        X2 = self.Derecha
+        Y1 = self.FinConsola
+        Y2 = self.FinArchivo
+        K = max(0.75, min(1.8, (Y2 - Y1) / float(tokens.u(self, 172))))
+        PX = X1 + tokens.u(self, 324)
+        linea(self, X1, Y1, X2, Y1, Pal["borde"])
+        linea(self, PX, Y1 + tokens.u(self, 16), PX, Y2 - tokens.u(self, 16),
+              Pal["borde"])
+        self._T(X1, Y1 + tokens.u(self, 24) * K, "ARCHIVO", "dato", Pal["bajo"])
+        # Siempre visible (también con manuales) y con los 20 px de la flecha
+        # dentro del cálculo: antes se recortaba contra el borde derecho.
+        AnchoEnlace = int(tokens.AnchoTexto(self, "Abrir manuales", "pequeno")) + 20
         self._AnadirFoco(Enlace(
-            self, "Abrir manuales", X2 - P - AnchoEnlace, Y1 + tokens.u(self, 18),
-            self.AlManuales, Rol="pequeno", Color=Pal["medio"],
-            ColorHover=Pal["oro"], ColorLinea=Pal["oro"], LineaSiempre=False,
+            self, "Abrir manuales", X2 - AnchoEnlace,
+            Y1 + tokens.u(self, 24) * K - tokens.AltoTexto(self, "pequeno"),
+            self.AlManuales, Rol="pequeno", Color=Pal["oro"],
+            ColorHover=Pal["texto"], ColorLinea=Pal["oro"],
+            LineaSiempre=False, ConFlecha=True,
         ))
+
         Numero = str(len(self._Manuales))
-        HeroY = Y1 + tokens.u(self, 30)
-        texto(self, X1 + P, HeroY, Numero, "hero", Pal["oro"])
-        # Etiqueta medida y centrada con el número: antes iba a 46 px fijos y
-        # se montaba encima de las cifras cuando el número era más ancho.
+        HeroY = Y1 + tokens.u(self, 88) * K
+        self._T(X1, HeroY, Numero, "hero", Pal["oro"])
         AnchoNumero = tokens.AnchoTexto(self, Numero, "hero")
         LineaAlto = tokens.AltoTexto(self, "pequeno")
-        EtiquetaY = HeroY + max(0, (tokens.AltoTexto(self, "hero")
-                                    - 2 * LineaAlto) // 2)
-        texto(self, X1 + P + AnchoNumero + tokens.u(self, 12), EtiquetaY,
-              "manuales\nindexados", "pequeno", Pal["medio"])
-        texto(self, X1 + P, Y1 + tokens.u(self, 104),
-              "Busca por fragmentos en tus PDF, DOCX y TXT. Venus cita la sección exacta.",
-              "pequeno", self.paleta["bajo"], Ancho=X2 - X1 - 2 * P)
+        self._T(X1 + AnchoNumero + tokens.u(self, 12), HeroY - LineaAlto - 2,
+                "manuales\nindexados", "pequeno", Pal["medio"])
 
-        if self._Manuales:
-            for Indice, (Nombre, Bytes) in enumerate(self._Manuales[:3]):
-                RY = Y1 + tokens.u(self, 140) + Indice * tokens.u(self, 24)
-                Tag = f"archivo:{Indice}"
-                # Zona de clic de toda la fila, no solo del nombre.
-                rect(self, X1 + P - 6, RY - 4, X2 - P + 6, RY + 16,
-                     Pal["superficie"], "", 1, (Tag,))
-                texto(self, X1 + P, RY, self._Recortar(Nombre, 24), "dato",
-                      Pal["medio"], Tags=(Tag,))
-                texto(self, X2 - P, RY, self._Tamano(Bytes), "dato",
-                      self.paleta["bajo"], "e", Tags=(Tag,))
-                self._HacerClicable(Tag, self.AlManuales)
-            if len(self._Manuales) > 3:
-                texto(self, X1 + P, Y1 + tokens.u(self, 202),
-                      f"+{len(self._Manuales) - 3} más", "dato", self.paleta["bajo"])
-        else:
-            texto(self, X1 + P, Y1 + tokens.u(self, 142), "Sin manuales todavía",
-                  "pequeno", self.paleta["bajo"])
-
-        YTipos = Y1 + tokens.u(self, 218)
-        linea(self, X1 + P, YTipos, X2 - P, YTipos, Pal["borde"])
-        texto(self, X1 + P, YTipos + tokens.u(self, 12),
-              "Se actualiza al agregar un archivo.", "pequeno",
-              self.paleta["bajo"])
-
-        BarraY = Y1 + tokens.u(self, 282)
-        BarraAncho = X2 - X1 - 2 * P
-        rect(self, X1 + P, BarraY, X1 + P + BarraAncho, BarraY + 5, Pal["borde"])
+        BarraY = Y2 - tokens.u(self, 16) * K
+        BarraAncho = PX - X1 - tokens.u(self, 24)
+        rect(self, X1, BarraY, X1 + BarraAncho, BarraY + 3, Pal["borde"])
         Total = sum(Bytes for _Nombre, Bytes in self._Manuales) or 1
         Acumulado = 0
         for Indice, (_Nombre, Bytes) in enumerate(self._Manuales[:4]):
@@ -627,79 +682,83 @@ class Inicio(Lienzo):
             if Ancho <= 0:
                 continue
             Color = Pal["oro"] if Indice == 0 else Pal["bordeFuerte"]
-            rect(self, X1 + P + Acumulado, BarraY,
-                 X1 + P + Acumulado + Ancho - 2, BarraY + 5, Color)
+            rect(self, X1 + Acumulado, BarraY, X1 + Acumulado + Ancho - 2,
+                 BarraY + 3, Color)
             Acumulado += Ancho
 
-
-    def _DibujarActividad(self, X1, Y1, X2, Y2, Pal):
-        self._Tarjeta(X1, Y1, X2, Y2, Pal)
-        P = tokens.u(self, 22)
-        texto(self, X1 + P, Y1 + tokens.u(self, 16), "Actividad reciente",
-              "titulo", Pal["texto"])
+        Xd = PX + tokens.u(self, 24)
+        AnchoD = X2 - Xd
+        self._T(Xd, Y1 + tokens.u(self, 48) * K,
+                "Busca por fragmentos en tus PDF, DOCX y TXT. Venus cita la "
+                "sección exacta.", "pequeno", Pal["bajo"], Ancho=AnchoD)
+        if self._Manuales:
+            for Indice, (Nombre, Bytes) in enumerate(self._Manuales[:3]):
+                RY = Y1 + tokens.u(self, 84) * K + Indice * tokens.u(self, 22) * K
+                Tag = f"archivo:{Indice}"
+                self._T(Xd, RY, self._Recortar(Nombre, 34), "dato",
+                        Pal["medio"], Tags=(Tag,))
+                self._T(X2, RY, self._Tamano(Bytes), "dato", Pal["bajo"],
+                        "e", Tags=(Tag,))
+                self._HacerClicable(Tag, self.AlManuales)
+        else:
+            Fila = Y1 + tokens.u(self, 100) * K
+            self._T(Xd, Fila, "Sin manuales todavía", "dato", Pal["bajo"])
+            self._T(Xd, Fila + tokens.u(self, 26) * K,
+                    "Se actualiza al agregar un archivo.", "dato", Pal["bajo"])
+    def _DibujarActividad(self, Pal):
+        X1 = self.Izquierda
+        X2 = self.Derecha
+        Y1 = self.FinArchivo
+        Y2 = self.Pie
+        K = max(0.75, min(1.8, (Y2 - Y1) / float(tokens.u(self, 126))))
+        linea(self, X1, Y1, X2, Y1, Pal["borde"])
+        self._T(X1, Y1 + tokens.u(self, 24) * K, "ACTIVIDAD RECIENTE",
+                "dato", Pal["bajo"])
         AnchoEnlace = int(tokens.AnchoTexto(self, "Ver historial", "pequeno"))
         self._AnadirFoco(Enlace(
-            self, "Ver historial", X2 - P - AnchoEnlace, Y1 + tokens.u(self, 18),
-            self.AlHistorial, Rol="pequeno", Color=Pal["medio"],
-            ColorHover=Pal["oro"], ColorLinea=Pal["oro"], LineaSiempre=False,
+            self, "Ver historial", X2 - AnchoEnlace - 2,
+            Y1 + tokens.u(self, 24) * K, self.AlHistorial, Rol="pequeno",
+            Color=Pal["medio"], ColorHover=Pal["oro"], ColorLinea=Pal["oro"],
+            LineaSiempre=False,
         ))
-        linea(self, X1 + P, Y1 + tokens.u(self, 46), X2 - P,
-              Y1 + tokens.u(self, 46), Pal["borde"])
+        Columnas = 3
+        AnchoCol = (X2 - X1) // Columnas
+        for Indice in range(1, Columnas):
+            XSep = X1 + Indice * AnchoCol - tokens.u(self, 16)
+            linea(self, XSep, Y1 + tokens.u(self, 16), XSep,
+                  Y2 - tokens.u(self, 20), Pal["borde"])
         if not self._Conversaciones:
-            texto(self, X1 + P, Y1 + tokens.u(self, 70),
-                  "Sin conversaciones todavía", "cuerpo", Pal["texto"])
-            texto(self, X1 + P, Y1 + tokens.u(self, 92),
-                  "Abre la consola para empezar.", "pequeno", self.paleta["bajo"])
+            self._T(X1, Y1 + tokens.u(self, 48) * K, "Sin conversaciones todavía",
+                    "dato", Pal["texto"])
+            self._T(X1, Y1 + tokens.u(self, 66) * K,
+                    "Abre la consola para empezar.", "dato", Pal["bajo"])
             return
         for Indice, (_Id, Titulo, Creado) in enumerate(self._Conversaciones[:3]):
-            RY = Y1 + tokens.u(self, 64) + Indice * tokens.u(self, 46)
+            X = X1 + Indice * AnchoCol
             Tag = f"actividad:{Indice}"
-            rect(self, X1 + P - 4, RY - 6, X2 - P + 4, RY + 34,
-                 Pal["superficie"], "", 1, (Tag,))
-            punto(self, X1 + P + 4, RY + tokens.u(self, 5), 3,
-                  Pal["oro"] if Indice == 0 else Pal["medio"], (Tag,))
-            texto(self, X1 + P + 18, RY, self._Recortar(Titulo, 62),
-                  "pequeno", Pal["texto"], Tags=(Tag,))
-            texto(self, X1 + P + 18, RY + tokens.u(self, 16),
-                  self._Cuando(Creado), "dato", self.paleta["bajo"], Tags=(Tag,))
+            self._T(X, Y1 + tokens.u(self, 48) * K, self._Cuando(Creado),
+                    "dato", Pal["bajo"], Tags=(Tag,))
+            self._T(X, Y1 + tokens.u(self, 68) * K,
+                    self._RecortarAncho(Titulo, "dato",
+                                        AnchoCol - tokens.u(self, 40)),
+                    "dato", Pal["medio"], Tags=(Tag,))
             self._HacerClicable(Tag, self.AlHistorial)
-            if Indice < len(self._Conversaciones) - 1:
-                linea(self, X1 + P, RY + tokens.u(self, 36), X2 - P,
-                      RY + tokens.u(self, 36), Pal["borde"])
-
-        if len(self._Conversaciones) <= 2 and (Y2 - Y1) >= tokens.u(self, 220):
-            self._DibujarEstadoActividad(X1, Y1, X2, Y2, Pal)
-
-    def _DibujarEstadoActividad(self, X1, Y1, X2, Y2, Pal):
-        P = tokens.u(self, 22)
-        Y = Y2 - tokens.u(self, 76)
-        linea(self, X1 + P, Y, X2 - P, Y, Pal["borde"])
-        Listos = sum(1 for _Rol, _Nombre, _Modelo, Lista in self._Agentes if Lista)
-        Datos = (
-            ("Agentes listos", f"{Listos}/{len(self._Agentes)}"),
-            ("Manuales", str(len(self._Manuales))),
-            ("Perfil", self._Perfil),
-        )
-        Ancho = (X2 - X1 - 2 * P) // 3
-        for Indice, (Etiqueta, Valor) in enumerate(Datos):
-            X = X1 + P + Indice * Ancho
-            texto(self, X, Y + tokens.u(self, 12), Etiqueta, "dato", self.paleta["bajo"])
-            texto(self, X, Y + tokens.u(self, 30), Valor, "pequeno", Pal["texto"])
-
-    def _DibujarPie(self, Izquierda, Derecha, Alto, Pal):
-        Y = Alto - tokens.u(self, 60)
-        linea(self, Izquierda, Y, Derecha, Y, Pal["borde"])
-        Base = Alto - tokens.u(self, 30)
-        texto(self, Izquierda, Base, VersionApp, "dato", self.paleta["bajo"], "w")
-        texto(self, Izquierda + tokens.u(self, 66), Base,
-              f"{len(self._Manuales)} manuales", "dato", self.paleta["bajo"], "w")
-        texto(self, Izquierda + tokens.u(self, 168), Base,
-              f"perfil {self._Perfil}", "dato", self.paleta["bajo"], "w")
+    def _DibujarPie(self, Alto, Pal):
+        Y = self.Pie
+        linea(self, self.Izquierda, Y, self.Derecha, Y, Pal["borde"])
+        self._T(self.Izquierda, Y - tokens.u(self, 14),
+              "Enter envía · Shift+Enter salta de línea", "dato", Pal["bajo"])
+        Base = Y + tokens.u(self, 22)
+        self._T(self.Izquierda, Base, VersionApp, "dato", Pal["bajo"], "w")
+        self._T(self.Izquierda + tokens.u(self, 48), Base,
+              f"{len(self._Manuales)} manuales", "dato", Pal["bajo"], "w")
+        self._T(self.Izquierda + tokens.u(self, 154), Base,
+              f"perfil {self._Perfil}", "dato", Pal["bajo"], "w")
         AnchoHora = tokens.AnchoTexto(self, self._Hora, "dato")
-        self._HoraId = texto(self, Derecha, Base, self._Hora, "dato",
-                             self.paleta["bajo"], "e")
-        XEstado = Derecha - AnchoHora - tokens.u(self, 24)
-        texto(self, XEstado, Base, self._Estado, "dato", Pal["medio"], "e")
+        self._HoraId = self._T(self.Derecha, Base, self._Hora, "dato",
+                             Pal["bajo"], "e")
+        XEstado = self.Derecha - AnchoHora - tokens.u(self, 24)
+        self._T(XEstado, Base, self._Estado, "dato", Pal["medio"], "e")
         AnchoEstado = tokens.AnchoTexto(self, self._Estado, "dato")
         punto(self, XEstado - AnchoEstado - 10, Base - 4, 3, self._ColorEstado)
 

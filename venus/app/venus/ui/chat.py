@@ -2347,18 +2347,179 @@ class VentanaMemoriza:
         except Exception:
             logging.exception("No se pudo guardar la conversación automáticamente")
 
+    def CargarConversacion(self, IdConv):
+        """Trae una conversación guardada a la consola (la abre si no está)."""
+        if self.BotonEnviar is not None and \
+                str(self.BotonEnviar["state"]) == "disabled":
+            messagebox.showinfo(
+                "Historial", "Espera a que Venus termine de responder.",
+                parent=self.VentanaMemoriza)
+            return
+        Contenido = self.BaseDatos.ObtenerConversacion(IdConv)
+        if Contenido is None:
+            messagebox.showerror("Historial", "No se encontró esa conversación.",
+                                 parent=self.VentanaMemoriza)
+            return
+        self.GuardarConversacionAutomatica()
+        self._LimpiarChat()
+        self._InsertarHistorialGuardado(Contenido)
+        self._IdConversacion = IdConv
+        self._DesplazarAlFinal()
+        Aviso = None
+        try:
+            Turnos = ParsearHistorial(Contenido)
+            self._HistorialIA = [dict(T) for T in (Turnos or [])]
+        except Exception:
+            logging.exception(
+                "No se pudo restaurar el contexto de la conversación %s",
+                IdConv)
+            Aviso = ("Conversación abierta, pero Venus no pudo recordar "
+                     "su contexto anterior.")
+        if Aviso:
+            self.AgregarTexto("Sistema", Aviso)
+
     def MostrarHistorialConversaciones(self):
-        if self.VentanaMemoriza is None or not self.VentanaMemoriza.winfo_exists():
+        VentanaHistorial(self.VentanaMemoriza, self.BaseDatos,
+                         AlAbrir=self.CargarConversacion,
+                         IdActual=self._IdConversacion)
+
+    def _SoltarArchivosChat(self, Rutas):
+        """Agrega como manuales los archivos arrastrados o elegidos con el +.
+
+        Acepta PDF, texto/datos, Office/LibreOffice, EPUB, .mm y .zip (del zip
+        se extraen solo los archivos compatibles).
+        """
+        if str(self.BotonEnviar["state"]) == "disabled":
+            messagebox.showinfo(
+                "Agregar manual", "Espera a que Venus termine de responder.",
+                parent=self.VentanaMemoriza)
+            return
+        Agregados = []
+        Rechazados = []
+        DestinoBase = Path(RutaManuales)
+        for Ruta in Rutas:
+            Origen = Path(Ruta)
+            Sufijo = Origen.suffix.lower()
+            if (not Origen.is_file()
+                    or (Sufijo != ".zip" and Sufijo not in ExtensionesManual)):
+                Rechazados.append(Origen.name)
+                continue
+            try:
+                DestinoBase.mkdir(parents=True, exist_ok=True)
+                if Sufijo == ".zip":
+                    Carpeta = DestinoBase / Origen.stem
+                    if Carpeta.exists() and not messagebox.askyesno(
+                            "Carpeta existente",
+                            f"Ya existe la carpeta '{Origen.stem}' en manuales.\n"
+                            "¿Quieres sobrescribir los archivos que coincidan?",
+                            parent=self.VentanaMemoriza):
+                        continue
+                    Nuevos, _Omitidos = ExtraerZipManuales(Origen, Carpeta)
+                    if Nuevos:
+                        Agregados.append(f"{Origen.name} ({len(Nuevos)} archivos)")
+                    else:
+                        Rechazados.append(Origen.name)
+                    continue
+                Destino = DestinoBase / Origen.name
+                if Destino.exists() and not messagebox.askyesno(
+                        "Archivo existente",
+                        f"Ya existe '{Origen.name}' en la carpeta de manuales.\n"
+                        "¿Quieres reemplazarlo?",
+                        parent=self.VentanaMemoriza):
+                    continue
+                Destino.write_bytes(Origen.read_bytes())
+                Agregados.append(Origen.name)
+            except zipfile.BadZipFile:
+                messagebox.showerror(
+                    "Error", f"'{Origen.name}' no es un .zip válido.",
+                    parent=self.VentanaMemoriza)
+            except Exception as E:
+                logging.exception("No se pudo agregar el manual %s", Origen)
+                messagebox.showerror(
+                    "Error", f"No se pudo agregar el manual:\n\n{E}",
+                    parent=self.VentanaMemoriza)
+        if Agregados:
+            self.AgregarTexto(
+                "Sistema",
+                f"Se agregó '{', '.join(Agregados[:5])}' como manual. "
+                "Venus buscará en él cuando sea relevante para tu pregunta.")
+        elif Rechazados:
+            self.AgregarTexto(
+                "Sistema",
+                "Formato no compatible. Se aceptan PDF, TXT, MD, CSV, JSON, HTML, "
+                "DOCX, XLSX, PPTX, ODT, EPUB, MM y ZIP (el zip debe traer al "
+                "menos uno de esos tipos).")
+        Modulo = getattr(self.VentanaPadre, "ModuloManuales", None)
+        if Modulo is not None and getattr(Modulo, "VentanaManuales", None):
+            try:
+                Modulo._RefrescarLista()
+            except Exception:
+                logging.exception(
+                    "No se pudo refrescar la lista de manuales")
+
+    def AgregarManual(self):
+        Rutas = ElegirArchivos(
+            self.VentanaMemoriza, "Agregar manual",
+            [
+                ("Todos los compatibles",
+                 "*.pdf *.txt *.md *.csv *.json *.html *.htm *.docx *.xlsx "
+                 "*.pptx *.odt *.epub *.mm *.zip"),
+                ("PDF", "*.pdf"),
+                ("Texto y datos", "*.txt *.md *.csv *.json *.html *.htm"),
+                ("Office y LibreOffice", "*.docx *.xlsx *.pptx *.odt"),
+                ("Libros y mapas mentales", "*.epub *.mm"),
+                ("ZIP", "*.zip"),
+            ],
+        )
+        if not Rutas:
+            return
+        if isinstance(Rutas, str):
+            Rutas = self.VentanaMemoriza.tk.splitlist(Rutas)
+        if str(self.BotonEnviar["state"]) == "disabled":
+            messagebox.showinfo("Agregar manual", "Espera a que Venus termine de responder.",
+                                parent=self.VentanaMemoriza)
+            return
+        Nombres = ", ".join(Path(R).name for R in Rutas[:3])
+        if len(Rutas) > 3:
+            Nombres += f" y {len(Rutas) - 3} más"
+        if not messagebox.askyesno(
+            "Agregar manual",
+            f"'{Nombres}' se guardará como MANUAL: Venus buscará en "
+            "sus fragmentos cuando sean relevantes.\n\n¿Continuar?",
+            parent=self.VentanaMemoriza,
+        ):
+            return
+        self._SoltarArchivosChat(Rutas)
+
+
+class VentanaHistorial:
+    """Historial de conversaciones en su propia ventana.
+
+    No necesita la consola abierta: lista, renombra y borra con la base de
+    datos. «Abrir» delega en AlAbrir(IdConv), que es quien decide si abre la
+    consola con esa conversación.
+    """
+
+    def __init__(self, Padre, BaseDatos, AlAbrir=None, IdActual=None):
+        self.Padre = Padre
+        self.BaseDatos = BaseDatos
+        self.AlAbrir = AlAbrir
+        self.IdActual = IdActual
+        self.Ventana = None
+        self._Mostrar()
+
+    def _Mostrar(self):
+        if self.Padre is None or not self.Padre.winfo_exists():
             # Sin Venus configurada no hay consola abierta: no se puede abrir
             # el historial (antes salía una ventana sin chat detrás).
             return
-        Ventana = tk.Toplevel(self.VentanaMemoriza)
+        self.Ventana = Ventana = tk.Toplevel(self.Padre)
         Ventana.title("Historial")
         Ventana.geometry("820x620")
         Ventana.minsize(820, 620)
         Ventana.configure(bg=Fondo)
         try:
-            Ventana.transient(self.VentanaMemoriza)
+            Ventana.transient(self.Padre)
         except tk.TclError:
             pass
         C = Lienzo(Ventana, width=820, height=620)
@@ -2405,34 +2566,13 @@ class VentanaMemoriza:
         Lista.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         def Cargar(IdConv):
-            if self.BotonEnviar is not None and \
-                    str(self.BotonEnviar["state"]) == "disabled":
+            if not callable(self.AlAbrir):
                 messagebox.showinfo(
-                    "Historial", "Espera a que Venus termine de responder.",
+                    "Historial", "Abre la Consola para ver la conversación.",
                     parent=Ventana)
                 return
-            Contenido = self.BaseDatos.ObtenerConversacion(IdConv)
-            if Contenido is None:
-                messagebox.showerror("Historial", "No se encontró esa conversación.",
-                                     parent=Ventana)
-                return
-            self.GuardarConversacionAutomatica()
-            self._LimpiarChat()
-            self._InsertarHistorialGuardado(Contenido)
-            self._IdConversacion = IdConv
-            self._DesplazarAlFinal()
-            Aviso = None
-            try:
-                Turnos = ParsearHistorial(Contenido)
-                self._HistorialIA = [dict(T) for T in (Turnos or [])]
-            except Exception:
-                logging.exception(
-                    "No se pudo restaurar el contexto de la conversación %s", IdConv)
-                Aviso = ("Conversación abierta, pero Venus no pudo recordar "
-                         "su contexto anterior.")
             Ventana.destroy()
-            if Aviso:
-                self.AgregarTexto("Sistema", Aviso)
+            self.AlAbrir(IdConv)
 
         def Marcados():
             return [Id for Id, Activo in Seleccion.items() if Activo]
@@ -2480,8 +2620,8 @@ class VentanaMemoriza:
                 return
             for IdConv in Ids:
                 self.BaseDatos.EliminarConversacion(IdConv)
-                if IdConv == self._IdConversacion:
-                    self._IdConversacion = None
+                if IdConv == self.IdActual:
+                    self.IdActual = None
             Recargar()
 
         def AlternarTodo(_Evento=None):
@@ -2600,111 +2740,3 @@ class VentanaMemoriza:
                     Borrar, Variante="secundario")
         BotonCanvas(C, "Cerrar", 434, 560, 120, 38,
                     Ventana.destroy, Variante="secundario")
-
-    def _SoltarArchivosChat(self, Rutas):
-        """Agrega como manuales los archivos arrastrados o elegidos con el +.
-
-        Acepta PDF, texto/datos, Office/LibreOffice, EPUB, .mm y .zip (del zip
-        se extraen solo los archivos compatibles).
-        """
-        if str(self.BotonEnviar["state"]) == "disabled":
-            messagebox.showinfo(
-                "Agregar manual", "Espera a que Venus termine de responder.",
-                parent=self.VentanaMemoriza)
-            return
-        Agregados = []
-        Rechazados = []
-        DestinoBase = Path(RutaManuales)
-        for Ruta in Rutas:
-            Origen = Path(Ruta)
-            Sufijo = Origen.suffix.lower()
-            if (not Origen.is_file()
-                    or (Sufijo != ".zip" and Sufijo not in ExtensionesManual)):
-                Rechazados.append(Origen.name)
-                continue
-            try:
-                DestinoBase.mkdir(parents=True, exist_ok=True)
-                if Sufijo == ".zip":
-                    Carpeta = DestinoBase / Origen.stem
-                    if Carpeta.exists() and not messagebox.askyesno(
-                            "Carpeta existente",
-                            f"Ya existe la carpeta '{Origen.stem}' en manuales.\n"
-                            "¿Quieres sobrescribir los archivos que coincidan?",
-                            parent=self.VentanaMemoriza):
-                        continue
-                    Nuevos, _Omitidos = ExtraerZipManuales(Origen, Carpeta)
-                    if Nuevos:
-                        Agregados.append(f"{Origen.name} ({len(Nuevos)} archivos)")
-                    else:
-                        Rechazados.append(Origen.name)
-                    continue
-                Destino = DestinoBase / Origen.name
-                if Destino.exists() and not messagebox.askyesno(
-                        "Archivo existente",
-                        f"Ya existe '{Origen.name}' en la carpeta de manuales.\n"
-                        "¿Quieres reemplazarlo?",
-                        parent=self.VentanaMemoriza):
-                    continue
-                Destino.write_bytes(Origen.read_bytes())
-                Agregados.append(Origen.name)
-            except zipfile.BadZipFile:
-                messagebox.showerror(
-                    "Error", f"'{Origen.name}' no es un .zip válido.",
-                    parent=self.VentanaMemoriza)
-            except Exception as E:
-                logging.exception("No se pudo agregar el manual %s", Origen)
-                messagebox.showerror(
-                    "Error", f"No se pudo agregar el manual:\n\n{E}",
-                    parent=self.VentanaMemoriza)
-        if Agregados:
-            self.AgregarTexto(
-                "Sistema",
-                f"Se agregó '{', '.join(Agregados[:5])}' como manual. "
-                "Venus buscará en él cuando sea relevante para tu pregunta.")
-        elif Rechazados:
-            self.AgregarTexto(
-                "Sistema",
-                "Formato no compatible. Se aceptan PDF, TXT, MD, CSV, JSON, HTML, "
-                "DOCX, XLSX, PPTX, ODT, EPUB, MM y ZIP (el zip debe traer al "
-                "menos uno de esos tipos).")
-        Modulo = getattr(self.VentanaPadre, "ModuloManuales", None)
-        if Modulo is not None and getattr(Modulo, "VentanaManuales", None):
-            try:
-                Modulo._RefrescarLista()
-            except Exception:
-                logging.exception(
-                    "No se pudo refrescar la lista de manuales")
-
-    def AgregarManual(self):
-        Rutas = ElegirArchivos(
-            self.VentanaMemoriza, "Agregar manual",
-            [
-                ("Todos los compatibles",
-                 "*.pdf *.txt *.md *.csv *.json *.html *.htm *.docx *.xlsx "
-                 "*.pptx *.odt *.epub *.mm *.zip"),
-                ("PDF", "*.pdf"),
-                ("Texto y datos", "*.txt *.md *.csv *.json *.html *.htm"),
-                ("Office y LibreOffice", "*.docx *.xlsx *.pptx *.odt"),
-                ("Libros y mapas mentales", "*.epub *.mm"),
-                ("ZIP", "*.zip"),
-            ],
-        )
-        if not Rutas:
-            return
-        if isinstance(Rutas, str):
-            Rutas = self.VentanaMemoriza.tk.splitlist(Rutas)
-        if str(self.BotonEnviar["state"]) == "disabled":
-            messagebox.showinfo("Agregar manual", "Espera a que Venus termine de responder.",
-                                parent=self.VentanaMemoriza)
-            return
-        Nombres = ", ".join(Path(R).name for R in Rutas[:3])
-        if len(Rutas) > 3:
-            Nombres += f" y {len(Rutas) - 3} más"
-        if not messagebox.askyesno(
-            "Agregar manual",
-            f"'{Nombres}' se guardará como MANUAL: Venus buscará en "
-            "sus fragmentos cuando sean relevantes.\n\n¿Continuar?",
-            parent=self.VentanaMemoriza,
-        ):
-            return
-        self._SoltarArchivosChat(Rutas)

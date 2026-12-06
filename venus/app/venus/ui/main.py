@@ -10,7 +10,7 @@ from ..text import LimpiarNombre
 from ia.codigo.control import CerrarServicio
 from ..theme import AplicarTema, CambiarTemaEnVivo, ElegirFuenteMono, TemaEnUso
 from .acciones import habilitar_dnd
-from .chat import VentanaMemoriza
+from .chat import VentanaHistorial, VentanaMemoriza
 from .config_ias import VentanaConfigIA
 from .dialogs import PedirNombreDialogo
 from .calendario import VentanaCalendario
@@ -22,8 +22,8 @@ from .perfiles import VentanaPerfiles
 from ia.codigo.precalentar import PrecalentarEnSegundoPlano
 from .settings import VentanaAjustes
 
-GeometriaPrincipal = (1180, 780)
-GeometriaMinima = (1024, 700)
+GeometriaPrincipal = (1000, 680)
+GeometriaMinima = (1000, 680)
 
 
 class VentanaPrincipal(tk.Tk):
@@ -106,10 +106,14 @@ class VentanaPrincipal(tk.Tk):
         self.ModuloAjustes.MenuIa(self)
 
     def AbrirHistorial(self):
-        if not self.ModuloMemoriza.MostrarVentanaMemoriza():
-            # Sin Venus no se abre la consola: el historial tampoco.
-            return
-        self.ModuloMemoriza.MostrarHistorialConversaciones()
+        """Solo la ventana de historial (sin abrir la consola detrás)."""
+        self.Historial = VentanaHistorial(
+            self, self.BaseDatos, AlAbrir=self.AbrirConversacion)
+
+    def AbrirConversacion(self, IdConv):
+        """Desde el historial: abre la consola y carga esa conversación."""
+        self.ModuloMemoriza.MostrarVentanaMemoriza()
+        self.ModuloMemoriza.CargarConversacion(IdConv)
 
     def AlternarTema(self):
         Nuevo = "blueberry" if TemaEnUso() == "oscuro" else "oscuro"
