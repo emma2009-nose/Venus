@@ -30,7 +30,7 @@
 #    Requiere ademas: pip install pyinstaller==6.22.3
 #
 # Notas:
-#  - openai, python-docx, Pillow y httpx son dependencias directas.
+#  - openai, python-docx, pypdf, Pillow y httpx son dependencias directas.
 #  - lxml la usa python-docx; el resto son dependencias de esas.
 #  - py-spy, pyflakes y debugpy NO son necesarios para ejecutar Venus.
 #  - En Wayland la primera captura pide permiso de pantalla (portal de GNOME).
@@ -38,9 +38,14 @@
 # --- Dependencias directas ---
 openai==3.55.0
 python-docx==1.2.0
+pypdf==7.2.0
 Pillow==13.0.0
 httpx==0.28.1
 lxml==6.1.3
+# Modo Web (experimental): automatiza la web de la IA con un navegador.
+playwright==1.65.3
+greenlet==3.5.6
+pyee==13.0.0
 
 # --- Dependencias de openai / httpx / python-docx / pydantic ---
 annotated-types==0.8.0
