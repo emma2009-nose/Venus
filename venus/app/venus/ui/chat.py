@@ -20,7 +20,7 @@ from ia.codigo.clasificador import EsTecnico
 from ..config import (
     Apagado, BurbujaSistemaFondo, BurbujaUsuarioFondo, BurbujaVenusFondo,
     ColorTexto, ColorUsuario, ColorVenus,
-    Fondo, FuenteLectura, GuardarManualesAuto, MensajeSinInternet, Oscuro,
+    Fondo, FuenteLectura, FuenteMono, GuardarManualesAuto, MensajeSinInternet, Oscuro,
     Panel, PipelineVenus, Rosa, RutaManuales, TamanoFuente,
 )
 from ..rag import Extensiones as ExtensionesManual, ExtraerZipManuales
@@ -115,6 +115,7 @@ class VentanaMemoriza:
         self._CapturaAutorizada = False
         self._ManualesAuto = {}
         self._IdConversacion = None
+        self._InstruccionesChat = ""
         # --- Voz y menú contextual de los mensajes ---
         self.Voz = None
         self.VozActiva = True
@@ -144,6 +145,7 @@ class VentanaMemoriza:
         self.Transcripcion = None
         self._Registro = []
         self._IdConversacion = None
+        self._InstruccionesChat = ""
         self.CampoEntrada = None
         self._PlaceholderActivo = False
         self._ManualesAuto = {}
@@ -244,6 +246,8 @@ class VentanaMemoriza:
             Idioma=self.Voz.Idioma, Activa=self.VozActiva,
             AlVelocidad=self._CambiarVelocidadVoz,
             AlIdioma=self._CambiarIdiomaVoz,
+            AlInstrucciones=self._EditarInstrucciones,
+            Instrucciones=bool((self._InstruccionesChat or "").strip()),
         )
         self.BarraVoz.pack(side=tk.TOP, fill=tk.X, padx=16, pady=(2, 0))
 
@@ -1397,6 +1401,8 @@ class VentanaMemoriza:
         self._RangosMensajes.clear()
         self._TextoMenu = ""
         self._CancelarPulsacionLarga()
+        self._InstruccionesChat = ""
+        self._ActualizarBotonInstrucciones()
 
 
     def _DesplazarAlFinal(self):
@@ -1529,6 +1535,77 @@ class VentanaMemoriza:
             else:
                 Boton.configure(text="○ voz apagada",
                                 bg=Pal["superficie"], fg=Pal["bajo"])
+        except tk.TclError:
+            pass
+
+    # ------------------------------------------------------------------
+    # Instrucciones del chat (una por conversación)
+    # ------------------------------------------------------------------
+    def _EditarInstrucciones(self):
+        """Abre el editor de instrucciones de ESTE chat."""
+        Ventana = tk.Toplevel(self.VentanaMemoriza)
+        Ventana.title("Instrucciones de este chat")
+        Ventana.configure(bg=Fondo)
+        Ventana.transient(self.VentanaMemoriza)
+        Marco = tk.Frame(Ventana, bg=Fondo)
+        Marco.pack(fill=tk.BOTH, expand=True, padx=14, pady=12)
+        tk.Label(
+            Marco,
+            text="Instrucciones para la IA en este chat (solo este chat):",
+            bg=Fondo, fg=ColorTexto, font=(FuenteLectura, 10),
+        ).pack(anchor="w")
+        Caja = tk.Text(
+            Marco, width=62, height=10, wrap="word",
+            bg=Panel, fg=ColorTexto, insertbackground=ColorTexto,
+            relief="flat", font=(FuenteMono, 9),
+        )
+        Caja.pack(fill=tk.BOTH, expand=True, pady=(6, 10))
+        Caja.insert("1.0", self._InstruccionesChat)
+        Fila = tk.Frame(Marco, bg=Fondo)
+        Fila.pack(fill=tk.X)
+
+        def Guardar():
+            self._InstruccionesChat = Caja.get("1.0", "end-1c").strip()
+            self._PersistirInstrucciones()
+            self._ActualizarBotonInstrucciones()
+            Ventana.destroy()
+
+        tk.Button(Fila, text="Guardar", command=Guardar).pack(
+            side=tk.RIGHT, padx=(8, 0))
+        tk.Button(Fila, text="Cancelar", command=Ventana.destroy).pack(
+            side=tk.RIGHT)
+        Ventana.bind("<Escape>", lambda E: Ventana.destroy())
+        Ventana.update_idletasks()
+        Ancho, Alto = 600, 360
+        X = self.VentanaMemoriza.winfo_rootx() + max(
+            0, (self.VentanaMemoriza.winfo_width() - Ancho) // 2)
+        Y = self.VentanaMemoriza.winfo_rooty() + max(
+            0, (self.VentanaMemoriza.winfo_height() - Alto) // 2)
+        Ventana.geometry(f"{Ancho}x{Alto}+{X}+{Y}")
+        try:
+            Ventana.update()
+            Ventana.grab_set()
+        except tk.TclError:
+            pass
+        Caja.focus_set()
+
+    def _PersistirInstrucciones(self):
+        if self.BaseDatos is None or self._IdConversacion is None:
+            return
+        try:
+            self.BaseDatos.GuardarAjuste(
+                f"instrucciones_chat:{self._IdConversacion}",
+                self._InstruccionesChat or "")
+        except Exception:
+            logging.exception("No se guardaron las instrucciones del chat")
+
+    def _ActualizarBotonInstrucciones(self):
+        Barra = getattr(self, "BarraVoz", None)
+        if Barra is None:
+            return
+        try:
+            Barra.marcar_instrucciones(
+                bool((self._InstruccionesChat or "").strip()))
         except tk.TclError:
             pass
 
@@ -1909,6 +1986,9 @@ class VentanaMemoriza:
         Especial = TextoIA is not None
         EsTerminal = (not Especial and (
             self._PareceTareaDeTerminal(PreguntaIA)
+            or (bool((self._InstruccionesChat or "").strip())
+                and self.TerminalActiva
+                and self.Modo in ("normal", "profesor"))
             or (self.Modo in ("normal", "profesor")
                 and self._ContinuaTareaTerminal(PreguntaIA))))
         EsVisual = (not Especial and self._PareceTareaVisual(PreguntaIA))
@@ -2009,6 +2089,7 @@ class VentanaMemoriza:
                             Ingles=False, NivelIngles=NivelIngles,
                             SoloPeligrosos=Modo in ("normal", "profesor"),
                             Permisos=self.PermisoTerminal,
+                            Instrucciones=self._InstruccionesChat,
                         )
                         Respuesta = AgenteT.Ejecutar(
                             PreguntaIA, Contexto=self._ContextoTerminal())
@@ -2048,7 +2129,8 @@ class VentanaMemoriza:
                             ModoOrq, Historial=Historial,
                             AlProgreso=self._Progreso, Ingles=Ingles,
                             NivelIngles=NivelIngles,
-                            PromptIngles=(Modo in ("normal", "profesor")))
+                            PromptIngles=(Modo in ("normal", "profesor")),
+                            Instrucciones=self._InstruccionesChat)
                         Respuesta = OrquestadorObj.Preguntar(PreguntaIA)
                         self._HistorialIA = OrquestadorObj.Historial
                         if Especial and self._HistorialIA:
@@ -2372,6 +2454,7 @@ class VentanaMemoriza:
                 self._IdConversacion = self.BaseDatos.GuardarConversacion(Titulo, Contenido)
             else:
                 self.BaseDatos.ActualizarConversacion(self._IdConversacion, Contenido)
+            self._PersistirInstrucciones()
         except Exception:
             logging.exception("No se pudo guardar la conversación automáticamente")
 
@@ -2392,6 +2475,13 @@ class VentanaMemoriza:
         self._LimpiarChat()
         self._InsertarHistorialGuardado(Contenido)
         self._IdConversacion = IdConv
+        try:
+            self._InstruccionesChat = (
+                self.BaseDatos.LeerAjuste(
+                    f"instrucciones_chat:{IdConv}") or "")
+        except Exception:
+            self._InstruccionesChat = ""
+        self._ActualizarBotonInstrucciones()
         self._DesplazarAlFinal()
         Aviso = None
         try:

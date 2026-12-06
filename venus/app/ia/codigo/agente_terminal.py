@@ -72,9 +72,11 @@ class AgenteTerminal:
     MaxPasos = 20
 
     def __init__(self, AlProgreso=None, Confirmar=None, Parar=None, Ingles=False,
-                 NivelIngles=1, SoloPeligrosos=False, Permisos="escritura"):
+                 NivelIngles=1, SoloPeligrosos=False, Permisos="escritura",
+                 Instrucciones=None):
         self.AlProgreso = AlProgreso
         self.Confirmar = Confirmar
+        self.InstruccionesChat = (Instrucciones or "").strip()
         # lectura | escritura | completo (solo aplica con SoloPeligrosos).
         self.Permisos = (Permisos if Permisos in control.NIVELES_PERMISO
                          else "escritura")
@@ -168,16 +170,22 @@ class AgenteTerminal:
             Guia = (limites.limitarTexto(BloqueGuia(), self.Nivel, 400)
                     if self.Nivel == "apiPago" else "")
             Capas = []
-            Prompts = self.Nodo.Prompts
-            Propio = (bool(Prompts)
-                      and not biblioteca.EsPromptBiblioteca(Prompts[0]))
-            if not Propio:
-                Capas.append(biblioteca.ReglasBase(
-                    limites.varianteDe(self.Nivel)))
-            if self.Ingles:
-                Capas.append("[PROMPT DE INGLÉS ACTIVO]\n"
-                             + TextoIngles(self.NivelIngles))
-            Extra = "\n\n".join(Capas) or None
+            if self.InstruccionesChat:
+                # La instrucción del chat es el único prompt que se manda a P.
+                Extra = self.InstruccionesChat
+                IgnorarPrompts = True
+            else:
+                Prompts = self.Nodo.Prompts
+                Propio = (bool(Prompts)
+                          and not biblioteca.EsPromptBiblioteca(Prompts[0]))
+                if not Propio:
+                    Capas.append(biblioteca.ReglasBase(
+                        limites.varianteDe(self.Nivel)))
+                if self.Ingles:
+                    Capas.append("[PROMPT DE INGLÉS ACTIVO]\n"
+                                 + TextoIngles(self.NivelIngles))
+                Extra = "\n\n".join(Capas) or None
+                IgnorarPrompts = self.IgnorarPropio
             Prefijo = self.Instrucciones + self._LineaPermisos() + Guia + ReglaIngles
             Ventana = limites.turnosHistorial(self.Nivel) * 2
             Piezas = [
@@ -199,7 +207,7 @@ class AgenteTerminal:
                 InicioLlamada = time.perf_counter()
                 Salida = self.Nodo.Completar(
                     [{"role": "user", "content": Texto}], SistemaExtra=Extra,
-                    IgnorarPrompts=self.IgnorarPropio)
+                    IgnorarPrompts=IgnorarPrompts)
                 metricas.registrar(
                     "P", "TERMINAL", self.Nivel, (Extra or "") + "\n\n" + Texto,
                     Salida, (time.perf_counter() - InicioLlamada) * 1000)

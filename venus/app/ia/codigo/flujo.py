@@ -89,7 +89,7 @@ def _Prioridad(Titulo):
 class Orquestador:
     def __init__(self, Modo="generacion", Historial=None, AlProgreso=None,
                  Ingles=False, PromptIngles=False, NivelIngles=1,
-                 AlFragmento=None):
+                 AlFragmento=None, Instrucciones=None):
         if Modo == "ingles":
             Modo = "profesor"
             Ingles = True
@@ -100,6 +100,7 @@ class Orquestador:
         self.Historial = [dict(M) for M in (Historial or [])]
         self.AlProgreso = AlProgreso
         self.AlFragmento = AlFragmento
+        self.Instrucciones = (Instrucciones or "").strip()
         self._Nodos = None
         self._Niveles = {}
         self.Cambios = []
@@ -379,6 +380,9 @@ class Orquestador:
     def _SistemaExtra(self, Rol, Nivel=None, ForzarVariante=None,
                       IgnorarPrompts=False):
         """Prompt de sistema de la biblioteca (capa fija, va primero)."""
+        if self.Instrucciones and Rol == "P":
+            # La instrucción del chat es el ÚNICO prompt de P en ese chat.
+            return self.Instrucciones
         Nivel = Nivel or self._NivelDe(Rol)
         Variante = ForzarVariante or limites.varianteDe(Nivel)
         Partes = []
@@ -429,6 +433,9 @@ class Orquestador:
         # Los prompts de fábrica se reconstruyen por variante; los del usuario
         # se respetan y se cuentan en el presupuesto.
         Ignorar = bool(Prompts) and biblioteca.EsPromptBiblioteca(Prompts[0], Rol)
+        if self.Instrucciones and Rol == "P":
+            # Sin prompts de fábrica: manda solo lo que escribió el usuario.
+            Ignorar = True
         TokensPropios = 0 if Ignorar else sum(
             limites.contarTokens(P) for P in Prompts)
         Sistema = self._SistemaExtra(Rol, Nivel, IgnorarPrompts=Ignorar)

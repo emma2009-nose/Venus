@@ -21,7 +21,8 @@ class BarraVoz(tk.Canvas):
     """Botón con la velocidad y el idioma de la voz."""
 
     def __init__(self, Master, Velocidad=VEL_DEF, Idioma="es", Activa=True,
-                 AlVelocidad=None, AlIdioma=None):
+                 AlVelocidad=None, AlIdioma=None, AlInstrucciones=None,
+                 Instrucciones=False):
         self.paleta = tokens.Paleta()
         super().__init__(
             Master, height=ALTO_CERRADA, bg=self.paleta["fondo"],
@@ -31,6 +32,8 @@ class BarraVoz(tk.Canvas):
         self.Activa = bool(Activa)
         self.AlVelocidad = AlVelocidad
         self.AlIdioma = AlIdioma
+        self.AlInstrucciones = AlInstrucciones
+        self.Instrucciones = bool(Instrucciones)
         self.Abierta = False
         self._Arrastrando = False
         self._XEscala = (100, 400)
@@ -108,6 +111,15 @@ class BarraVoz(tk.Canvas):
                   f"{Idioma} · velocidad {self.Velocidad} · {Estado}",
                   "dato", ColorEstado, "w", Tags=("voz:estado",))
 
+            # Botón «instrucciones»: abre el editor del chat actual.
+            ColorInst = Pal["oro"] if self.Instrucciones else Pal["medio"]
+            BordeInst = Pal["oro"] if self.Instrucciones else Pal["borde"]
+            rect_redondeado(
+                self, Ancho - 202, 6, Ancho - 16, 29, 8,
+                Pal["superficie"], BordeInst, 1, ("voz:instrucciones",))
+            texto(self, Ancho - 192, 17, "instrucciones", "dato",
+                  ColorInst, "w", Tags=("voz:instrucciones",))
+
             if not self.Abierta:
                 return
 
@@ -169,6 +181,12 @@ class BarraVoz(tk.Canvas):
                           lambda E: self.configure(cursor="hand2"))
             self.tag_bind(f"voz:idioma:{Clave}", "<Leave>",
                           lambda E: self.configure(cursor=""))
+        self.tag_bind("voz:instrucciones", "<Button-1>",
+                      self._PulsarInstrucciones)
+        self.tag_bind("voz:instrucciones", "<Enter>",
+                      lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("voz:instrucciones", "<Leave>",
+                      lambda E: self.configure(cursor=""))
 
     # ------------------------------------------------------------------
     # Interacción
@@ -177,6 +195,18 @@ class BarraVoz(tk.Canvas):
         self.Abierta = not self.Abierta
         self.redibujar()
         return "break"
+
+    def _PulsarInstrucciones(self, _Evento=None):
+        if callable(self.AlInstrucciones):
+            self.AlInstrucciones()
+        return "break"
+
+    def marcar_instrucciones(self, Activo):
+        """Pinta el botón encendido si este chat tiene instrucciones."""
+        Activo = bool(Activo)
+        if Activo != self.Instrucciones:
+            self.Instrucciones = Activo
+            self.redibujar()
 
     def _PulsarEscala(self, Evento):
         if not self.Abierta:
