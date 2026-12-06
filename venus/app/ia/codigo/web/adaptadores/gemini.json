@@ -5,5 +5,12 @@
   "enviar": "button[aria-label*=\"Enviar\"], button[aria-label*=\"Send message\"], button[aria-label*=\"Send\"]",
   "detener": "button[aria-label*=\"Detener\"], button[aria-label*=\"Stop\"]",
   "respuesta": ".model-response-text",
+  "subir": "input[type=\"file\"][accept*=\"image\"]",
+  "pasos_subir": [
+    "button[aria-label*=\"Subidas y herramientas\" i], button[aria-label*=\"Uploads and tools\" i]"
+  ],
+  "adjunto_listo": "",
+  "cargando": "mat-spinner[aria-label=\"Cargando imagen\"], mat-spinner[aria-label=\"Loading image\"]",
+  "sin_sesion": "button:has-text(\"Iniciar sesión\"), button:has-text(\"Sign in\")",
   "estable_ms": 1500
 }

@@ -645,6 +645,16 @@ class VentanaMemoriza:
             "venus": SoloP,
         }
 
+    @staticmethod
+    def _PEnWeb():
+        """True si el slot P está configurado en modo Web (sin capturas)."""
+        try:
+            P = next((X for X in CargarTodas() if X.Rol == "P"), None)
+            return bool(P is not None and getattr(P, "Tipo", "") == "web")
+        except Exception:
+            logging.exception("No se pudo leer el tipo de P")
+            return False
+
     def _AlternarControl(self):
         self.ControlEquipo = not self.ControlEquipo
         try:
@@ -1222,6 +1232,14 @@ class VentanaMemoriza:
 
 
     def _AsegurarModo(self):
+        if self.Modo == "venus" and self._PEnWeb():
+            self.Modo = "normal"
+            self.ProfeIngles = False
+            try:
+                self.BaseDatos.GuardarAjuste("modo_ia", self.Modo)
+                self.BaseDatos.GuardarAjuste("modo_profesor_ingles", "0")
+            except Exception:
+                logging.exception("No se pudo guardar el modo de trabajo")
         Permitidos = self._ModosPermitidos()
         if not Permitidos.get(self.Modo, False) and Permitidos.get("normal"):
             self.Modo = "normal"
@@ -1295,6 +1313,15 @@ class VentanaMemoriza:
     def AlternarModo(self, Nuevo=None):
         if Nuevo not in Modos:
             Nuevo = "profesor" if self.Modo == "generacion" else "generacion"
+        if Nuevo == "venus" and self._PEnWeb():
+            messagebox.showwarning(
+                "Modo Venus no disponible",
+                "El modo Venus no se puede usar con P en modo Web "
+                "(las capturas no se pueden enviar sin iniciar sesión).\n\n"
+                "Cambia P a API o IA local, o usa Normal/Profesor.",
+                parent=self.VentanaMemoriza)
+            self._PintarBotonModo()
+            return
         if not self._ModosPermitidos().get(Nuevo, False):
             return
         self.Modo = Nuevo
@@ -2004,6 +2031,7 @@ class VentanaMemoriza:
                             Internet=self.InternetActiva,
                             CapturasIniciales=CapturasIniciales,
                             Ingles=Ingles, NivelIngles=NivelIngles,
+                            HistorialChat=list(self._HistorialIA[-8:]),
                         )
                         Respuesta = Agente.Ejecutar(PreguntaIA)
                         self._UltimoAgente = (Agente.Resumen or

@@ -19,7 +19,8 @@ RAIZ = Path(__file__).resolve().parent
 sys.path.insert(0, str(RAIZ))
 
 from ia.codigo.web.motor_web import (
-    CargarAdaptador, SitioDeUrl, LeerCookiesFirefox, _DominiosDe)
+    CargarAdaptador, SitioDeUrl, LeerCookiesFirefox, _DominiosDe,
+    SubirAdjuntos, ErrorWeb)
 
 
 def main():
@@ -29,6 +30,7 @@ def main():
     Ap.add_argument("--sitio", default="")
     Ap.add_argument("--solo-abrir", action="store_true")
     Ap.add_argument("--timeout", type=int, default=180)
+    Ap.add_argument("--imagen", action="append", default=[])
     Ap.add_argument("--headless", action="store_true")
     Ap.add_argument("--login-espera", type=int, default=120)
     Args = Ap.parse_args()
@@ -96,41 +98,80 @@ def main():
                 return 0
 
             Antes = Pagina.locator(A["respuesta"]).count()
-            Pagina.locator(A["entrada"]).first.fill(Mensaje)
-            if A.get("enviar"):
-                try:
-                    Pagina.locator(A["enviar"]).first.wait_for(state="visible", timeout=10000)
-                    Pagina.locator(A["enviar"]).first.click()
-                except Exception:
-                    print(json.dumps({"error": f"No aparece el botón enviar «{A['enviar']}»."}, ensure_ascii=False))
+            if Args.imagen:
+                if (not (A.get("subir") or "").strip()
+                        and not (A.get("pasos_subir") or [])):
+                    print(json.dumps({
+                        "error": f"El sitio «{Sitio}» no admite imágenes."},
+                        ensure_ascii=False))
                     return 0
-            else:
-                Pagina.locator(A["entrada"]).first.press("Enter")
+                try:
+                    SubirAdjuntos(Pagina, A, Args.imagen)
+                except ErrorWeb as E:
+                    print(json.dumps({"error": str(E)}, ensure_ascii=False))
+                    return 0
+                except Exception as E:
+                    print(json.dumps({
+                        "error": f"No se pudo adjuntar la imagen: {E}"},
+                        ensure_ascii=False))
+                    return 0
+            try:
+                Pagina.locator(A["entrada"]).first.fill(Mensaje)
+                if A.get("enviar"):
+                    try:
+                        Pagina.locator(A["enviar"]).first.wait_for(state="visible", timeout=10000)
+                        Pagina.locator(A["enviar"]).first.click()
+                    except Exception as E:
+                        if "closed" in str(E).lower():
+                            raise
+                        print(json.dumps({"error": f"No aparece el botón enviar «{A['enviar']}»."}, ensure_ascii=False))
+                        return 0
+                else:
+                    Pagina.locator(A["entrada"]).first.press("Enter")
+            except Exception as E:
+                if "closed" in str(E).lower():
+                    print(json.dumps({
+                        "error": "La ventana del navegador se cerró antes de "
+                                 "enviar el mensaje."},
+                        ensure_ascii=False))
+                    return 0
+                raise
 
             Emitido = ""
             Inicio = time.monotonic()
             UltimoCambio = Inicio
             Estable = (int(A.get("estable_ms") or 1500) or 1500) / 1000
-            while True:
-                Nodos = Pagina.locator(A["respuesta"])
-                if Nodos.count() > Antes:
-                    Actual = (Nodos.last.inner_text() or "").strip()
-                    if Actual != Emitido:
-                        Emitido = Actual
-                        UltimoCambio = time.monotonic()
-                Generando = False
-                if A.get("detener"):
-                    try:
-                        Det = Pagina.locator(A["detener"])
-                        Generando = Det.count() > 0 and Det.first.is_visible()
-                    except Exception:
-                        Generando = False
-                if Emitido and not Generando and time.monotonic() - UltimoCambio > Estable:
-                    break
-                if time.monotonic() - Inicio > Args.timeout:
-                    break
-                Pagina.wait_for_timeout(250)
-            print(json.dumps({"texto": Emitido}, ensure_ascii=False))
+            try:
+                while True:
+                    Nodos = Pagina.locator(A["respuesta"])
+                    if Nodos.count() > Antes:
+                        Actual = (Nodos.last.inner_text() or "").strip()
+                        if Actual != Emitido:
+                            Emitido = Actual
+                            UltimoCambio = time.monotonic()
+                    Generando = False
+                    if A.get("detener"):
+                        try:
+                            Det = Pagina.locator(A["detener"])
+                            Generando = Det.count() > 0 and Det.first.is_visible()
+                        except Exception:
+                            Generando = False
+                    if Emitido and not Generando and time.monotonic() - UltimoCambio > Estable:
+                        break
+                    if time.monotonic() - Inicio > Args.timeout:
+                        break
+                    Pagina.wait_for_timeout(250)
+                print(json.dumps({"texto": Emitido}, ensure_ascii=False))
+            except Exception as E:
+                if "closed" in str(E).lower():
+                    print(json.dumps({
+                        "error": "La ventana del navegador se cerró durante la "
+                                 "espera. No la cierres mientras Venus usa la web."},
+                        ensure_ascii=False))
+                else:
+                    print(json.dumps({
+                        "error": f"Error inesperado esperando la respuesta: {E}"},
+                        ensure_ascii=False))
             return 0
         finally:
             try:

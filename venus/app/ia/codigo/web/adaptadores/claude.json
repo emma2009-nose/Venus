@@ -5,5 +5,7 @@
   "enviar": "button[aria-label=\"Send Message\"], button[aria-label=\"Send message\"], button[aria-label=\"Send\"]",
   "detener": "button[aria-label=\"Stop\"], button[aria-label=\"Detener\"]",
   "respuesta": ".font-claude-response",
+  "subir": "input[type=\"file\"]",
+  "adjunto_listo": "",
   "estable_ms": 1500
 }

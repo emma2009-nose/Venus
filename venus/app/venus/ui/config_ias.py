@@ -843,8 +843,7 @@ class VentanaConfigIA:
             self._PintarEstado(IdIA)
 
     def _AbrirNavegador(self, IdIA):
-        """Abre el NAVEGADOR PREDETERMINADO del usuario en la web del slot."""
-        import subprocess
+        """Abre el navegador de Venus: el mismo perfil que usa el modo Web."""
         Url = (self._SitioWebVar[IdIA].get().strip()
                or self._Campos[IdIA]["base"].get().strip())
         if not Url:
@@ -853,19 +852,17 @@ class VentanaConfigIA:
             return
         self._GuardarPerfilActual()
         try:
-            if sys.platform.startswith("win"):
-                os.startfile(Url)  # type: ignore[attr-defined]
-            elif sys.platform == "darwin":
-                subprocess.Popen(["open", Url])
-            else:
-                subprocess.Popen(["xdg-open", Url],
-                                 stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL)
+            from ia.codigo.web.motor_web import (
+                CargarAdaptador, MotorWeb, SitioDeUrl)
+            Proveedor = next((P for P in CargarTodas() if P.Id == IdIA), None)
+            if Proveedor is None:
+                raise RuntimeError(f"No existe el proveedor {IdIA}.")
+            MotorWeb(Proveedor, CargarAdaptador(SitioDeUrl(Url))).AbrirSesion()
             self._Estados[IdIA].config(
-                text="[+] Navegador predeterminado abierto. Inicia sesión ahí.",
+                text="[+] Navegador de Venus abierto. Inicia sesión ahí y ciérralo.",
                 fg=ColorExito)
         except Exception as E:
-            logging.exception("No se pudo abrir el navegador predeterminado")
+            logging.exception("No se pudo abrir el navegador de Venus")
             messagebox.showerror(
                 "Web", f"No se pudo abrir el navegador:\n{E}",
                 parent=self.VentanaConfig)

@@ -47,10 +47,11 @@ class AgenteVenus:
 
     def __init__(self, AlProgreso=None, Confirmar=None, Parar=None, Padre=None,
                  Terminal=False, Internet=True, CapturasIniciales=0,
-                 Ingles=False, NivelIngles=1):
+                 Ingles=False, NivelIngles=1, HistorialChat=None):
         self.Padre = Padre
         self.Terminal = bool(Terminal)
         self.Internet = bool(Internet)
+        self.HistorialChat = list(HistorialChat or [])
         self.Capturas = []
         self.UltimaCaptura = None
         self.CacheValida = False
@@ -274,9 +275,29 @@ class AgenteVenus:
                 f"Acciones: {Acciones}\n"
                 f"Resultado: {(Texto or '').strip()[:400]}")
 
+    def _HistorialChatTexto(self, Turnos=4):
+        """Últimos turnos del chat (tú + Venus) como texto para la IA web."""
+        Mensajes = list(self.HistorialChat)[-(max(1, int(Turnos)) * 2):]
+        Lineas = []
+        for Mensaje in Mensajes:
+            if not isinstance(Mensaje, dict):
+                continue
+            Rol = "TÚ" if Mensaje.get("role") == "user" else "VENUS"
+            Texto = (Mensaje.get("content") or "").strip()
+            if Texto:
+                Lineas.append(
+                    f"{Rol}: " + limites.recortarATokens(Texto, 300, "final"))
+        return "\n".join(Lineas)
+
     def _Bucle(self, Objetivo):
         if self.NodoP is None:
             return "Falta Venus (P) para usar el modo Venus."
+        if self.Terminal:
+            self._Avisar(
+                "Venus · la terminal no se puede usar en el modo Venus; "
+                "cambia a Normal o Profesor.")
+            self.Terminal = False
+        ModoTexto = bool(getattr(self.NodoP, "EsWeb", False))
         Historial = []
         self.Pasos = 0
         self.Acciones = []
@@ -348,14 +369,25 @@ class AgenteVenus:
                            if self.Ingles else "")
             Prefijo = (self.InstruccionesPrompt + ReglaIngles + "\n\n"
                        + ReglaTerminal + "\n" + ReglaInternet)
+            if ModoTexto:
+                Prefijo += ("\n\n[MODO TEXTO] No hay capturas de pantalla. "
+                            "No emitas acciones de ratón ni teclado; responde "
+                            "solo con texto y, si hace falta, navegador.")
             Ventana = limites.turnosHistorial(self.Nivel) * 2
+            if ModoTexto:
+                Estado = ("MODO TEXTO: no se envían capturas de pantalla. "
+                          "Trabaja solo con el OBJETIVO y el HISTORIAL.")
+                HistorialPieza = self._HistorialChatTexto(4) or "(inicio)"
+            else:
+                Estado = (f"CAPTURAS: {len(Capturas)} imagen(es) en orden; la "
+                          f"última es {Captura['ancho']}x{Captura['alto']} "
+                          f"(pantalla real {Captura['pantalla_ancho']}x"
+                          f"{Captura['pantalla_alto']})")
+                HistorialPieza = "\n".join(Historial[-Ventana:]) or "(inicio)"
             Piezas = [
                 ("OBJETIVO", Objetivo, 100),
-                ("ESTADO", (f"CAPTURAS: {len(Capturas)} imagen(es) en orden; la "
-                            f"última es {Captura['ancho']}x{Captura['alto']} "
-                            f"(pantalla real {Captura['pantalla_ancho']}x"
-                            f"{Captura['pantalla_alto']})"), 80),
-                ("HISTORIAL", "\n".join(Historial[-Ventana:]) or "(inicio)", 40),
+                ("ESTADO", Estado, 80),
+                ("HISTORIAL", HistorialPieza, 40),
             ]
             try:
                 Texto = limites.armarCuerpo(Prefijo, Piezas, self.Nivel)
@@ -364,13 +396,15 @@ class AgenteVenus:
                 Texto = limites.armarCuerpo(
                     PROMPT_RESPALDO, Piezas, self.Nivel)
             Contenido = [{"type": "text", "text": Texto}]
-            for Imagen in Capturas:
-                Contenido.append({
-                    "type": "image_url", "image_url": {
-                        "url": "data:image/png;base64," + Imagen["b64"]},
-                })
+            if not ModoTexto:
+                for Imagen in Capturas:
+                    Contenido.append({
+                        "type": "image_url", "image_url": {
+                            "url": "data:image/png;base64," + Imagen["b64"]},
+                    })
             Mensaje = {"role": "user", "content": Contenido}
-            self._Avisar("Venus · mirando la pantalla…")
+            self._Avisar("Venus · pensando (modo texto)…" if ModoTexto
+                         else "Venus · mirando la pantalla…")
             try:
                 Extra = (("[PROMPT DE INGLÉS ACTIVO]\n"
                           + TextoIngles(self.NivelIngles))
