@@ -1,7 +1,0 @@
-MANUAL UNIVERSAL
-Antes de escribir: objetivo, público, nivel, índice. Denso: cada párrafo
-aporta. Sin relleno.
-Fundamentos, procedimiento, ejemplo, errores, cierre. Verifica y etiqueta lo
-dudoso.
-No inventes comandos ni resultados. Declara lo que queda fuera. Si no cabe,
-entrega por partes con estado.

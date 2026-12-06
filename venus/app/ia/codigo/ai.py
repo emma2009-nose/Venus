@@ -57,6 +57,33 @@ class ErrorIAConfiguracion(ErrorIA):
     """
 
 
+def clasificarError(Error):
+    """Clasifica un fallo de la API sin mirar subcadenas del mensaje.
+
+    Devuelve: auth, limite, contexto, sobrecarga, timeout, red u otro.
+    """
+    Codigo = getattr(Error, "status_code", None)
+    Nombre = type(Error).__name__.lower()
+    Texto = str(Error or "").lower()
+    if Codigo in (401, 403) or "authentication" in Nombre or "permission" in Nombre:
+        return "auth"
+    if Codigo == 429 or "ratelimit" in Nombre or "rate limit" in Texto:
+        return "limite"
+    if Codigo in (400, 413, 422) and any(
+            Pista in Texto for Pista in (
+                "context length", "context_length", "maximum context",
+                "too many tokens", "token limit", "prompt is too long")):
+        return "contexto"
+    if Codigo in (500, 502, 503, 504) or "overloaded" in Texto:
+        return "sobrecarga"
+    if "timeout" in Nombre or "timed out" in Texto:
+        return "timeout"
+    if ("connection" in Nombre or "connection error" in Texto
+            or "network" in Texto or "errno" in Texto):
+        return "red"
+    return "otro"
+
+
 class NodoIA:
     """Una de las 4 IAs, con su proveedor y sus 2 prompts."""
 
@@ -117,7 +144,7 @@ class NodoIA:
         return [{"role": "system", "content": P} for P in self.Prompts]
 
     def Completar(self, Mensajes, MaxTokens=None, SistemaExtra=None,
-                  IgnorarPrompts=False, AlFragmento=None):
+                  IgnorarPrompts=False, AlFragmento=None, SinCache=False):
         """Devuelve el texto de la respuesta, pidiendo continuación si se corta.
 
         SistemaExtra se añade después de los prompts de la IA para que una
@@ -135,7 +162,7 @@ class NodoIA:
                      self.Nombre, self.Nivel, self.ModeloActivo, TokensEntrada)
         Inicio = time.perf_counter()
 
-        if self.Nivel == "apiGratis":
+        if self.Nivel == "apiGratis" and not SinCache:
             Clave = self._ClaveCache(Conversacion)
             Guardado = _LeerCache(Clave)
             if Guardado is not None:
@@ -145,11 +172,20 @@ class NodoIA:
                 self._TrazaFin(Inicio, Guardado, "caché")
                 return Guardado
             with _CupoApiGratis:
-                Unido = self._BucleContinuacion(Conversacion, Tokens, AlFragmento)
-            _GuardarCache(Clave, Unido)
+                Unido, Fin = self._BucleContinuacion(
+                    Conversacion, Tokens, AlFragmento)
+            # Solo se cachea una respuesta completa, no un corte.
+            if Fin == "stop":
+                _GuardarCache(Clave, Unido)
             self._TrazaFin(Inicio, Unido)
             return Unido
-        Unido = self._BucleContinuacion(Conversacion, Tokens, AlFragmento)
+        if self.Nivel == "apiGratis":
+            with _CupoApiGratis:
+                Unido, _Fin = self._BucleContinuacion(
+                    Conversacion, Tokens, AlFragmento)
+        else:
+            Unido, _Fin = self._BucleContinuacion(
+                Conversacion, Tokens, AlFragmento)
         self._TrazaFin(Inicio, Unido)
         return Unido
 
@@ -173,7 +209,9 @@ class NodoIA:
 
     def _ClaveCache(self, Conversacion):
         Datos = json.dumps(
-            {"modelo": self.ModeloActivo, "mensajes": Conversacion},
+            {"modelo": self.ModeloActivo,
+             "temperatura": getattr(self.Proveedor, "Temperatura", None),
+             "mensajes": Conversacion},
             ensure_ascii=False, sort_keys=True, default=str)
         return hashlib.sha256(Datos.encode("utf-8")).hexdigest()
 
@@ -189,11 +227,13 @@ class NodoIA:
             Conversacion.append({"role": "assistant", "content": Texto})
             Conversacion.append({"role": "user", "content": Continuacion})
 
-        Unido = "\n\n".join(P for P in Partes if P).strip()
+        # La continuación debe pegarse sin separador: el modelo sigue
+        # exactamente donde se cortó (puede ser a media línea de código).
+        Unido = "".join(P for P in Partes if P).strip()
         if len(Partes) > 1 and Finish in ("length", "max_tokens"):
             Unido += ("\n\n[La respuesta se cortó por el límite del modelo. "
                       "Pide «continúa» para seguir.]")
-        return Unido
+        return Unido, Finish
 
     @staticmethod
     def _TextoRespuesta(Mensaje):
@@ -240,6 +280,9 @@ class NodoIA:
             "max_tokens": Tokens,
             "timeout": self.Timeout,
         }
+        Temperatura = getattr(self.Proveedor, "Temperatura", None)
+        if Temperatura is not None:
+            Opciones["temperature"] = float(Temperatura)
         if Extra:
             Opciones["extra_body"] = Extra
         if AlFragmento is not None:
@@ -257,15 +300,19 @@ class NodoIA:
                 return (self._TextoRespuesta(Eleccion.message),
                         getattr(Eleccion, "finish_reason", None))
             except Exception as E:
+                UltimoError = E
                 logging.warning("Fallo %s | URL=%r | error=%r | causa=%r", self.Nombre, self.Proveedor.BaseUrl, E, E.__cause__)
                 Codigo = getattr(E, "status_code", None)
                 TextoError = str(E).lower()
+                TipoError = clasificarError(E)
                 LimiteSalida = (Codigo == 413 or (
-                    Codigo == 429 and ("output token" in TextoError
-                                       or "max_tokens" in TextoError)))
+                    TipoError == "limite" and ("output token" in TextoError
+                                               or "max_tokens" in TextoError)))
                 if LimiteSalida and Tokens > 1000:
                     Tokens = max(1000, Tokens // 2)
-                    self.MaxTokens = min(self.MaxTokens, Tokens)
+                    continue
+                if TipoError == "contexto" and Intento < MaxReintentos - 1:
+                    Tokens = max(1000, Tokens // 2)
                     continue
                 if (self.ModeloRespaldo and self.ClienteRespaldo
                         and Codigo not in (413,)
@@ -288,18 +335,12 @@ class NodoIA:
                 if Codigo in (400, 422) and Tokens > 4000:
                     Tokens = 4000
                     continue
-                if Codigo == 401 or "401" in str(E):
+                if TipoError == "auth":
                     raise ErrorIAConfiguracion(
                         f"{self.Nombre}: la clave o el modelo fueron rechazados. "
                         "Revisa la configuración de esa IA."
                     ) from E
-                if Codigo == 403 or "403" in str(E):
-                    raise ErrorIAConfiguracion(
-                        f"{self.Nombre}: la API no autoriza este modelo o esta clave."
-                    ) from E
-                if ((Codigo == 429 or "429" in str(E)
-                     or "rate limit" in TextoError
-                     or "overloaded" in TextoError)
+                if (TipoError in ("limite", "sobrecarga")
                         and Intento < MaxReintentos - 1):
                     Espera = self._EsperaRetryAfter(E)
                     if Espera is None:
@@ -309,15 +350,15 @@ class NodoIA:
                                     self.Nombre, Espera)
                     time.sleep(Espera)
                     continue
-                if (Codigo == 503 or "503" in str(E)) and Intento < MaxReintentos - 1:
+                if TipoError == "sobrecarga" and Intento < MaxReintentos - 1:
                     time.sleep(min(60, 3 * (2 ** Intento)))
                     continue
-                if "timeout" in TextoError or "timed out" in TextoError:
+                if TipoError == "timeout":
                     raise ErrorIA(
                         f"{self.Nombre}: no respondió en {self.Timeout} s. "
                         "El modelo local puede estar cargando; reintenta o "
                         "usa la API.") from E
-                if "Connection error" in str(E) or "timed out" in str(E).lower():
+                if TipoError == "red":
                     raise ErrorIA(
                         f"{self.Nombre}: no se pudo conectar. Revisa internet y la URL "
                         "del proveedor."

@@ -5,6 +5,7 @@ import re
 import threading
 import tkinter as tk
 import unicodedata
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox
@@ -13,7 +14,8 @@ from ia.codigo import control as Controlador
 from ia.codigo.flujo import Modos, ErrorConfiguracion, Orquestador
 from ia.codigo.proveedores import (CargarTodas, Completa, EtiquetaPerfilActivo,
                                       TextoFaltantes)
-from ia.codigo.prompt_especial import TextoEspecial, TextoRazonamiento2
+from ia.codigo.prompt_especial import (
+    ExisteEspecial, TextoEspecial, TextoRazonamiento2)
 from ia.codigo.clasificador import EsTecnico
 from ..config import (
     Apagado, BurbujaSistemaFondo, BurbujaUsuarioFondo, BurbujaVenusFondo,
@@ -21,6 +23,7 @@ from ..config import (
     Fondo, FuenteLectura, GuardarManualesAuto, MensajeSinInternet, Oscuro,
     Panel, PipelineVenus, Rosa, RutaManuales, TamanoFuente,
 )
+from ..rag import Extensiones as ExtensionesManual, ExtraerZipManuales
 from ..system import HayInternet
 from ..text import (
     LimpiarDecorado,
@@ -104,6 +107,8 @@ class VentanaMemoriza:
         self.IAactiva = 4
         self.IAsExtra = []
         self._MenuIA = None
+        self._MenuIAClave = None
+        self.GenerarProfesor = False
         self._CapturasIniciales = 0
         self._CapturaAutorizada = False
         self._ManualesAuto = {}
@@ -128,6 +133,7 @@ class VentanaMemoriza:
             return True
 
         self._HistorialIA = []
+        self._RegistroTerminal = []
         self._ColaProgreso = queue.Queue()
         self.EtiquetaProgreso = None
         self.Compositor = None
@@ -150,15 +156,13 @@ class VentanaMemoriza:
         self.PermisoTerminal = (
             Permiso if Permiso in ("lectura", "escritura", "completo")
             else "escritura")
-        self._PermisoAntesDeLectura = (
-            self.PermisoTerminal if self.PermisoTerminal != "lectura"
-            else "escritura")
         self._MenuCanvas = None
         self._PararVenus = threading.Event()
         self._Cancelar = threading.Event()
         self._Solicitud = 0
         self._CapturaAutorizada = False
         self._UltimoAgente = ""
+        self._RegistroTerminal = []
         self._TerminalExplicita = False
         self._RangosMensajes = []
         self._TextoMenu = ""
@@ -276,12 +280,12 @@ class VentanaMemoriza:
             AlExplicar=self._UsarExplicar,
             AlNotas=self._AbrirNotasProfesor,
             MostrarNotas=(self.Modo in ("normal", "profesor")),
-            AlLectura=self._AlternarLectura,
-            MostrarLectura=(self.Modo in ("normal", "profesor")),
-            LecturaActiva=(self.PermisoTerminal == "lectura"),
+            AlProfe=self._AbrirMenuProfe,
+            AlExplicarMenu=self._AbrirMenuExplicar,
+            ModoProfesor=(self.Modo == "profesor"),
             AlGeneracion=self._AlternarGeneracion,
-            MostrarGeneracion=(self.Modo in ("venus", "generacion")),
-            GeneracionActiva=(self.Modo == "generacion"))
+            GeneracionActiva=(self.Modo == "profesor"
+                              and self.GenerarProfesor))
         self.Compositor.pack(side=tk.BOTTOM, fill=tk.X, padx=24, pady=(4, 6))
         self.CampoEntrada = self.Compositor.Campo
         self._ColorEntrada = self.CampoEntrada.cget("fg")
@@ -374,7 +378,7 @@ class VentanaMemoriza:
             self.VentanaPadre.after(60, self._EnfocarEntrada)
         except tk.TclError:
             pass
-        # Arrastrar archivos .txt/.docx a la consola los agrega como manual.
+        # Arrastrar archivos (PDF, Office, texto, .mm, .zip...) a la consola los agrega como manual.
         aceptar_archivos_en_ventana(self.VentanaMemoriza,
                                     self._SoltarArchivosChat)
         return True
@@ -435,28 +439,14 @@ class VentanaMemoriza:
         if self.Modo not in ("normal", "profesor"):
             Filas.append(("control", "No volver a pedir permiso", True,
                           self.ControlEquipo, self._AlternarControl))
-        Filas.append(("terminal", "Terminal " + (
-            "activada" if self.TerminalActiva else "apagada"),
-            True, self.TerminalActiva, self._AlternarTerminal))
-        if self.Modo == "venus":
-            Filas.append(("accion", "Terminal: sin pedir confirmación",
-                          False, True, None))
-        else:
-            Filas.append(("accion", "Terminal: siempre pide confirmación",
-                          False, True, None))
         Filas.append(("atajos", "Atajos de terminal",
                       self.TerminalActiva, False, self._EditarAtajos))
         if self.Modo == "venus":
             Filas.append(("accion", "Capturar pantalla(s)",
                           True, False, self._CapturarSerie))
-        # IA 2 (respaldo) se puede editar desde cualquier modo.
-        Filas.append(("accion", "Configurar IAs adicionales",
-                      True, False, self._ConfigurarRespaldo))
         Filas.append(("sep",))
         Filas.append(("accion", "Historial", True, False,
                       self.MostrarHistorialConversaciones))
-        Filas.append(("accion", "Equipo", True, False, self._AbrirPerfiles))
-        Filas.append(("accion", "Salir", True, False, self._CerrarChat))
         Alto = 12 + sum(9 if F[0] == "sep" else 30 for F in Filas) + 12
         # Debajo de la cabecera y de la línea de agentes (no encima).
         Y = 112
@@ -565,11 +555,50 @@ class VentanaMemoriza:
     def _PareceTareaDeTerminal(Pregunta):
         Texto = (Pregunta or "").lower()
         Claves = (
-            "terminal", "comando", "ejecuta", "corre ", "script", "git ",
-            "pip ", "apt ", "instala", "desinstala", "archivo", "carpeta",
+            "terminal", "comando", "ejecut", "corre ", "script", "git ",
+            "pip ", "apt ", "instal", "desinstala", "archivo", "carpeta",
             "mkdir", "ls ", "cat ", "python ", "descarga", "compila",
+            "crea un proyecto", "nuevo proyecto", "un proyecto en",
+            "borra ", "elimina ", "mueve ", "copia ", "renombra",
+            "encuentra", "donde esta", "dónde está", "donde se guard",
+            "dónde se guard", "comprueba", "verifica", "actualiza",
+            "directorio", "puerto", "lanza ", ".py", ".sh", "/home/", "~/",
         )
         return any(C in Texto for C in Claves)
+
+    # Mensajes cortos que continúan una tarea de terminal ya empezada.
+    _CONTINUAR = ("hazlo", "dale", "adelante", "continúa", "continua",
+                  "sigue", "pruébalo", "pruebalo", "inténtalo", "intentalo",
+                  "otra vez", "de nuevo", "vuelve a", "ok hazlo", "sí hazlo",
+                  "si hazlo", "ejecútalo", "ejecutalo")
+    # Preguntas sobre lo que la terminal hizo (o no hizo).
+    _SEGUIMIENTO = ("mintiendo", "mentira", "mientes", "me engañ", "hiciste",
+                    "ejecutaste", "lo ejecutaste", "qué pasó", "que paso",
+                    "funcionó", "funciono", "salió", "salio", "salida",
+                    "resultado", "falló", "fallo", "de verdad", "en serio")
+
+    def _ContinuaTareaTerminal(self, Pregunta):
+        Texto = (Pregunta or "").lower().strip()
+        return (bool(self._RegistroTerminal) and len(Texto.split()) <= 6
+                and any(C in Texto for C in self._CONTINUAR))
+
+    def _PareceSeguimientoTerminal(self, Pregunta):
+        Texto = (Pregunta or "").lower()
+        return (bool(self._RegistroTerminal)
+                and any(C in Texto for C in self._SEGUIMIENTO))
+
+    def _ContextoTerminal(self):
+        """Resumen de la charla y de los comandos recientes para el agente."""
+        Partes = []
+        for Mensaje in (self._HistorialIA or [])[-6:]:
+            Quien = "Usuario" if Mensaje.get("role") == "user" else "Venus"
+            Texto = " ".join(str(Mensaje.get("content", "")).split())
+            if Texto:
+                Partes.append(f"{Quien}: {Texto[:400]}")
+        if self._RegistroTerminal:
+            Partes.append("Comandos que ya se ejecutaron:\n"
+                          + "\n".join(self._RegistroTerminal[-8:]))
+        return "\n".join(Partes)
 
     @staticmethod
     def _PareceTareaVisual(Pregunta):
@@ -688,28 +717,11 @@ class VentanaMemoriza:
         """Permisos de la terminal en Normal y Profesor."""
         if Nivel not in ("lectura", "escritura", "completo"):
             Nivel = "escritura"
-        if Nivel != "lectura":
-            self._PermisoAntesDeLectura = Nivel
         self.PermisoTerminal = Nivel
         try:
             self.BaseDatos.GuardarAjuste("permiso_terminal", Nivel)
         except Exception:
             logging.exception("No se pudo guardar el permiso de terminal")
-        Compositor = getattr(self, "Compositor", None)
-        try:
-            if Compositor is not None and Compositor.winfo_exists():
-                Compositor.lectura(self.Modo in ("normal", "profesor"),
-                                   Nivel == "lectura")
-        except tk.TclError:
-            pass
-
-    def _AlternarLectura(self):
-        """Botón «lectura»: activa o quita el modo solo lectura de la terminal."""
-        if self.PermisoTerminal == "lectura":
-            self._ElegirPermiso(
-                getattr(self, "_PermisoAntesDeLectura", "escritura"))
-        else:
-            self._ElegirPermiso("lectura")
 
     def _ElegirNivelIA(self, Nivel):
         if Nivel not in ("alto", "medio", "bajo"):
@@ -810,8 +822,8 @@ class VentanaMemoriza:
                           False, lambda I=Id: self._ConfigurarExtra(I)))
         Ancho = 330
         try:
-            X = self.Compositor.winfo_x() + (
-                696 if self.Modo in ("normal", "profesor") else 660)
+            X = self.Compositor.winfo_x() + self.Compositor.posicion(
+                "respaldo", 660)
             Y = (self.Compositor.winfo_y() + 64
                  - self._AltoMenuIA(Filas) - 2)
         except tk.TclError:
@@ -827,21 +839,19 @@ class VentanaMemoriza:
             ("terminal · " + ("activada" if self.TerminalActiva else "apagada"),
              self.TerminalActiva, self._AlternarTerminal),
         ]
-        Ancho = 292
-        # En Normal y Profesor solo se ofrece la terminal, con su nivel de
-        # permisos; Control (pantalla) queda para Venus y Generación.
-        if self.Modo in ("normal", "profesor"):
-            Filas.append(None)
-            for Clave, Etiqueta in (
-                    ("lectura", "Sólo lectura"),
-                    ("escritura", "Escritura en el espacio de trabajo"),
-                    ("completo", "Acceso completo")):
-                Filas.append((Etiqueta, self.PermisoTerminal == Clave,
-                              lambda C=Clave: self._ElegirPermiso(C)))
-            Ancho = 330
-        else:
+        # Control (pantalla) solo en Venus y Generación; el nivel de permisos
+        # de la terminal está en todos los modos.
+        if self.Modo not in ("normal", "profesor"):
             Filas.append(("Control · pedir permiso de pantalla",
                           self._CapturaAutorizada, self._PedirControl))
+        Filas.append(None)
+        for Clave, Etiqueta in (
+                ("lectura", "Sólo lectura"),
+                ("escritura", "Escritura en el espacio de trabajo"),
+                ("completo", "Acceso completo")):
+            Filas.append((Etiqueta, self.PermisoTerminal == Clave,
+                          lambda C=Clave: self._ElegirPermiso(C)))
+        Ancho = 330
         Alto = self._AltoMenuIA(Filas)
         try:
             if XRaiz is None:
@@ -857,6 +867,38 @@ class VentanaMemoriza:
     @staticmethod
     def _AltoMenuIA(Filas):
         return 12 + sum(9 if F is None else 32 for F in Filas) + 12
+
+    def _AbrirMenuBoton(self, Clave, Filas, Ancho):
+        """Menú desplegable de un botón de la barra, justo encima de él.
+        Pulsar otra vez el mismo botón lo cierra; pulsar otro lo cambia."""
+        if (self._MenuIA is not None and self._MenuIA.winfo_exists()
+                and self._MenuIAClave == Clave):
+            self._CerrarMenuIA()
+            return
+        Alto = self._AltoMenuIA(Filas)
+        try:
+            X = self.Compositor.winfo_x() + self.Compositor.posicion(Clave)
+            Y = self.Compositor.winfo_y() + 78 - Alto - 6
+        except tk.TclError:
+            X, Y = 100, 400
+        self._MostrarMenuIA(Filas, Ancho, X, Y)
+        self._MenuIAClave = Clave
+
+    def _AbrirMenuExplicar(self):
+        """«explicar ▾» (todos los modos)."""
+        self._AbrirMenuBoton("explicar", [
+            ("explicar1", False, self._UsarExplicar1),
+            ("explicar2", False, self._UsarExplicar2),
+        ], 170)
+
+    def _AbrirMenuProfe(self):
+        """«profe ▾» (solo Profesor)."""
+        self._AbrirMenuBoton("profe", [
+            ("crear clase", False,
+             lambda: self._UsarPromptProfesor("crear_clase", "crear clase")),
+            ("iniciar clase", False,
+             lambda: self._UsarPromptProfesor("iniciar_clase", "iniciar clase")),
+        ], 190)
 
     def _MostrarMenuIA(self, Filas, Ancho, X, Y):
         """Menú canvas compartido por el chip IA y el selector de IA."""
@@ -933,6 +975,7 @@ class VentanaMemoriza:
             except tk.TclError:
                 pass
             self._MenuIA = None
+        self._MenuIAClave = None
 
     def _AlternarRazonamiento(self):
         self.MostrarRazonamiento = not self.MostrarRazonamiento
@@ -991,7 +1034,7 @@ class VentanaMemoriza:
     def _UsarResumir(self, Texto=None):
         self._UsarBotonPrompt("resumir", Texto=Texto)
 
-    def _UsarExplicar(self, Texto=None):
+    def _UsarExplicar(self, Texto=None, Visible="explicar"):
         Ultimo = (str(Texto).strip() if Texto else "") or self._UltimoMensajeIA()
         if not Ultimo:
             messagebox.showinfo(
@@ -1009,11 +1052,32 @@ class VentanaMemoriza:
                          "Antes de responder, compara internamente tu explicación "
                          "y tu razonamiento con esta guía; corrige lo que no cumpla. "
                          "No muestres la comparación.")
-        self._UsarBotonPrompt(Funcion, Visible="explicar", Extra=Extra,
+        self._UsarBotonPrompt(Funcion, Visible=Visible, Extra=Extra,
                               Texto=Ultimo)
 
+    def _UsarExplicar1(self):
+        """Igual que el «explicar» de siempre."""
+        self._UsarExplicar(Visible="explicar1")
+
+    def _UsarExplicar2(self):
+        self._UsarPromptProfesor("explicar2", "explicar2")
+
+    def _UsarPromptProfesor(self, Nombre, Visible):
+        """Opciones de los menús de Profesor: como resumir/explicar, escriben
+        `Visible` en el chat y a la IA le llega el prompt ia/prompts/<Nombre>.txt
+        aplicado al último mensaje de la IA."""
+        if not ExisteEspecial(Nombre):
+            messagebox.showwarning(
+                "Venus", f"Falta el prompt «{Nombre}.txt» en ia/prompts/.",
+                parent=self.VentanaMemoriza)
+            return
+        self._UsarBotonPrompt(Nombre, Visible=Visible)
+
     def _AlternarGeneracion(self):
-        self.AlternarModo("venus" if self.Modo == "generacion" else "generacion")
+        """Botón «generar» (solo Profesor): interruptor que no cambia de modo;
+        con él marcado los mensajes pasan por el pipeline de generación."""
+        self.GenerarProfesor = not self.GenerarProfesor
+        self._PintarBotonModo()
 
     def _AbrirNotasProfesor(self):
         from .notas_profesor import VentanaNotasProfesor
@@ -1172,14 +1236,11 @@ class VentanaMemoriza:
         Compositor = getattr(self, "Compositor", None)
         try:
             if Compositor is not None and Compositor.winfo_exists():
-                Compositor.lectura(
-                    self.Modo in ("normal", "profesor"),
-                    self.PermisoTerminal == "lectura")
+                Compositor.profesor(self.Modo == "profesor")
                 Compositor.notas_visible(
                     self.Modo in ("normal", "profesor"))
                 Compositor.generacion(
-                    self.Modo in ("venus", "generacion"),
-                    self.Modo == "generacion")
+                    self.Modo == "profesor" and self.GenerarProfesor)
         except tk.TclError:
             pass
         Cabecera = getattr(self, "CabeceraConsola", None)
@@ -1799,10 +1860,22 @@ class VentanaMemoriza:
                        + self._UltimoAgente
                        + "\n\n[PREGUNTA DEL USUARIO]\n" + Pregunta)
             Visible = Pregunta
+        if (TextoIA is None and self.Modo in ("normal", "profesor")
+                and self._PareceSeguimientoTerminal(Pregunta)
+                and not self._PareceTareaDeTerminal(Pregunta)):
+            TextoIA = ("[ACTIVIDAD RECIENTE DE LA TERMINAL]\n"
+                       + "\n".join(self._RegistroTerminal[-8:])
+                       + "\n\n[PREGUNTA DEL USUARIO]\n" + Pregunta
+                       + "\n\nResponde con base en esos comandos y su "
+                       "salida; no afirmes nada que no esté ahí.")
+            Visible = Pregunta
         PreguntaUsuario = Visible or Pregunta
         PreguntaIA = TextoIA or Pregunta
         Especial = TextoIA is not None
-        EsTerminal = (not Especial and self._PareceTareaDeTerminal(PreguntaIA))
+        EsTerminal = (not Especial and (
+            self._PareceTareaDeTerminal(PreguntaIA)
+            or (self.Modo in ("normal", "profesor")
+                and self._ContinuaTareaTerminal(PreguntaIA))))
         EsVisual = (not Especial and self._PareceTareaVisual(PreguntaIA))
         UsarTerminal = (not Especial and self.TerminalActiva and EsTerminal
                         and (self.Modo in ("normal", "profesor")
@@ -1849,6 +1922,7 @@ class VentanaMemoriza:
         self._IniciarProgreso()
 
         Modo = self.Modo
+        GenerarProf = (Modo == "profesor" and self.GenerarProfesor)
         CapturasIniciales = self._CapturasIniciales
         self._CapturasIniciales = 0
         self._PararVenus.clear()
@@ -1901,7 +1975,10 @@ class VentanaMemoriza:
                             SoloPeligrosos=Modo in ("normal", "profesor"),
                             Permisos=self.PermisoTerminal,
                         )
-                        Respuesta = AgenteT.Ejecutar(PreguntaIA)
+                        Respuesta = AgenteT.Ejecutar(
+                            PreguntaIA, Contexto=self._ContextoTerminal())
+                        self._RegistroTerminal.extend(AgenteT.Registro)
+                        del self._RegistroTerminal[:-20]
                         self._UltimoAgente = (
                             f"Objetivo: {PreguntaIA}\nTerminal: "
                             + (Respuesta or "")[:400])
@@ -1929,6 +2006,8 @@ class VentanaMemoriza:
                     else:
                         ModoOrq = (("venus" if PipelineVenus else "normal")
                                    if Modo == "venus" else Modo)
+                        if GenerarProf:
+                            ModoOrq = "generacion"
                         OrquestadorObj = Orquestador(
                             ModoOrq, Historial=Historial,
                             AlProgreso=self._Progreso, Ingles=Ingles,
@@ -2515,7 +2594,11 @@ class VentanaMemoriza:
                     Ventana.destroy, Variante="secundario")
 
     def _SoltarArchivosChat(self, Rutas):
-        """Agrega como manuales los archivos arrastrados a la consola."""
+        """Agrega como manuales los archivos arrastrados o elegidos con el +.
+
+        Acepta PDF, texto/datos, Office/LibreOffice, EPUB, .mm y .zip (del zip
+        se extraen solo los archivos compatibles).
+        """
         if str(self.BotonEnviar["state"]) == "disabled":
             messagebox.showinfo(
                 "Agregar manual", "Espera a que Venus termine de responder.",
@@ -2526,21 +2609,40 @@ class VentanaMemoriza:
         DestinoBase = Path(RutaManuales)
         for Ruta in Rutas:
             Origen = Path(Ruta)
+            Sufijo = Origen.suffix.lower()
             if (not Origen.is_file()
-                    or Origen.suffix.lower() not in (".txt", ".docx")):
+                    or (Sufijo != ".zip" and Sufijo not in ExtensionesManual)):
                 Rechazados.append(Origen.name)
-                continue
-            Destino = DestinoBase / Origen.name
-            if Destino.exists() and not messagebox.askyesno(
-                    "Archivo existente",
-                    f"Ya existe '{Origen.name}' en la carpeta de manuales.\n"
-                    "¿Quieres reemplazarlo?",
-                    parent=self.VentanaMemoriza):
                 continue
             try:
                 DestinoBase.mkdir(parents=True, exist_ok=True)
+                if Sufijo == ".zip":
+                    Carpeta = DestinoBase / Origen.stem
+                    if Carpeta.exists() and not messagebox.askyesno(
+                            "Carpeta existente",
+                            f"Ya existe la carpeta '{Origen.stem}' en manuales.\n"
+                            "¿Quieres sobrescribir los archivos que coincidan?",
+                            parent=self.VentanaMemoriza):
+                        continue
+                    Nuevos, _Omitidos = ExtraerZipManuales(Origen, Carpeta)
+                    if Nuevos:
+                        Agregados.append(f"{Origen.name} ({len(Nuevos)} archivos)")
+                    else:
+                        Rechazados.append(Origen.name)
+                    continue
+                Destino = DestinoBase / Origen.name
+                if Destino.exists() and not messagebox.askyesno(
+                        "Archivo existente",
+                        f"Ya existe '{Origen.name}' en la carpeta de manuales.\n"
+                        "¿Quieres reemplazarlo?",
+                        parent=self.VentanaMemoriza):
+                    continue
                 Destino.write_bytes(Origen.read_bytes())
                 Agregados.append(Origen.name)
+            except zipfile.BadZipFile:
+                messagebox.showerror(
+                    "Error", f"'{Origen.name}' no es un .zip válido.",
+                    parent=self.VentanaMemoriza)
             except Exception as E:
                 logging.exception("No se pudo agregar el manual %s", Origen)
                 messagebox.showerror(
@@ -2554,7 +2656,9 @@ class VentanaMemoriza:
         elif Rechazados:
             self.AgregarTexto(
                 "Sistema",
-                "Solo se aceptan archivos .txt y .docx como manuales.")
+                "Formato no compatible. Se aceptan PDF, TXT, MD, CSV, JSON, HTML, "
+                "DOCX, XLSX, PPTX, ODT, EPUB, MM y ZIP (el zip debe traer al "
+                "menos uno de esos tipos).")
         Modulo = getattr(self.VentanaPadre, "ModuloManuales", None)
         if Modulo is not None and getattr(Modulo, "VentanaManuales", None):
             try:
@@ -2564,40 +2668,35 @@ class VentanaMemoriza:
                     "No se pudo refrescar la lista de manuales")
 
     def AgregarManual(self):
-        Ruta = filedialog.askopenfilename(
-            filetypes=[("Texto o Word", "*.txt *.docx")],
+        Rutas = filedialog.askopenfilenames(
+            filetypes=[
+                ("Manuales y paquetes",
+                 "*.pdf *.txt *.md *.csv *.json *.html *.htm *.docx *.xlsx "
+                 "*.pptx *.odt *.epub *.mm *.zip"),
+                ("PDF", "*.pdf"),
+                ("Texto y datos", "*.txt *.md *.csv *.json *.html *.htm"),
+                ("Office y LibreOffice", "*.docx *.xlsx *.pptx *.odt"),
+                ("Libros y mapas mentales", "*.epub *.mm"),
+                ("ZIP", "*.zip"),
+            ],
             title="Agregar manual",
         )
-        if not Ruta:
+        if not Rutas:
             return
+        if isinstance(Rutas, str):
+            Rutas = self.VentanaMemoriza.tk.splitlist(Rutas)
         if str(self.BotonEnviar["state"]) == "disabled":
             messagebox.showinfo("Agregar manual", "Espera a que Venus termine de responder.",
                                 parent=self.VentanaMemoriza)
             return
-
-        RutaOrigen = Path(Ruta)
-        CarpetaDestino = Path(RutaManuales)
-        RutaDestino = CarpetaDestino / RutaOrigen.name
+        Nombres = ", ".join(Path(R).name for R in Rutas[:3])
+        if len(Rutas) > 3:
+            Nombres += f" y {len(Rutas) - 3} más"
         if not messagebox.askyesno(
             "Agregar manual",
-            f"'{RutaOrigen.name}' se guardará como MANUAL: Venus buscará en "
+            f"'{Nombres}' se guardará como MANUAL: Venus buscará en "
             "sus fragmentos cuando sean relevantes.\n\n¿Continuar?",
             parent=self.VentanaMemoriza,
         ):
             return
-        if RutaDestino.exists() and not messagebox.askyesno(
-            "Archivo existente",
-            f"Ya existe '{RutaOrigen.name}' en la carpeta de manuales.\n¿Quieres reemplazarlo?",
-            parent=self.VentanaMemoriza,
-        ):
-            return
-        try:
-            CarpetaDestino.mkdir(parents=True, exist_ok=True)
-            RutaDestino.write_bytes(RutaOrigen.read_bytes())
-        except Exception as E:
-            logging.exception("No se pudo agregar el manual %s", RutaOrigen)
-            messagebox.showerror("Error", f"No se pudo agregar el manual:\n\n{E}",
-                                 parent=self.VentanaMemoriza)
-            return
-        self.AgregarTexto("Sistema", f"Se agregó '{RutaOrigen.name}' como manual. "
-                                     "Venus buscará en él cuando sea relevante para tu pregunta.")
+        self._SoltarArchivosChat(Rutas)

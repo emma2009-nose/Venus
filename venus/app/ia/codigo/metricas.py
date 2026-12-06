@@ -38,7 +38,6 @@ def evaluarReglas(Rol, Paso, Salida):
         Reglas["veredicto"] = any(C in Texto for C in
                                   ("CONFIRMADO", "FALSO POSITIVO", "VEREDICTOS"))
         Reglas["filtrada"] = "VERSI" in Texto.upper()
-        Reglas["noReescribe"] = "VERSIÓN FILTRADA" not in Texto or True
     elif Rol == "P":
         Reglas["sustancia"] = len(Texto) >= 80
         Reglas["sinMeta"] = not Texto.lower().startswith(
@@ -65,6 +64,14 @@ def registrar(Rol, Paso, Nivel, TextoPrompt, Salida, Milisegundos):
         Ruta = rutaMetricas()
         with _Cerrojo:
             Ruta.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                if Ruta.exists() and Ruta.stat().st_size > 5_000_000:
+                    Rotada = Ruta.with_name(Ruta.name + ".1")
+                    if Rotada.exists():
+                        Rotada.unlink()
+                    Ruta.replace(Rotada)
+            except OSError:
+                pass
             with Ruta.open("a", encoding="utf-8") as Archivo:
                 Archivo.write(json.dumps(Linea, ensure_ascii=False) + "\n")
     except Exception:

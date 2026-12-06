@@ -9,3 +9,8 @@ venus.log
 .venv-compilar/
 build/
 dist/
+*.bak-*
+prompts.bak-*/
+
+# Dependencias Node (dsh)
+node_modules/

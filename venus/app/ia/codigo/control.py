@@ -725,6 +725,19 @@ _DANINOS = re.compile(
     r"Stop-Process|\btaskkill\b)",
     re.IGNORECASE)
 
+_RIESGO = re.compile(
+    r"(\bfind\b[^|;&]*\s-(delete|exec|execdir|ok|okdir)\b|"
+    r"\b(python3?|perl|ruby|node|bash|sh|zsh)\b[^|;&]*\s-(c|e)\b"
+    r"[^\n]*(rmtree|shutil|os\.remove|os\.unlink|unlink|rmdir|"
+    r"system\(|subprocess|child_process|fs\.rm)|"
+    r"\bcp\b[^|;&]*\s/dev/null\b|"
+    r"\bgit\s+(checkout|restore|stash\s+drop)\b|"
+    r"\bsed\b[^|;&]*\s-i|\btee\b|\bmv\b|\bchmod\b|\bchown\b|"
+    r"\bln\s+-sf\b|\bdocker\s+(rm|rmi)\b|"
+    r"\bdocker\s+system\s+prune\b|"
+    r"\b(kill|pkill|killall|xkill)\b|\bcrontab\s+-r\b)",
+    re.IGNORECASE)
+
 _TEXTO_SEGURO = re.compile(r"^[A-Za-z0-9 ]+$")
 
 _RED = re.compile(
@@ -807,9 +820,54 @@ def _MatarProceso(Proceso):
 NIVELES_PERMISO = ("lectura", "escritura", "completo")
 
 
+def RutasProtegidas():
+    """Rutas que nunca se tocan aunque estén dentro de la carpeta personal."""
+    Base = Path.home()
+    Nombres = (
+        ".ssh", ".gnupg", ".aws", ".config", ".venus", ".mozilla", ".kube",
+        ".docker", ".local/share/keyrings", ".bashrc", ".profile", ".zshrc",
+        ".bash_history", ".zsh_history", ".gitconfig", ".netrc",
+    )
+    return [Base / N for N in Nombres]
+
+
+RUTAS_SENSIBLES = (
+    ".ssh", ".gnupg", ".aws", ".config", ".venus", ".mozilla",
+    ".kube", ".docker", ".bashrc", ".profile", ".zshrc", ".netrc",
+    ".bash_history", ".zsh_history",
+)
+
+
+def TocaRutaProtegida(Comando):
+    """True si el texto del comando menciona una ruta sensible."""
+    return any(N in (Comando or "") for N in RUTAS_SENSIBLES)
+
+
+def EsRutaProtegida(Ruta):
+    try:
+        Destino = Path(Ruta).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return True
+    for Protegida in RutasProtegidas():
+        try:
+            P = Protegida.resolve()
+        except (OSError, RuntimeError):
+            continue
+        if Destino == P or P in Destino.parents:
+            return True
+    return False
+
+
 def EspacioTrabajo():
-    """Carpeta de trabajo de la terminal (hoy, la carpeta personal)."""
-    return Path.home()
+    """Carpeta dedicada de trabajo de la terminal."""
+    Definida = os.environ.get("VENUS_ESPACIO_TRABAJO", "").strip()
+    Base = (Path(os.path.expanduser(Definida)).resolve() if Definida
+            else (Path.home() / "Venus" / "trabajo"))
+    try:
+        Base.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return Base
 
 
 # Comandos que solo leen. Los valores son funciones que validan los
@@ -824,6 +882,10 @@ def _git_lectura(A):
         return False
     Sub, Resto = A[0], A[1:]
     if any(X.startswith("--output") or X in ("-o",) for X in Resto):
+        return False
+    if Sub == "grep" and any(
+            X.startswith(("-O", "--open-files-in-pager", "--ext-diff",
+                          "--textconv", "-c", "--config")) for X in Resto):
         return False
     if Sub in ("status", "log", "diff", "show", "ls-files", "rev-parse",
                "blame", "shortlog", "describe", "grep", "ls-tree",
@@ -881,6 +943,19 @@ def _uniq_lectura(A):
     return len([X for X in A if not X.startswith("-")]) <= 1
 
 
+def _sort_lectura(A):
+    return not any(
+        X.startswith("-o") or X.startswith("--output")
+        or X.startswith("--compress-program")
+        or X in ("-T", "--temporary-directory", "--batch-size")
+        for X in A)
+
+
+def _tail_lectura(A):
+    return not any(X in ("-f", "-F", "--follow", "--follow=name",
+                         "--follow=descriptor") for X in A)
+
+
 def _solo_sin_args(A):
     return not A
 
@@ -894,10 +969,245 @@ def _version(A):
                            for X in A)
 
 
+def _nmap_lectura(A):
+    for X in A:
+        XL = X.lower()
+        if XL.startswith("-o") or XL.startswith("--output"):
+            return False
+        if XL.startswith("--script"):
+            return False
+    return True
+
+
+def _curl_lectura(A):
+    Cortos = {"-o", "-O", "-T", "-d", "-F", "-c", "-D", "-J", "-K"}
+    Largos = {"--output", "--remote-name", "--upload-file", "--cookie-jar",
+              "--dump-header", "--output-dir", "--create-dirs", "--etag-save",
+              "--trace", "--trace-ascii", "--stderr", "--form", "--form-string",
+              "--data", "--data-raw", "--data-binary", "--data-urlencode",
+              "--json", "--remote-header-name", "--remote-name-all",
+              "--libcurl", "--hsts", "--alt-svc", "--config", "--mail-from",
+              "--mail-rcpt", "--mail-auth", "--ftp-create-dirs",
+              "--sftp-create-dirs"}
+    for I, X in enumerate(A):
+        XL = X.lower()
+        if X in Cortos or XL in Largos:
+            return False
+        if XL.startswith(("--data-", "--trace-", "--output=", "--upload-file=")):
+            return False
+        if X in ("-X", "--request") and I + 1 < len(A):
+            if A[I + 1].upper() not in ("GET", "HEAD", "OPTIONS"):
+                return False
+        if X.startswith("-X") and len(X) > 2:
+            if X[2:].upper() not in ("GET", "HEAD", "OPTIONS"):
+                return False
+        if re.match(r"^-[A-Za-z]*[oO]", X):
+            return False
+        if X.startswith(("http://", "https://")) and "?" in X:
+            return False
+        if XL.startswith("--request=") and XL.split("=", 1)[1].upper() not in (
+                "GET", "HEAD", "OPTIONS"):
+            return False
+    return True
+
+
+def _nc_lectura(A):
+    if "-z" not in A:
+        return False
+    return not any(X in ("-e", "-c", "-l", "-L", "--exec", "--sh-exec")
+                   for X in A)
+
+
+def _openssl_lectura(A):
+    if not A:
+        return False
+    Sub = A[0].lower()
+    if Sub not in ("s_client", "x509", "ciphers", "verify", "crl", "version",
+                   "list", "rsa", "ec", "pkey", "dsa"):
+        return False
+    Malos = ("-out", "-keyout", "-writerand", "-keylogfile", "-new",
+             "-genkey", "-sign", "-passout", "-export", "-aes", "-des")
+    return not any(X in Malos for X in A)
+
+
+def _tcpdump_lectura(A):
+    for X in A:
+        if X in ("-w", "-W", "-G", "-z", "-Z"):
+            return False
+        if X.startswith("-w") and len(X) > 2:
+            return False
+    return True
+
+
+def _tshark_lectura(A):
+    return not any(X in ("-w", "-W", "-b", "--export-objects") for X in A)
+
+
+def _awk_lectura(A):
+    for X in A:
+        if X in ("-f", "--file", "-i", "--include", "-o", "--output",
+                 "-l", "--load"):
+            return False
+        if ">" in X or "|" in X or "system(" in X or "system (" in X:
+            return False
+        if "@load" in X or "@include" in X:
+            return False
+    return True
+
+
+def _docker_lectura(A):
+    if not A:
+        return False
+    Sub = A[0].lower()
+    if Sub in ("ps", "images", "inspect", "logs", "stats", "version", "info",
+               "top", "port", "diff", "history", "search", "events"):
+        return True
+    if Sub == "system":
+        return len(A) > 1 and A[1].lower() in ("df", "info", "events")
+    if Sub in ("network", "volume", "image", "container", "compose"):
+        if len(A) < 2:
+            return False
+        Sub2 = A[1].lower()
+        if Sub == "compose":
+            return Sub2 in ("ps", "logs", "config", "top", "images")
+        return Sub2 in ("ls", "list", "inspect", "ps", "logs", "df")
+    return False
+
+
+def _kubectl_lectura(A):
+    if not A:
+        return False
+    Sub = A[0].lower()
+    if Sub in ("get", "describe", "logs", "top", "explain", "api-resources",
+               "api-versions", "version", "cluster-info"):
+        return True
+    if Sub == "auth":
+        return len(A) > 1 and A[1].lower() == "can-i"
+    if Sub == "config":
+        return len(A) > 1 and A[1].lower() in (
+            "view", "current-context", "get-contexts")
+    return False
+
+
+def _nmcli_lectura(A):
+    if not A:
+        return False
+    Sub = A[0].lower()
+    if Sub == "device":
+        return len(A) > 1 and A[1].lower() in ("status", "show")
+    if Sub == "connection":
+        return len(A) > 1 and A[1].lower() in ("show", "monitor")
+    if Sub == "general":
+        return len(A) > 1 and A[1].lower() == "status"
+    if Sub == "radio":
+        return len(A) > 1 and A[1].lower() in ("wifi", "wwan", "all")
+    return False
+
+
+def _nft_lectura(A):
+    Malos = {"add", "delete", "flush", "insert", "replace", "create",
+             "destroy", "reset"}
+    return (bool(A) and "list" in [X.lower() for X in A]
+            and not any(X.lower() in Malos for X in A))
+
+
+def _iptables_lectura(A):
+    if any(X in ("-A", "-I", "-D", "-F", "-P", "-N", "-X", "-R",
+                 "--append", "--insert", "--delete", "--flush", "--policy",
+                 "--new-chain", "--delete-chain", "--replace") for X in A):
+        return False
+    return any(X in ("-L", "-S", "--list", "--list-rules") for X in A)
+
+
+def _auditctl_lectura(A):
+    return bool(A) and A[0] in ("-l", "--list", "-s", "--status")
+
+
+def _crontab_lectura(A):
+    return A == ["-l"] or (len(A) == 3 and A[0] == "-u" and A[2] == "-l")
+
+
+def _loginctl_lectura(A):
+    if not A:
+        return False
+    return A[0].lower() in (
+        "list-sessions", "session-status", "show-session", "list-users",
+        "user-status", "show-user", "list-seats", "seat-status", "show-seat")
+
+
+def _sysctl_lectura(A):
+    Malos = ("-w", "--write", "-p", "--load", "--system")
+    return not any(X in Malos or X.startswith("--write=") for X in A)
+
+
+def _smartctl_lectura(A):
+    Malos = ("-t", "-s", "-o", "-S", "-X", "--test", "--smart", "--set",
+             "--abort", "--offlineauto", "--saveauto")
+    return not any(X in Malos for X in A)
+
+
+def _dmidecode_lectura(A):
+    return not any(X == "--dump-bin" or X.startswith("--dump-bin=")
+                   for X in A)
+
+
+def _sed_lectura(A):
+    """Solo sed -n que imprime; nunca -i, -f ni comandos w/W/e."""
+    if not any(X in ("-n", "--quiet", "--silent") for X in A):
+        return False
+    if any(X in ("-i", "--in-place", "-f", "--file")
+           or X.startswith("--in-place=") for X in A):
+        return False
+    Scripts, Visto, I = [], False, 0
+    while I < len(A):
+        X = A[I]
+        if X in ("-n", "--quiet", "--silent", "-E", "-r",
+                 "--regexp-extended"):
+            I += 1
+            continue
+        if X in ("-e", "--expression"):
+            if I + 1 >= len(A):
+                return False
+            Scripts.append(A[I + 1])
+            Visto = True
+            I += 2
+            continue
+        if X.startswith("-"):
+            return False
+        if not Visto:
+            Scripts.append(X)
+            Visto = True
+        I += 1
+    if not Scripts:
+        return False
+    for S in Scripts:
+        if not re.search(r"p\s*$", S) or re.search(r"[;{}]", S):
+            return False
+        if re.search(r"[wWe]\s", S):
+            return False
+    return True
+
+
+def _iw_lectura(A):
+    if not A or A[0].lower() not in ("dev", "phy", "reg", "list", "info"):
+        return False
+    Malos = {"set", "add", "del", "delete", "interface", "connect",
+             "disconnect", "join", "leave", "switch", "start", "stop"}
+    return not any(X.lower() in Malos for X in A)
+
+
+def _iwconfig_lectura(A):
+    return len(A) <= 1
+
+
+def _rfkill_lectura(A):
+    return A[:1] == ["list"]
+
+
 _LECTURA = {
-    "ls": None, "cat": None, "head": None, "tail": _sin("-f", "-F"),
+    "ls": None, "cat": None, "head": None, "tail": _tail_lectura,
     "grep": None, "egrep": None, "fgrep": None, "zgrep": None,
-    "rg": _sin("--pre", "--pre-glob"), "wc": None, "sort": _sin("-o", "--output"),
+    "rg": _sin("--pre", "--pre-glob"), "wc": None, "sort": _sort_lectura,
     "uniq": _uniq_lectura, "cut": None, "tr": None, "nl": None, "tac": None,
     "rev": None, "fold": None, "column": None, "strings": None,
     "od": None, "hexdump": None, "diff": None, "cmp": None, "jq": None,
@@ -912,7 +1222,7 @@ _LECTURA = {
     "basename": None, "dirname": None, "md5sum": None, "sha1sum": None,
     "sha256sum": None, "sha512sum": None, "locale": None,
     "printenv": None, "env": _solo_sin_args, "true": None, "cd": None,
-    "man": None, "timedatectl": lambda A: not A or A[0] in ("status", "show"),
+    "timedatectl": lambda A: not A or A[0] in ("status", "show"),
     "find": _sin("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint",
                  "-fprint0", "-fprintf", "-fls"),
     "git": _git_lectura, "systemctl": _systemctl_lectura,
@@ -925,6 +1235,26 @@ _LECTURA = {
     "ufw": lambda A: A[:1] == ["status"],
     "command": _command_lectura,
     "python3": _version, "python": _version, "node": _version,
+    # Auditoría de red y sistemas (solo lectura).
+    "nmap": _nmap_lectura, "dig": None, "host": None, "nslookup": None,
+    "whois": None, "ping": None, "traceroute": None, "tracepath": None,
+    "nc": _nc_lectura, "ncat": _nc_lectura, "openssl": _openssl_lectura,
+    "curl": _curl_lectura, "tcpdump": _tcpdump_lectura,
+    "tshark": _tshark_lectura, "awk": _awk_lectura,
+    # Auditoría de logs, sesiones, permisos y dispositivos.
+    "auditctl": _auditctl_lectura, "ausearch": None, "aureport": None,
+    "last": None, "lastb": None, "lastlog": None, "w": None, "who": None,
+    "users": None, "ac": None, "sa": None, "loginctl": _loginctl_lectura,
+    "getcap": None, "getfacl": None, "lsattr": None, "sysctl": _sysctl_lectura,
+    "modinfo": None, "dmidecode": _dmidecode_lectura,
+    "smartctl": _smartctl_lectura, "sed": _sed_lectura,
+    "crontab": _crontab_lectura,
+    # Auditoría de firewall, contenedores y redes inalámbricas.
+    "nft": _nft_lectura, "iptables": _iptables_lectura,
+    "iptables-save": None, "docker": _docker_lectura,
+    "podman": _docker_lectura, "kubectl": _kubectl_lectura,
+    "nmcli": _nmcli_lectura, "iw": _iw_lectura, "iwconfig": _iwconfig_lectura,
+    "rfkill": _rfkill_lectura,
 }
 
 _LECTURA_PS = {
@@ -983,11 +1313,16 @@ def _segmentos(Comando):
     return [Seg for Seg in Segmentos if Seg] or None
 
 
-def EsComandoLectura(Comando):
+def EsComandoLectura(Comando, _Profundidad=0):
     """True si el comando solo lee: no escribe, no borra, no instala y no
-    ejecuta otra cosa. Todo lo que no se pueda demostrar se rechaza."""
+    ejecuta otra cosa. Todo lo que no se pueda demostrar se rechaza.
+
+    pkexec se permite solo si el comando interno también es de lectura.
+    """
     Comando = _ExpandirAtajos(Comando)
     if not Comando or "$(" in Comando or "${" in Comando:
+        return False
+    if TocaRutaProtegida(Comando):
         return False
     if os.name == "nt":
         if re.search(r"[>`&]|\$\(|<", Comando):
@@ -1013,6 +1348,26 @@ def EsComandoLectura(Comando):
         if not Seg:
             return False
         Nombre, Args = Seg[0], Seg[1:]
+        if Nombre == "pkexec":
+            if _Profundidad >= 2:
+                return False
+            Opciones = list(Args)
+            while Opciones and Opciones[0].startswith("-"):
+                Opt = Opciones.pop(0)
+                if Opt == "--":
+                    break
+                if Opt == "--user" and Opciones:
+                    Opciones.pop(0)
+                elif Opt.startswith("--user=") or Opt == "--disable-internal-agent":
+                    continue
+                else:
+                    return False
+            if not Opciones:
+                return False
+            import shlex
+            if not EsComandoLectura(shlex.join(Opciones), _Profundidad + 1):
+                return False
+            continue
         if "/" in Nombre or Nombre not in _LECTURA:
             return False
         Valida = _LECTURA[Nombre]
@@ -1046,6 +1401,8 @@ def FueraDelEspacio(Comando, Espacio=None):
         Texto = str(Destino)
         if any(Texto == L or Texto.startswith(L + "/") for L in _RUTAS_LIBRES):
             continue
+        if EsRutaProtegida(Destino):
+            return True
         if Destino == Espacio or Espacio in Destino.parents:
             continue
         return True
@@ -1056,7 +1413,8 @@ def EsComandoDanino(Comando):
     """True si el comando puede borrar, apagar o romper algo."""
     Comando = _ExpandirAtajos(Comando)
     return bool(_PELIGROSOS.search(Comando or "")
-                or _DANINOS.search(Comando or ""))
+                or _DANINOS.search(Comando or "")
+                or _RIESGO.search(Comando or ""))
 
 
 def EjecutarTerminal(Comando, Autorizado=False):
@@ -1076,7 +1434,7 @@ def EjecutarTerminal(Comando, Autorizado=False):
         return f"ERROR: {Error}"
     Opciones = dict(
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        cwd=str(Path.home()), shell=Shell)
+        cwd=str(EspacioTrabajo()), shell=Shell)
     if os.name == "nt":
         Opciones["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
@@ -1114,7 +1472,7 @@ def EjecutarTerminal(Comando, Autorizado=False):
 _UltimaPos = None
 
 
-def EjecutarAccion(Accion, Captura):
+def EjecutarAccion(Accion, Captura, Autorizado=False):
     Tipo = str(Accion.get("tipo", "")).lower()
     Ancho = Captura.get("pantalla_ancho") or Captura.get("ancho") or 1
     Alto = Captura.get("pantalla_alto") or Captura.get("alto") or 1
@@ -1149,7 +1507,8 @@ def EjecutarAccion(Accion, Captura):
             Dispositivo.Obtener().Tecla(Accion.get("tecla", "enter"))
             return f"OK: tecla {Accion.get('tecla')}"
         if Tipo == "terminal":
-            return "TERMINAL:\n" + EjecutarTerminal(Accion.get("comando", ""))
+            return "TERMINAL:\n" + EjecutarTerminal(
+                Accion.get("comando", ""), Autorizado=Autorizado)
         if Tipo == "esperar":
             time.sleep(float(Accion.get("segundos", 1)))
             return "OK: espera"

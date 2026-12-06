@@ -22,15 +22,50 @@ LineaClasificacion = re.compile(
 )
 
 
+_CercaCodigo = re.compile(r"^\s*(```+|~~~+)")
+_CodigoEnLinea = re.compile(r"(`[^`\n]*`)")
+
+
+def _LimpiarProsa(Linea):
+    """Quita decorado Markdown de una línea que no es código."""
+    Linea = re.sub(r"^\s{0,3}#{1,6}\s*", "", Linea)
+    Linea = re.sub(r"^\s*>\s?", "", Linea)
+    Linea = re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"\1", Linea)
+    Linea = re.sub(r"~~(?=\S)(.+?)(?<=\S)~~", r"\1", Linea)
+
+    def _Enfasis(M):
+        Contenido = M.group(1)
+        # No tocar identificadores tipo __init__, __name__ o __main__.
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", Contenido):
+            return M.group(0)
+        return Contenido
+
+    return re.sub(r"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)", _Enfasis, Linea)
+
+
 def LimpiarDecorado(Texto):
-    """Quita decorado Markdown que el usuario no quiere ver."""
+    """Quita decorado Markdown sin tocar bloques ni fragmentos de código."""
     if not Texto:
         return Texto
-    Texto = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", Texto)
-    Texto = re.sub(r"(?m)^\s*>\s?", "", Texto)
-    Texto = Texto.replace("**", "").replace("__", "").replace("~~", "")
-    Texto = re.sub(r"`([^`\n]+)`", r"\1", Texto)
-    return re.sub(r"\n{3,}", "\n\n", Texto).strip()
+    Salida = []
+    EnCodigo = False
+    for Linea in Texto.splitlines():
+        if _CercaCodigo.match(Linea):
+            EnCodigo = not EnCodigo
+            Salida.append(Linea)
+            continue
+        if EnCodigo:
+            Salida.append(Linea)
+            continue
+        # Proteger `código en línea` mientras se limpia la prosa.
+        Partes = _CodigoEnLinea.split(Linea)
+        for Indice in range(0, len(Partes), 2):
+            Partes[Indice] = _LimpiarProsa(Partes[Indice])
+        for Indice in range(1, len(Partes), 2):
+            # Quitar solo las comillas; el contenido no se toca.
+            Partes[Indice] = Partes[Indice][1:-1]
+        Salida.append("".join(Partes))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(Salida)).strip()
 
 
 def LimpiarEtiquetas(Texto):
@@ -67,6 +102,11 @@ def LeerTextoArchivo(Ruta):
     if Sufijo == ".docx":
         Doc = Document(Ruta)
         return "\n".join(P.text for P in Doc.paragraphs)
+    if Sufijo in (".md", ".csv", ".json"):
+        return Ruta.read_text(encoding="utf-8", errors="replace")
+    if Sufijo == ".mm":
+        from .rag import TextoMm
+        return TextoMm(Ruta)
     raise ValueError("Formato no soportado.")
 
 

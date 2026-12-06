@@ -9,5 +9,6 @@ Todo lo que se puede tocar de la IA vive aquí:
   - prompts/archivo/       prompts antiguos, solo de referencia
 
 Las APIs, los modelos y los prompts de cada IA viven en ~/.venus/ias/.
-La app no trae ningún prompt escrito ni ninguna API precargada.
+La app incluye una biblioteca de prompts en ia/prompts/ y algunos contratos
+de respaldo incrustados en el código (agente de terminal, pasos del flujo).
 """

@@ -1,7 +1,8 @@
 from pathlib import Path
 
 _RUTA = Path(__file__).resolve().parent.parent / "prompts"
-_VALIDOS = {"resumir", "explicar", "random"}
+_VALIDOS = {"resumir", "explicar", "random", "explicar2",
+            "crear_clase", "iniciar_clase"}
 
 
 def TextoRazonamiento2():
@@ -10,6 +11,11 @@ def TextoRazonamiento2():
         return (_RUTA / "razonamiento2.txt").read_text(encoding="utf-8").strip()
     except OSError:
         return ""
+
+
+def ExisteEspecial(Nombre):
+    """True si existe el prompt <Nombre>.txt en ia/prompts/."""
+    return Nombre in _VALIDOS and (_RUTA / f"{Nombre}.txt").is_file()
 
 
 def TextoEspecial(Nombre, Texto):

@@ -275,13 +275,12 @@ class CompositorConsola(tk.Canvas):
     def __init__(self, Master, AlEnviar=None, AlAdjuntar=None, AlDetener=None,
                  AlTerminal=None, Terminal=False, AlNivelIA=None, NivelIA="medio",
                  AlInternet=None, Internet=True, AlNotas=None, MostrarNotas=False,
-                 AlGeneracion=None, MostrarGeneracion=False,
-                 GeneracionActiva=False, AlRespaldo=None,
+                 AlGeneracion=None, GeneracionActiva=False, AlRespaldo=None,
                  RespaldoActivo=False, RespaldoDisponible=False,
                  AlResumir=None, AlExplicar=None,
                  AlRazonamiento=None, RazonamientoActivo=False,
                  EtiquetaIA=None, AlMenuIA=None,
-                 AlLectura=None, MostrarLectura=False, LecturaActiva=False):
+                 AlProfe=None, AlExplicarMenu=None, ModoProfesor=False):
         self.paleta = tokens.Paleta()
         Fondo = self.paleta["fondo"]
         super().__init__(Master, height=128, bg=Fondo, highlightthickness=0, bd=0)
@@ -297,16 +296,18 @@ class CompositorConsola(tk.Canvas):
         self.AlNotas = AlNotas
         self.MostrarNotas = bool(MostrarNotas)
         self.AlGeneracion = AlGeneracion
-        self.MostrarGeneracion = bool(MostrarGeneracion)
         self.GeneracionActiva = bool(GeneracionActiva)
         self.AlRespaldo = AlRespaldo
         self.RespaldoActivo = bool(RespaldoActivo)
         self.RespaldoDisponible = bool(RespaldoDisponible)
         self.AlResumir = AlResumir
         self.AlExplicar = AlExplicar
-        self.AlLectura = AlLectura
-        self.MostrarLectura = bool(MostrarLectura)
-        self.LecturaActiva = bool(LecturaActiva)
+        # Modo Profesor: «profe» abre un menú y «generar» sustituye al antiguo
+        # botón «lectura». «explicar» abre un menú en todos los modos.
+        self.AlProfe = AlProfe
+        self.AlExplicarMenu = AlExplicarMenu
+        self.ModoProfesor = bool(ModoProfesor)
+        self._Pos = {}
         self.AlRazonamiento = AlRazonamiento
         self.RazonamientoActivo = bool(RazonamientoActivo)
         self.EtiquetaIA = EtiquetaIA
@@ -334,9 +335,9 @@ class CompositorConsola(tk.Canvas):
         self.tag_bind("comp:razonamiento", "<Button-1>", self._Razonamiento)
         self.tag_bind("comp:resumir", "<Button-1>", self._Resumir)
         self.tag_bind("comp:explicar", "<Button-1>", self._Explicar)
-        self.tag_bind("comp:lectura", "<Button-1>", self._Lectura)
-        self.tag_bind("comp:lectura", "<Enter>", lambda E: self.configure(cursor="hand2"))
-        self.tag_bind("comp:lectura", "<Leave>", lambda E: self.configure(cursor=""))
+        self.tag_bind("comp:profe", "<Button-1>", self._Profe)
+        self.tag_bind("comp:profe", "<Enter>", lambda E: self.configure(cursor="hand2"))
+        self.tag_bind("comp:profe", "<Leave>", lambda E: self.configure(cursor=""))
         for Nivel in ("alto", "medio", "bajo"):
             self.tag_bind(f"comp:nivel:{Nivel}", "<Button-1>",
                           lambda E, N=Nivel: self._Nivel(N))
@@ -441,27 +442,33 @@ class CompositorConsola(tk.Canvas):
         return "break"
 
     def _Explicar(self, _Evento=None):
-        if callable(self.AlExplicar):
+        # «explicar» es un menú (explicar1 / explicar2) en todos los modos.
+        if callable(self.AlExplicarMenu):
+            self.AlExplicarMenu()
+        elif callable(self.AlExplicar):
             self.AlExplicar()
         return "break"
 
-    def _Lectura(self, _Evento=None):
-        if callable(self.AlLectura):
-            self.AlLectura()
+    def _Profe(self, _Evento=None):
+        if callable(self.AlProfe):
+            self.AlProfe()
         return "break"
 
-    def lectura(self, Mostrar, Activa):
-        self.MostrarLectura = bool(Mostrar)
-        self.LecturaActiva = bool(Activa)
+    def profesor(self, Activo):
+        self.ModoProfesor = bool(Activo)
         self.redibujar()
+
+    def posicion(self, Boton, Defecto=0):
+        """X (en el lienzo) donde empieza el botón dibujado; sirve para
+        colocar los menús desplegables justo encima de su botón."""
+        return self._Pos.get(Boton, (Defecto, Defecto))[0]
 
     def _Generacion(self, _Evento=None):
         if callable(self.AlGeneracion):
             self.AlGeneracion()
         return "break"
 
-    def generacion(self, Mostrar, Activa):
-        self.MostrarGeneracion = bool(Mostrar)
+    def generacion(self, Activa):
         self.GeneracionActiva = bool(Activa)
         self.redibujar()
 
@@ -593,34 +600,57 @@ class CompositorConsola(tk.Canvas):
         self.create_text(
             326, 89, anchor="w", text="internet", fill=ColorInternet,
             font=tokens.Fuente("dato"), tags=("comp", "comp:internet"))
-        if self.MostrarGeneracion:
+        # Botones de la derecha: (x inicial, x final) de cada uno según el modo.
+        # Normal tiene «cuaderno» al principio; Venus no, y su fila empieza
+        # 120 px más a la izquierda. Profesor tiene su propia fila.
+        if self.ModoProfesor:
+            Cajas = {
+                "generar": (540, 606), "notas": (610, 684),
+                "profe": (688, 752), "respaldo": (756, 840),
+                "resumir": (844, 910), "explicar": (914, 994),
+            }
+        else:
+            D = 0 if self.MostrarNotas else 120
+            Cajas = {
+                "notas": (540, 650), "respaldo": (660 - D, 780 - D),
+                "resumir": (786 - D, 852 - D), "explicar": (860 - D, 940 - D),
+            }
+        self._Pos = Cajas
+        if self.ModoProfesor:
+            X0, X1 = Cajas["generar"]
             rect_redondeado(
-                self, 540, 78, 650, 100, 11,
+                self, X0, 78, X1, 100, 11,
                 Pal["oro"] if self.GeneracionActiva else Pal["superficie"],
                 Pal["oro"] if self.GeneracionActiva else Pal["borde"], 1,
                 ("comp", "comp:generacion"))
             self.create_text(
-                595, 89, text="generación",
+                (X0 + X1) / 2, 89,
+                text="generar",
                 fill=Pal["oscuro"] if self.GeneracionActiva else Pal["medio"],
                 font=tokens.Fuente("dato"),
                 tags=("comp", "comp:generacion"))
+        if self.MostrarNotas:
+            X0, X1 = Cajas["notas"]
+            rect_redondeado(
+                self, X0, 78, X1, 100, 11,
+                Pal["superficie"], Pal["borde"], 1,
+                ("comp", "comp:notas"))
+            self.create_text(
+                (X0 + X1) / 2, 89, text="cuaderno", fill=Pal["medio"],
+                font=tokens.Fuente("dato"), tags=("comp", "comp:notas"))
+        if self.ModoProfesor:
+            X0, X1 = Cajas["profe"]
+            rect_redondeado(
+                self, X0, 78, X1, 100, 11,
+                Pal["superficie"], Pal["borde"], 1,
+                ("comp", "comp:profe"))
+            self.create_text(
+                (X0 + X1) / 2, 89, text="profe ▾", fill=Pal["medio"],
+                font=tokens.Fuente("dato"), tags=("comp", "comp:profe"))
         ColorResp = (Pal["oro"] if self.RespaldoActivo
                      else (Pal["medio"] if self.RespaldoDisponible
                            else Pal["bajo"]))
-        # Con el botón "lectura" (Normal y Profesor) la fila se compacta.
-        if self.MostrarLectura:
-            XResp, FinResp, XRes, XExp = 696, 786, 792, 864
-            rect_redondeado(
-                self, 540, 78, 606, 100, 11,
-                Pal["oro"] if self.LecturaActiva else Pal["superficie"],
-                Pal["oro"] if self.LecturaActiva else Pal["borde"], 1,
-                ("comp", "comp:lectura"))
-            self.create_text(
-                573, 89, text="lectura",
-                fill=Pal["oscuro"] if self.LecturaActiva else Pal["medio"],
-                font=tokens.Fuente("dato"), tags=("comp", "comp:lectura"))
-        else:
-            XResp, FinResp, XRes, XExp = 660, 780, 786, 860
+        XResp, FinResp = Cajas["respaldo"]
         rect_redondeado(
             self, XResp, 78, FinResp, 100, 11,
             Pal["oro"] if self.RespaldoActivo else Pal["superficie"],
@@ -635,25 +665,19 @@ class CompositorConsola(tk.Canvas):
             (XResp + FinResp) / 2, 89, text=EtiquetaResp,
             fill=Pal["oscuro"] if self.RespaldoActivo else ColorResp,
             font=tokens.Fuente("dato"), tags=("comp", "comp:respaldo"))
-        for Nombre, Inicio, Fin in (
-                ("resumir", XRes, XRes + 66), ("explicar", XExp, XExp + 70)):
+        for Nombre in ("resumir", "explicar"):
+            Inicio, Fin = Cajas[Nombre]
+            Etiqueta = Nombre
+            if Nombre == "explicar":
+                Etiqueta += " ▾"
             rect_redondeado(
                 self, Inicio, 78, Fin, 100, 11,
                 Pal["superficie"], Pal["borde"], 1,
                 ("comp", f"comp:{Nombre}"))
             self.create_text(
-                (Inicio + Fin) / 2, 89, text=Nombre,
+                (Inicio + Fin) / 2, 89, text=Etiqueta,
                 fill=Pal["medio"],
                 font=tokens.Fuente("dato"), tags=("comp", f"comp:{Nombre}"))
-        if self.MostrarNotas:
-            XNotas, FinNotas = (612, 690) if self.MostrarLectura else (540, 650)
-            rect_redondeado(
-                self, XNotas, 78, FinNotas, 100, 11,
-                Pal["superficie"], Pal["borde"], 1,
-                ("comp", "comp:notas"))
-            self.create_text(
-                (XNotas + FinNotas) / 2, 89, text="cuaderno", fill=Pal["medio"],
-                font=tokens.Fuente("dato"), tags=("comp", "comp:notas"))
         self.coords(self._Ventana, 18, 16)
         self.itemconfigure(self._Ventana, width=max(120, Ancho - 138), height=54)
         self.tag_raise(self._Ventana)

@@ -18,11 +18,13 @@ tiene prompts propios. Para copiarla a las carpetas de ~/.venus/ias/ existe
 Así el usuario puede editar sus prompts en la ventana de IAs sin perder el
 origen, y la app nunca pisa lo que él haya escrito (salvo Sobrescribir=True).
 """
+import re
+import unicodedata
 from pathlib import Path
 
 Ruta = Path(__file__).resolve().parent.parent / "prompts"
 
-Modos = ("normal", "profesor", "generacion", "venus")
+Modos = ("normal", "profesor", "generacion", "generar", "venus")
 
 # Nombre del archivo de cada modo (el pipeline usa "generacion").
 ArchivosModo = {
@@ -37,19 +39,25 @@ Familias = ("universal", "red", "blue")
 # Palabras que deciden la familia de un manual (el router es código, no prompt).
 _Senales = {
     "red": (
-        "pentest", "pentesting", "red team", "redteam", "explot", "exploit",
-        "metasploit", "nmap", "sqlmap", "hydra", "burp", "ffuf", "gobuster",
-        "hashcat", "john", "responder", "pivoting", "pivoteo", "post-explot",
-        "reconocimiento", "recon", "shell", "payload", "cracking", "wifi",
-        "wpa", "evil twin", "kerberoast", "bloodhound", "mimikatz",
+        "pentest", "pentesting", "red team", "redteam", "explotacion",
+        "explotar", "exploit", "metasploit", "nmap", "sqlmap", "hydra",
+        "burp", "ffuf", "gobuster", "hashcat", "responder", "pivoting",
+        "pivoteo", "post-explotacion", "reconocimiento", "payload",
+        "cracking", "evil twin", "kerberoast", "bloodhound", "mimikatz",
     ),
     "blue": (
-        "blue team", "blueteam", "defensa", "detec", "siem", "soc", "edr",
-        "xdr", "wazuh", "suricata", "zeek", "snort", "sysmon", "velociraptor",
-        "dfir", "forense", "threat hunting", "hardening", "incidente",
-        "mitre", "att&ck", "ioc", "cti", "osquery", "auditd", "fail2ban",
+        "blue team", "blueteam", "defensa", "deteccion", "siem", "wazuh",
+        "suricata", "zeek", "snort", "sysmon", "velociraptor", "dfir",
+        "forense", "threat hunting", "hardening", "incidente", "mitre",
+        "att&ck", "osquery", "auditd", "fail2ban",
     ),
 }
+
+
+def _Normalizar(Texto):
+    Texto = unicodedata.normalize("NFKD", Texto or "")
+    Texto = "".join(C for C in Texto if not unicodedata.combining(C))
+    return Texto.lower()
 
 
 def Leer(*Partes):
@@ -93,11 +101,40 @@ def PromptHerramienta(Nombre, Variante="completa"):
     return _leerVariante("herramientas", Nombre, Variante)
 
 
+def PromptCodigo(Variante="completa"):
+    """Contrato de generación/validación de código (mini, corta o completa)."""
+    return _leerVariante("herramientas", "EscribirCodigo", Variante)
+
+
+def PromptAgenteTerminal(Variante="completa"):
+    """Contrato del agente que ejecuta comandos en la terminal."""
+    return _leerVariante("herramientas", "agente_terminal", Variante)
+
+
+def PromptPermisoTerminal(Permiso, Variante="completa"):
+    """Capa de permisos de la terminal: lectura, escritura o completo."""
+    Nombre = {
+        "lectura": "terminal_lectura",
+        "escritura": "terminal_escritura",
+        "completo": "terminal_completo",
+    }.get(str(Permiso or "").lower())
+    if not Nombre:
+        return ""
+    return _leerVariante("herramientas", Nombre, Variante)
+
+
 def FamiliaPorSenales(Texto):
-    """Familia por palabras clave; None si el texto no da señales."""
-    T = " " + (Texto or "").lower() + " "
-    Puntos = {Familia: sum(1 for P in Palabras if P in T)
-              for Familia, Palabras in _Senales.items()}
+    """Familia por palabras clave completas; None si no hay señales.
+
+    Se compara por palabra/frase completa para no confundir «efectiva» con
+    «cti» ni «pedro» con «edr».
+    """
+    T = _Normalizar(Texto)
+    Puntos = {}
+    for Familia, Palabras in _Senales.items():
+        Puntos[Familia] = sum(
+            1 for P in Palabras
+            if re.search(rf"(?<!\w){re.escape(P)}(?!\w)", T))
     if Puntos["red"] == Puntos["blue"] == 0:
         return None
     if Puntos["red"] == Puntos["blue"]:
@@ -158,19 +195,24 @@ def Sistema(Rol, Modo=None, Familia=None, Variante="completa"):
     return Capa(Rol, Modo, Familia, ConRol=True, Variante=Variante)
 
 
-def EsPromptBiblioteca(Texto, Rol=None):
-    """True si el prompt instalado es exactamente uno de la biblioteca.
+def _Huella(Texto):
+    """Normaliza espacios para comparar prompts sin ruido de formato."""
+    return " ".join((Texto or "").split())
 
-    Se compara el contenido para no confundir un prompt editado por el
-    usuario con el de fábrica: si lo editó, manda el suyo.
+
+def EsPromptBiblioteca(Texto, Rol=None):
+    """True si el prompt instalado es una copia de fábrica.
+
+    Se comparan también versiones con solo cambios de espacios/saltos de
+    línea; un prompt realmente editado por el usuario se respeta.
     """
-    Texto = (Texto or "").strip()
+    Texto = _Huella(Texto)
     if not Texto:
         return False
     Candidatos = (Rol,) if Rol else ("P", "R1", "R2", "C")
     for Clave in Candidatos:
         for Variante in ("completa", "corta"):
-            if Texto == PromptRol(Clave, Variante).strip():
+            if Texto == _Huella(PromptRol(Clave, Variante)):
                 return True
     return False
 

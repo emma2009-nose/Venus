@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from venus import config
 from venus import rag
 
-from . import biblioteca, documento_web, limites, metricas
+from . import biblioteca, clasificador, documento_web, limites, metricas
 from .ai import ErrorIAConfiguracion, NodoIA
 from .proveedores import (
     Anotar, CargarTodas, Completa, ContextoCuadernos, TextoFaltantes,
@@ -104,6 +104,7 @@ class Orquestador:
         self._Niveles = {}
         self.Cambios = []
         self.Familia = "universal"
+        self.EsCodigo = False
         self.Resumen = ""
         self.ResumenDesde = 0
 
@@ -131,8 +132,15 @@ class Orquestador:
         if not Texto:
             return ""
         self.Cambios = []
+        AnteriorCodigo = getattr(self, "EsCodigo", False)
+        self.EsCodigo = (clasificador.EsCodigo(Texto)
+                         or (AnteriorCodigo
+                             and clasificador.EsSeguimientoCodigo(Texto)))
         self._Verificar()
-        self.Familia = self._ElegirFamilia(Texto)
+        if self.EsCodigo and biblioteca.FamiliaPorSenales(Texto) is None:
+            self.Familia = None
+        else:
+            self.Familia = self._ElegirFamilia(Texto)
         self._AsegurarResumen()
         self._Avisar("Preparando el contexto…")
         Contexto = self._Contexto(Texto)
@@ -281,21 +289,29 @@ class Orquestador:
     def _Contexto(self, Texto):
         """Piezas de contexto para P, ya priorizadas: (título, texto, prioridad)."""
         Partes = []
+        NivelP = self._NivelDe("P")
+        TopeContexto = min(
+            MaxContexto, max(1200, limites.presupuestoDe(NivelP) * 2))
+        Seguridad = biblioteca.FamiliaPorSenales(Texto) is not None
 
-        try:
-            Recogido = rag.ContextoPara(Texto)
-            if Recogido:
-                Partes.append(("CONTEXTO RECUPERADO DE LOS MANUALES",
-                               _Recortar(Recogido, MaxContexto), 30))
-        except Exception:
-            logging.exception("No se pudo consultar los manuales")
+        # En una petición de código sin señales de seguridad, el manual de
+        # red/blue sobra y desplaza al código.
+        if not (self.EsCodigo and not Seguridad):
+            try:
+                Recogido = rag.ContextoPara(Texto)
+                if Recogido:
+                    Partes.append(("CONTEXTO RECUPERADO DE LOS MANUALES",
+                                   _Recortar(Recogido, TopeContexto), 30))
+            except Exception:
+                logging.exception("No se pudo consultar los manuales")
 
+        # El documento web solo se descarga si la petición ACTUAL trae la URL.
         try:
-            Mensajes = self.Historial + [{"role": "user", "content": Texto}]
-            Documento = documento_web.DocumentoParaHistorial(Mensajes)
-            if Documento:
-                Partes.append(("DOCUMENTO DE REFERENCIA",
-                               _Recortar(Documento, MaxContexto), 25))
+            if documento_web.ExtraerUrl(Texto):
+                Documento = documento_web.DocumentoParaPrompt(Texto)
+                if Documento:
+                    Partes.append(("DOCUMENTO DE REFERENCIA",
+                                   _Recortar(Documento, TopeContexto), 25))
         except Exception:
             logging.exception("No se pudo descargar el documento de la URL")
 
@@ -305,13 +321,22 @@ class Orquestador:
         if self.Historial:
             Nivel = self._NivelDe("P")
             Ventana = limites.turnosHistorial(Nivel) * 2
-            Lineas = []
-            for Mensaje in self.Historial[-Ventana:]:
+            Lineas, Total = [], 0
+            # Se conserva lo MÁS RECIENTE: se recorre del final al principio.
+            for Mensaje in reversed(self.Historial[-Ventana:]):
                 Quien = "User" if Mensaje.get("role") == "user" else "Venus"
-                Lineas.append(f"{Quien}: {Mensaje.get('content', '')}")
+                Linea = f"{Quien}: {Mensaje.get('content', '')}"
+                if Total + len(Linea) > 4000:
+                    if not Lineas:
+                        Linea = limites.recortarATokens(Linea, 1000, "final")
+                    else:
+                        break
+                Lineas.append(Linea)
+                Total += len(Linea)
+            Lineas.reverse()
             if Lineas:
                 Partes.append(("HISTORIAL RECIENTE",
-                               _Recortar("\n\n".join(Lineas), 4000), 40))
+                               "\n\n".join(Lineas), 40))
         return Partes
 
     # ---------------------------------------------------------------- cuerpo
@@ -367,6 +392,15 @@ class Orquestador:
                                         Variante=Variante)
                 if Texto:
                     Partes.append(Texto)
+                if (getattr(self, "EsCodigo", False) and Rol == "P"
+                        and self.Modo in ("normal", "profesor", "venus",
+                                          "generacion", "generar")):
+                    VarCodigo = ("mini" if Nivel == "local8"
+                                 else ("completa" if Variante == "completa"
+                                       else "corta"))
+                    Codigo = biblioteca.PromptCodigo(VarCodigo)
+                    if Codigo:
+                        Partes.append(Codigo)
         except Exception:
             logging.exception("No se pudo cargar la biblioteca de prompts")
         if self.PromptIngles and Rol == "P":

@@ -14,7 +14,8 @@ from .dialogs import PedirTextoDialogo
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, texto
 
-Extensiones = (".txt", ".docx")
+Extensiones = (".txt", ".md", ".csv", ".json", ".html", ".htm", ".docx", ".xlsx",
+               ".pptx", ".odt", ".epub", ".pdf", ".mm")
 
 
 class VentanaManuales:
@@ -325,7 +326,7 @@ class VentanaManuales:
 
     def AgregarManual(self):
         Ruta = filedialog.askopenfilename(
-            filetypes=[("Texto o Word", "*.txt *.docx")],
+            filetypes=[("Manuales", "*.pdf *.txt *.md *.csv *.json *.html *.htm *.docx *.xlsx *.pptx *.odt *.epub *.mm")],
             title="Selecciona el manual que quieres agregar",
             parent=self.VentanaManuales)
         if not Ruta:
@@ -355,7 +356,8 @@ class VentanaManuales:
                 "Venus es una IA y puede contener errores.\n\n"
                 "Este manual fue generado por IA y no pasó por revisión humana.",
                 parent=self.VentanaManuales)
-        if RutaPath.suffix.lower() == ".docx":
+        if RutaPath.suffix.lower() in (".docx", ".xlsx", ".pptx", ".odt", ".epub",
+                                   ".pdf", ".html", ".htm"):
             try:
                 AbrirConSistema(RutaPath)
             except Exception as E:
@@ -436,5 +438,5 @@ class VentanaManuales:
                 parent=self.VentanaManuales)
         elif Rechazados:
             messagebox.showinfo(
-                "Manuales", "Solo se aceptan archivos .txt y .docx.",
+                "Manuales", "Formato no compatible. Se aceptan PDF, TXT, MD, CSV, JSON, HTML, DOCX, XLSX, PPTX, ODT, EPUB y MM.",
                 parent=self.VentanaManuales)

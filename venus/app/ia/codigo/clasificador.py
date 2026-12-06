@@ -59,6 +59,93 @@ def _Normalizar(Texto):
     return Texto.lower()
 
 
+_LENGUAJES_CODIGO = {
+    "python": 4, "py": 3, "c++": 4, "cpp": 4, "c#": 4, "csharp": 4,
+    "java": 3, "javascript": 4, "js": 3, "typescript": 4, "ts": 2,
+    "rust": 4, "golang": 4, "go": 2, "php": 4, "ruby": 4, "swift": 4,
+    "kotlin": 4, "sql": 3, "bash": 3, "shell": 3, "powershell": 4,
+    "html": 3, "css": 3, "react": 4, "node": 3, "django": 4, "flask": 4,
+    "tkinter": 4, "qt": 3, "ncurses": 4, "curses": 4, "asm": 4,
+}
+
+_NOUNS_CODIGO = {
+    "codigo": 3, "programa": 2, "script": 2, "funcion": 2, "clase": 2,
+    "metodo": 2, "algoritmo": 3, "compila": 3, "compilar": 3,
+    "depura": 3, "debug": 3, "refactor": 3, "bug": 2, "sintaxis": 2,
+    "calculadora": 2, "juego": 1, "app": 2, "aplicacion": 2, "bot": 2,
+    "servidor": 2, "cliente": 2, "base de datos": 3, "endpoint": 3,
+    "api": 2, "interfaz": 1, "ui": 1, "telegram": 2, "snake": 2,
+    "pagina web": 3, "formulario": 2, "login": 2, "consulta": 2,
+    "error": 2, "excepcion": 2, "typeerror": 3, "test": 2, "prueba": 2,
+    "esto": 1, "este": 1,
+}
+
+_VERBOS_CODIGO = (
+    "crea", "crear", "escribe", "escribir", "haz", "hacer", "hazme",
+    "implementa", "corrige", "corregir", "arregla", "depura", "refactoriza",
+    "completa", "convierte", "migra", "anade", "agrega", "genera",
+    "compila", "compilar", "ejecuta", "prueba", "testea", "valida",
+    "ayuda", "ayudame", "falla", "fallo", "optimiza", "pasalo", "pasa",
+    "necesito", "tengo", "quiero", "dame",
+)
+
+_FUERTE_CODIGO = re.compile(
+    r"```|#include|\bdef\s+\w+\s*\(|\bclass\s+\w+|\bimport\s+\w+|"
+    r"\bfrom\s+\w+\s+import\b|\bpublic\s+(?:class|static)\b|"
+    r"\bfunction\s+\w+|\bconsole\.log\b|\bprint\s*\(|"
+    r"Traceback|\b\w+(?:Error|Exception)\b|Exception|"
+    r"segmentation fault|undefined reference|npm ERR!|"
+    r"\.py:\d+|line \d+",
+    re.IGNORECASE,
+)
+
+_ERROR_CODIGO = re.compile(
+    r"\b(traceback|typeerror|valueerror|syntaxerror|nameerror|indexerror|"
+    r"keyerror|attributeerror|exception|segmentation fault|undefined reference|"
+    r"npm err!|no funciona|no me funciona|da error|falla|fallo|error en|"
+    r"error de|line \d+|\.py:\d+)\b",
+    re.IGNORECASE,
+)
+
+
+def _contiene(Normal, Termino):
+    return bool(re.search(rf"(?<!\w){re.escape(Termino)}(?!\w)", Normal))
+
+
+def EsCodigo(Texto):
+    """True si la petición pide generar, corregir o revisar código."""
+    if _FUERTE_CODIGO.search(Texto or ""):
+        return True
+    Normal = _Normalizar(Texto)
+    if not Normal.strip():
+        return False
+    Lenguajes = sum(Peso for Termino, Peso in _LENGUAJES_CODIGO.items()
+                    if _contiene(Normal, Termino))
+    Nouns = sum(Peso for Termino, Peso in _NOUNS_CODIGO.items()
+                if _contiene(Normal, Termino))
+    Verbos = any(_contiene(Normal, Verbo) for Verbo in _VERBOS_CODIGO)
+    Error = bool(_ERROR_CODIGO.search(Normal))
+    if Error and (Verbos or Nouns):
+        return True
+    if Lenguajes and (Verbos or Nouns):
+        return True
+    if Verbos and Nouns:
+        return True
+    if Verbos and _contiene(Normal, "esto"):
+        return True
+    return False
+
+
+def EsSeguimientoCodigo(Texto):
+    """True si un seguimiento corto cambia de lenguaje o continúa código."""
+    Normal = _Normalizar(Texto)
+    if not any(re.search(rf"(?<!\w){re.escape(Termino)}(?!\w)", Normal)
+               for Termino in _LENGUAJES_CODIGO):
+        return False
+    return bool(re.search(
+        r"\b(ahora|tambien|cambia|convierte|migra|pasalo|hazlo|en)\b", Normal))
+
+
 def EsTecnico(Texto):
     """True si el contenido requiere explicación técnica."""
     Normal = _Normalizar(Texto)

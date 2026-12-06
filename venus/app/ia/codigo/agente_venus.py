@@ -97,6 +97,23 @@ class AgenteVenus:
             except Exception:
                 logging.exception("No se pudo avisar del progreso")
 
+    def _PermitirTerminal(self, Comando):
+        """La terminal activa ya es consentimiento; solo se confirma lo dañino.
+
+        Un mkdir, un cat > archivo o un python script son writes normales y
+        se ejecutan. Solo se pregunta si el comando es destructivo o toca
+        fuera del espacio de trabajo.
+        """
+        if (control.EsComandoLectura(Comando)
+                or (not control.EsComandoDanino(Comando)
+                    and not control.TocaRutaProtegida(Comando))):
+            return True
+        if not callable(self.Confirmar):
+            return False
+        return bool(self.Confirmar(
+            "Venus quiere ejecutar en la terminal:",
+            [{"tipo": "terminal", "comando": Comando, "peligroso": True}]))
+
     def _Parado(self):
         return callable(self.Parar) and self.Parar()
 
@@ -119,7 +136,7 @@ class AgenteVenus:
             Salida = Nodo.Completar([{"role": "user", "content": Texto}],
                                     SistemaExtra=Extra,
                                     IgnorarPrompts=Ignorar)
-            return (Salida or "").strip()[:4000]
+            return limites.recortarATokens((Salida or "").strip(), 1000, "final")
         except Exception as Error:
             logging.exception("Falló el asesor %s", Rol)
             return f"(no pudo responder: {Error})"
@@ -474,13 +491,22 @@ class AgenteVenus:
                             and not self.Terminal):
                         return ("La terminal está desactivada. Actívala con el "
                                 "botón 'terminal' si quieres que use comandos.")
-                    # En modo Venus la terminal no pide confirmación.
-                    Resultado = control.EjecutarAccion(Elemento, Captura)
+                    Autorizado = False
+                    if str(Elemento.get("tipo", "")).lower() == "terminal":
+                        Comando = str(Elemento.get("comando", "")).strip()
+                        if not self._PermitirTerminal(Comando):
+                            Historial.append(
+                                f"COMANDO: {Comando}\nSALIDA:\nBLOQUEADO: "
+                                "el usuario no autorizó el comando.")
+                            continue
+                        Autorizado = not control.EsComandoLectura(Comando)
+                    Resultado = control.EjecutarAccion(
+                        Elemento, Captura, Autorizado=Autorizado)
                     logging.info("Acción %s: %s", Elemento.get("tipo"),
                                  str(Resultado)[:400])
                     self.Acciones.append(
                         f"{Elemento.get('tipo')}: {str(Resultado)[:60]}")
-                    Historial.append(f"ACCIÓN {Elemento.get('tipo')}: {Resultado[:500]}")
+                    Historial.append(f"ACCIÓN {Elemento.get('tipo')}: " + limites.recortarATokens(str(Resultado), 160, "final"))
                     self._Avisar(f"Venus · {Elemento.get('tipo')} · hecho")
                     time.sleep(0.2)
                 self.CacheValida = False

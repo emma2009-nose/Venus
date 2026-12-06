@@ -78,7 +78,7 @@ PROMPTS Y PRESUPUESTO
 Cada prompt tiene versión corta (para IA local y API gratuita) y completa
 (para API de pago). La app arma el prompt por capas, cuenta los tokens y
 recorta lo de menor prioridad para no pasar el tope del nivel:
-local8 500 · local16 1000 · apiGratis 800 · apiPago 3000.
+local8 800 · local16 1800 · apiGratis 12000 · apiPago 32000.
 
 El nivel se detecta solo, por IA:
   - local: local16 si el equipo tiene 13 GB de RAM o más; si no, local8.
@@ -203,6 +203,7 @@ class Proveedor:
     ModeloRespaldo: str = ""
     Habilitada: bool = True
     MaxTokens: int = 8000
+    Temperatura: float = 0.2
     Razonamiento: str = "auto"
     Tipo: str = "api"
     Modo: str = "auto"
@@ -226,6 +227,7 @@ def _Defecto(IdIA):
         "modelo_respaldo": "",
         "habilitada": True,
         "max_tokens": 8000,
+        "temperatura": 0.2,
         "razonamiento": "auto",
         "tipo": "api",
         "modo": "auto",
@@ -245,7 +247,13 @@ def _LeerJson(Ruta):
 def _EscribirJson(Ruta, Datos):
     Ruta.parent.mkdir(parents=True, exist_ok=True)
     Temporal = Ruta.with_suffix(Ruta.suffix + ".tmp")
-    with open(Temporal, "w", encoding="utf-8") as F:
+    try:
+        os.unlink(Temporal)
+    except FileNotFoundError:
+        pass
+    # El temporal nace ya con 0600: no hay ventana legible por otros.
+    Descriptor = os.open(Temporal, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(Descriptor, "w", encoding="utf-8") as F:
         json.dump(Datos, F, ensure_ascii=False, indent=2)
         F.write("\n")
     os.replace(Temporal, Ruta)
@@ -363,6 +371,11 @@ def _ProveedorDesdeDict(IdIA, Datos):
         MaxTokens = int(Datos.get("max_tokens", 8000) or 8000)
     except (TypeError, ValueError):
         MaxTokens = 8000
+    try:
+        Temperatura = float(Datos.get("temperatura", 0.2))
+    except (TypeError, ValueError):
+        Temperatura = 0.2
+    Temperatura = max(0.0, min(2.0, Temperatura))
     Modo = str(Datos.get("modo", "auto")).strip().lower()
     if Modo not in ("auto", "alto", "medio", "bajo"):
         Modo = "auto"
@@ -382,6 +395,7 @@ def _ProveedorDesdeDict(IdIA, Datos):
         ModeloRespaldo=str(Datos.get("modelo_respaldo", "")).strip(),
         Habilitada=bool(Datos.get("habilitada", True)),
         MaxTokens=MaxTokens,
+        Temperatura=Temperatura,
         Razonamiento=Razonamiento,
         Tipo=Tipo,
         Modo=Modo,
@@ -582,7 +596,8 @@ def LeerConfig(IdIA):
 def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
                   Alias=None, BaseUrlRespaldo=None, ApiKeyRespaldo=None,
                   ModeloRespaldo=None, Habilitada=None, MaxTokens=None,
-                  Razonamiento=None, Tipo=None, Modo=None, Nivel=None):
+                  Razonamiento=None, Tipo=None, Modo=None, Nivel=None,
+                  Temperatura=None):
     """Guarda la config en el modo activo. api_key=None conserva la clave."""
     AsegurarPerfiles()
     Nombre = LeerPerfilActivo()
@@ -605,6 +620,8 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
                                 else str(ModeloRespaldo).strip())
     Datos["habilitada"] = Actual.Habilitada if Habilitada is None else bool(Habilitada)
     Datos["max_tokens"] = Actual.MaxTokens if MaxTokens is None else int(MaxTokens)
+    Datos["temperatura"] = (Actual.Temperatura if Temperatura is None
+                            else max(0.0, min(2.0, float(Temperatura))))
     Datos["razonamiento"] = (Actual.Razonamiento if Razonamiento is None
                              else str(Razonamiento).strip().lower())
     if Datos["razonamiento"] not in ("off", "on", "auto"):

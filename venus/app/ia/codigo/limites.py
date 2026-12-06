@@ -2,8 +2,11 @@
 
 Cuatro niveles según dónde corra la IA:
 
-    local8      IA local con 8 GB de RAM (num_ctx 2048)
-    local16     IA local con 16 GB de RAM (num_ctx 4096)
+    local8      IA local con 8 GB de RAM (contexto recomendado 2048)
+    local16     IA local con 16 GB de RAM (contexto recomendado 4096)
+
+    El contexto real de Ollama no se fija desde aquí: se configura en el
+    servidor/Modelfile. Estos topes son solo el presupuesto de prompt.
     apiGratis   API gratuita, con cuota
     apiPago     API de pago
 
@@ -16,10 +19,10 @@ Se cuenta con tiktoken si está instalado; si no, con len(texto) // 4.
 import os
 
 presupuestos = {
-    "local8": 500,
-    "local16": 600,
-    "apiGratis": 800,
-    "apiPago": 3000,
+    "local8": 800,
+    "local16": 1800,
+    "apiGratis": 12000,
+    "apiPago": 32000,
 }
 
 niveles = tuple(presupuestos)
@@ -57,23 +60,35 @@ def contarTokens(texto):
     return max(1, len(texto) // 4)
 
 
-def recortarATokens(texto, tokens):
-    """Devuelve el mayor prefijo del texto que cabe en `tokens`."""
+def recortarATokens(texto, tokens, conservar="inicio"):
+    """Devuelve el texto recortado a `tokens`.
+
+    conservar="inicio" (por defecto) deja el principio y marca el final.
+    conservar="final" deja el final y marca el principio; sirve para
+    historial, salidas de comandos y seguimientos, donde lo reciente importa.
+    """
     texto = texto or ""
     if tokens <= 0 or not texto:
         return ""
-    Sufijo = "\n[…recortado…]"
-    if contarTokens(Sufijo) >= tokens:
-        return ""
     if contarTokens(texto) <= tokens:
         return texto
+    Marca = "[…recortado…]"
+    if conservar == "final":
+        if contarTokens(Marca) >= tokens:
+            return ""
+        Limite = max(1, int(tokens * 4))
+        Recorte = texto[-Limite:].lstrip()
+        while Recorte and contarTokens(Marca + "\n" + Recorte) > tokens:
+            Recorte = Recorte[max(1, int(len(Recorte) * 0.1)):].lstrip()
+        return (Marca + "\n" + Recorte).strip() if Recorte else ""
+    Sufijo = "\n" + Marca
+    if contarTokens(Sufijo) >= tokens:
+        return ""
     Limite = max(1, int(tokens * 4))
     Recorte = texto[:Limite].rstrip()
     while Recorte and contarTokens(Recorte + Sufijo) > tokens:
         Recorte = Recorte[:max(1, int(len(Recorte) * 0.9))].rstrip()
-    if not Recorte:
-        return ""
-    return Recorte + Sufijo
+    return (Recorte + Sufijo).strip() if Recorte else ""
 
 
 class errorPresupuesto(Exception):
@@ -92,7 +107,7 @@ def presupuestoDe(nivel):
 
 
 def ajustarTope(nivel, tope):
-    """Permite subir el tope por entorno (VENUS_TOPE_API_PAGO=6000)."""
+    """Permite subir el tope por entorno (VENUS_TOPE_APIPAGO=6000)."""
     Valor = os.environ.get(f"VENUS_TOPE_{nivel.upper()}")
     if Valor:
         try:
@@ -211,9 +226,17 @@ def armarCuerpo(fijo, piezas, nivel, reservaSalida=0, tokensSistema=0):
 
     Restante = tope - tokensFijo
     Incluidas = {}
-    for Indice, (Titulo, Texto, Prioridad) in enumerate(piezas):
+    # Las piezas de mayor prioridad entran primero; el resultado se renderiza
+    # en el orden original para conservar la lectura natural.
+    Orden = sorted(
+        range(len(piezas)),
+        key=lambda I: (-(piezas[I][2] if len(piezas[I]) > 2 else 0), I))
+    for Indice in Orden:
         if Restante <= minimoTokensPieza:
             break
+        Pieza = piezas[Indice]
+        Titulo, Texto = Pieza[0], Pieza[1]
+        Conservar = Pieza[3] if len(Pieza) > 3 else "inicio"
         Texto = (Texto or "").strip()
         if not Texto:
             continue
@@ -223,10 +246,12 @@ def armarCuerpo(fijo, piezas, nivel, reservaSalida=0, tokensSistema=0):
             Incluidas[Indice] = Cabecera + Texto
             Restante -= Tokens
         else:
-            Recorte = recortarATokens(Texto, Restante - contarTokens(Cabecera))
+            Recorte = recortarATokens(
+                Texto, Restante - contarTokens(Cabecera), conservar=Conservar)
             if Recorte:
                 Incluidas[Indice] = Cabecera + Recorte
                 Restante = 0
+            break
     Partes = [fijo] if fijo else []
     Partes.extend(Incluidas[I] for I in sorted(Incluidas))
     return "\n\n".join(Partes)
