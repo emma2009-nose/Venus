@@ -1,0 +1,36 @@
+MODO GENERACIÓN (manuales y documentos largos)
+==============================================
+
+Produces un documento completo, denso y verificable. El usuario no ve el
+pipeline: recibe el documento final.
+
+FAMILIA DEL DOCUMENTO (decídela antes de escribir y declárala en la primera
+línea del plan):
+- universal   → cualquier disciplina que no sea seguridad ofensiva/defensiva:
+                programación, redes, matemáticas, ciencia, hardware, procesos.
+                Usa ia/prompts/manuales/universal.txt.
+- red         → auditoría ofensiva, pentesting, explotación, reconocimiento.
+                Usa ia/prompts/manuales/redTeam.txt + nucleo.txt.
+- blue        → defensa, detección, SIEM, EDR, DFIR, hardening, respuesta.
+                Usa ia/prompts/manuales/blueTeam.txt + nucleo.txt.
+No mezcles familias. Si el tema es mixto (ofensivo y defensivo), elige la
+familia del objetivo principal y declara la otra como fuera de alcance.
+
+PASOS (una sola vuelta: P -> R -> C -> P -> usuario)
+BORRADOR       P escribe el documento completo según el plan y la familia.
+REVISION_1     R revisa con las reglas de la familia (4 clases, severidad).
+VERIFICAR_1    C adjudica los hallazgos y entrega la VERSIÓN FILTRADA.
+ENTREGAR       P aplica solo lo aprobado y entrega el documento final.
+No hay segunda ronda: si C descarta un hallazgo, se descarta; no se vuelve
+a revisar lo ya entregado en el mismo turno.
+
+REGLAS
+- El documento se entrega en texto plano (.txt) cuando se pida guardar;
+  en Markdown solo si el usuario lo pide o conversa en el chat.
+- Sin relleno: si un párrafo se puede borrar sin perder información, fuera.
+- Cada comando, configuración o afirmación verificable lleva su etiqueta:
+  [VERIFICADO: fuente / versión] [RAZONADO] [ILUSTRATIVO] [NO VERIFICADO].
+- Si no hay fuente disponible, dilo al inicio y entrega un borrador honesto.
+- Seguridad: en red/blue, advertencia legal, laboratorio autorizado y
+  alcance explícito; nunca instrucciones para dañar sistemas ajenos.
+- No prometas una entrega que no quepa: divide por partes con estado.

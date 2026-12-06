@@ -1,0 +1,270 @@
+{
+  "archivo/codigo_legacy.txt": {
+    "sha256": "348c57b85558c613a9e870f20f21c5941f35a565bab163a2972b041f6d83a4b3",
+    "tokens": 2432
+  },
+  "archivo/generar_legacy.txt": {
+    "sha256": "6881b67c42ca0b32cfaaa89c69a08d7aa317b46a37d7ba6206108bca75d0389b",
+    "tokens": 8356
+  },
+  "archivo/venus_legacy.txt": {
+    "sha256": "eb9fa1a10d256e2680e7b3a8db03358f67daa900542c81be2e2ba710cd9e8a19",
+    "tokens": 1294
+  },
+  "comun/reglas_base.corta.txt": {
+    "sha256": "520e6483890aaa69d76cb850340066682c507af7d82e1a1ffa22562695f0d9d2",
+    "tokens": 156
+  },
+  "comun/reglas_base.txt": {
+    "sha256": "0e370fcc8c87793d76e0a534e4d98552fc97a8b9e6cf38764e0fd8310a4a3f66",
+    "tokens": 454
+  },
+  "comun/reglas_web.corta.txt": {
+    "sha256": "048f200e424409514cf05294f3d7f0ea4d8d57a786a01c00acaec1032df6ab7d",
+    "tokens": 85
+  },
+  "comun/reglas_web.txt": {
+    "sha256": "b3b183642c9d3d43685b55651f00237ba679db7143113caa4ee4d8047baec892",
+    "tokens": 306
+  },
+  "comun/reglas_web_cierre.txt": {
+    "sha256": "eee11e0f88cb6e79cf8012862b5375a9194089a47f273a0263fa75ff1b4915b7",
+    "tokens": 35
+  },
+  "ensear.txt": {
+    "sha256": "c07a853fe2f06c025c5ff5ed5a7b522e735f09a131f7005e90f3b34f11dd9513",
+    "tokens": 1556
+  },
+  "explicar.txt": {
+    "sha256": "38a86a2e54947c1ef92172e4f9ffa0f6b447527b55c9577e09266a2895584b25",
+    "tokens": 518
+  },
+  "explicar2.txt": {
+    "sha256": "80c7191b115140b8ff1bf54ac4e9ac7a4170e61aac9c7fa23bc233c2937a086f",
+    "tokens": 973
+  },
+  "herramientas/BuscarInfo.txt": {
+    "sha256": "99446594b21abcd45fca496848f6409634425b4ac5df3796d970cdc4362a620e",
+    "tokens": 1258
+  },
+  "herramientas/EscribirCodigo.txt": {
+    "sha256": "46b46d958ed5521ead855ffccc527d53dde1c1904ad4296e0bd37b1ff81ff8b3",
+    "tokens": 5081
+  },
+  "herramientas/agente.corta.txt": {
+    "sha256": "8db977c5f9356d066f99ecf9bf5af5f87a42bc10378a2f297a4aeee2054f9ab8",
+    "tokens": 285
+  },
+  "herramientas/agente.txt": {
+    "sha256": "da99b595b9e6f65fdb9ab32b95f9d89978f85aae493fb5ee7433eb594e13392d",
+    "tokens": 443
+  },
+  "herramientas/agente_terminal.txt": {
+    "sha256": "c1d3d1545a36ed80be6c0a00c5bcc7edef8873b6bb546f474da15c884c5040a5",
+    "tokens": 380
+  },
+  "herramientas/habilidades.txt": {
+    "sha256": "debc2bf412955ba6f9b8d3d18d8b949e45fbbcacf24348f9905bfe1836916e32",
+    "tokens": 2276
+  },
+  "herramientas/mouse.txt": {
+    "sha256": "fbf565aa820b100a71b5557a736bbf06c4c65803108748589a8f5542e2b2758b",
+    "tokens": 1200
+  },
+  "herramientas/pedirAyuda.txt": {
+    "sha256": "e4f66fb9d211b0ba25cb0e4acf540ae2828b72dd2be0da645e897011eb61bbee",
+    "tokens": 2746
+  },
+  "herramientas/terminal.txt": {
+    "sha256": "497bd93fa74947fd7f9b1849a7111b135b320eacb86693b79d00d5945cfe6088",
+    "tokens": 782
+  },
+  "herramientas/terminal_completo.txt": {
+    "sha256": "20ca48f0c89ecc5d0406e98fe207b264c27199deb9edbf957478835f25524026",
+    "tokens": 21
+  },
+  "herramientas/terminal_escritura.txt": {
+    "sha256": "e442659644a0711481fc936322e17788177239acae2bac5cd56aa54ba57f1909",
+    "tokens": 42
+  },
+  "herramientas/terminal_lectura.txt": {
+    "sha256": "1e607ff995416acc76ef5dbda83acf52c4db2e4074c1c856a19179e6054ba3a9",
+    "tokens": 53
+  },
+  "herramientas/vision.txt": {
+    "sha256": "7910b1e0a073d5eedb95280a6f66954ac693cf3f26517860ac070a84e657a3ed",
+    "tokens": 494
+  },
+  "ingles.txt": {
+    "sha256": "06ccad4008d0fc9358100544618a782d272f972ba7805cd6bd5cbf2bd1e142b4",
+    "tokens": 147
+  },
+  "manuales/auditor_blue.completa.txt": {
+    "sha256": "6ef4380b6f3f180030421c0b969dcaa92261ba5721342b62c7363b4cf78c34a7",
+    "tokens": 479
+  },
+  "manuales/auditor_blue.corta.txt": {
+    "sha256": "2f509f4b496c968dd583494de7414c1244fb3935c66c27686ce624da418c28be",
+    "tokens": 414
+  },
+  "manuales/auditor_blue.extensa.txt": {
+    "sha256": "1a0e36271781a903f5ec590b2636501b812b3ec4b52d8d03cae1e15ed3c20d6d",
+    "tokens": 4307
+  },
+  "manuales/auditor_red.completa.txt": {
+    "sha256": "92deeae761a2edea0081af0b57c66f6cdf5b821206015507968f2fbe796de1b9",
+    "tokens": 451
+  },
+  "manuales/auditor_red.corta.txt": {
+    "sha256": "5ed9144b5e4b2de26dbee796c3411ca485ca773e8e433d15a807123aeb81228e",
+    "tokens": 431
+  },
+  "manuales/auditor_red.extensa.txt": {
+    "sha256": "fcba8c386d3d38a5cb71d01077b7d1dd2e8f65425b463a380b2df06a46a08b41",
+    "tokens": 3536
+  },
+  "manuales/blueTeam.completa.txt": {
+    "sha256": "812ab45f86a8afe67594da16a4312c53a6ac2d51a0f230c8e163c4ae7b56575b",
+    "tokens": 614
+  },
+  "manuales/blueTeam.corta.txt": {
+    "sha256": "46fc6be13e6e24109e2ece4d550eb3a5eda5b97d9fe266256d189e87fce8f675",
+    "tokens": 448
+  },
+  "manuales/blueTeam.extensa.txt": {
+    "sha256": "b374125582b06257b2921176e9db4d94644b5990367506f39134566d5509c008",
+    "tokens": 13210
+  },
+  "manuales/nucleo.completa.txt": {
+    "sha256": "8cbb78dc7d24c4cd1ff76711279eea10d14bf9c2d8977039626a82f45fd0cdac",
+    "tokens": 417
+  },
+  "manuales/nucleo.corta.txt": {
+    "sha256": "7f52f2b64c11c76580554de527b618186a290e30c32633a507e39baad95ad86a",
+    "tokens": 442
+  },
+  "manuales/nucleo.extensa.txt": {
+    "sha256": "d94e4ab4b243c749575c5c535d0c7c85a2f16f6041f6b9be2a1c5f8047e87487",
+    "tokens": 2285
+  },
+  "manuales/redTeam.completa.txt": {
+    "sha256": "d54fe05fe7043713681555292ba28ad9a2e628d442f50433b84a458bf3b78ceb",
+    "tokens": 645
+  },
+  "manuales/redTeam.corta.txt": {
+    "sha256": "e3d59216e7125d96667acb77d47141ae3a5d7ffb954b12fa2c86fd9a699f79fd",
+    "tokens": 389
+  },
+  "manuales/redTeam.extensa.txt": {
+    "sha256": "9a85e45530575c7969aa1bade75f41abdb8be531736609e3fe688088504d61a8",
+    "tokens": 11215
+  },
+  "manuales/selector.corta.txt": {
+    "sha256": "93ed3e272b54e9d416df4d585419f46c650c625c6776927c4b9c9ed90b91b05f",
+    "tokens": 173
+  },
+  "manuales/selector.txt": {
+    "sha256": "33d7cf0263d71179c5228922473cbfcebf41964989f82723a336e3c9a54b0f2b",
+    "tokens": 414
+  },
+  "manuales/universal.completa.txt": {
+    "sha256": "f9565adebe6fce14a72b62c7c812ecf3b1b9aa976fbb58cc1d58ebcca0c89014",
+    "tokens": 429
+  },
+  "manuales/universal.corta.txt": {
+    "sha256": "81c4cd992f5182cc72ae1163342a425bfee398b757034ac93644b7a7f5b88d2b",
+    "tokens": 644
+  },
+  "manuales/universal.extensa.txt": {
+    "sha256": "8dfe1c254ace1df95dd1b7368fe621b68d41b8c639dd096c58a3d96a0a7d1c0c",
+    "tokens": 4495
+  },
+  "modos/generar.corta.txt": {
+    "sha256": "f8e08d945c4ea6f437bdbdff781ede65fad5ffa867331a19e73f7d15b2e9a74b",
+    "tokens": 216
+  },
+  "modos/generar.txt": {
+    "sha256": "f662c86af8b68a31000857b20fbb6039b9823a658dbeea1ed4a6bfb8a5b19380",
+    "tokens": 516
+  },
+  "modos/normal.corta.txt": {
+    "sha256": "5289e34a93e00ecd5c68e8d1d92bf8cfff15db337b4e568bccd2a78f40a64a61",
+    "tokens": 153
+  },
+  "modos/normal.txt": {
+    "sha256": "ce72ba2eec8f01bd2598a853d4c3523dfc23cc3ed02b13b11f10174e4a10346d",
+    "tokens": 273
+  },
+  "modos/profesor.corta.txt": {
+    "sha256": "cffc30e3e09900a1736923def6eb3968f051df1162bc4e7e8833499df52f76b5",
+    "tokens": 213
+  },
+  "modos/profesor.txt": {
+    "sha256": "31de58eba0be9422c3fad62cd1aff761958f613d6c7a630fceb154b6b1137089",
+    "tokens": 330
+  },
+  "modos/venus.corta.txt": {
+    "sha256": "310783d1e774546ab3b85b6a1637f210211cc01122282236f406ca5ee87ea910",
+    "tokens": 221
+  },
+  "modos/venus.txt": {
+    "sha256": "4baff115f21e9a4ac966ddab6aa068ed072836950d3c255d42518859dca2a0d4",
+    "tokens": 784
+  },
+  "random.txt": {
+    "sha256": "2b0dc4083b5a83ad2d867fdb19575e8aa1d1a00a5b94ccf1fd0ce4f2d817bd2d",
+    "tokens": 261
+  },
+  "razonamiento2.txt": {
+    "sha256": "4ef8f57b0428d16edab4272f67bb455dcf496630a25c6b9b45d21f98be545d49",
+    "tokens": 582
+  },
+  "resumir.txt": {
+    "sha256": "e4ddc2871395252b3ea819cfa36f3d8662d328f1e77021dcfde266d57d0677a5",
+    "tokens": 262
+  },
+  "roles/C.corta.txt": {
+    "sha256": "c7a30baf68915a8a15d4bd6eb8000f38cf494525ce0d3a84672db2c2c53bb151",
+    "tokens": 294
+  },
+  "roles/C.txt": {
+    "sha256": "6c46f04857c10c7d4131c1b030db594f6421c1ceae8dc157288debdcf3a47456",
+    "tokens": 661
+  },
+  "roles/P.corta.txt": {
+    "sha256": "69c29c8c3e7a19a68efbdd2af2676c4d61bac867326b766fbd8a5a22fd72087c",
+    "tokens": 245
+  },
+  "roles/P.txt": {
+    "sha256": "8dd1e35881a2632cb765c55ab0d62697b46bb5260586e94451d44175d2c5df2d",
+    "tokens": 776
+  },
+  "roles/R1.corta.txt": {
+    "sha256": "0804940561550c49316efbe9d4c3c1f0315bfa97b3b7e5353a6182852cfe14cc",
+    "tokens": 229
+  },
+  "roles/R1.txt": {
+    "sha256": "eb6fc823837180d4afb6486e6654af19ee0611419b51618eff7cadba1d61a143",
+    "tokens": 771
+  },
+  "roles/R2.corta.txt": {
+    "sha256": "8a16d1bf6d58fc16e1de7fdc2ba3cec95506dd43aa515db4748234ed16cb5d12",
+    "tokens": 71
+  },
+  "roles/R2.txt": {
+    "sha256": "8afcf0829995bd313e3e7f9515ffeffc73ac36bf45e959af4f7bf8fe359c48de",
+    "tokens": 479
+  },
+  "terminal/bash.txt": {
+    "sha256": "0ddc6f32086931edde181e0442922164eac415b08a649e6504ab2fda550ab417",
+    "tokens": 1421
+  },
+  "terminal/powershell.txt": {
+    "sha256": "dfc7b32bb6ae80a1d71c5a2d5167c3c06cc961128c89c0cd2b02b6cfd402fd85",
+    "tokens": 2428
+  },
+  "version.txt": {
+    "sha256": "15a87832eb15df063f81f72779259e83af63d0269fea80cee57eb0bcb1e05801",
+    "tokens": 2
+  }
+}

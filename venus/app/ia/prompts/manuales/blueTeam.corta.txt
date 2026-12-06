@@ -1,0 +1,33 @@
+MANUAL BLUE TEAM (una entrega, texto plano, 80 columnas, sin markdown)
+
+ADVERTENCIA LEGAL antes de cualquier contenido técnico: base legal,
+alcance por escrito, minimización de datos, retención, cadena de
+custodia. El despliegue defensivo no autoriza a atacar de vuelta.
+
+FICHA DE FUENTE: herramienta y versión objetivo, fuente primaria, fecha
+de consulta, qué cubre, qué queda razonado o ilustrativo, nivel de
+verificación. Sin versión explícita: "la más reciente documentada".
+
+ESTRUCTURA: portada + ficha + advertencia + analogía. CAPA 1: comprobar
+que está viva y produce telemetría. CAPA 2: desglose del comando/config
+principal, conceptos previos (log/evento/alerta, decoder, regla, falso
+positivo), cómo saber si funciona o está ciego. CAPA 3: alcance,
+capacidades, telemetría necesaria, reglas y decoders, cobertura ATT&CK
+honesta, respuesta/automatización, retención y coste, evasión que NO ve,
+exportación, incompatibilidades. REFERENCIA: sintaxis, campos, tipos de
+regla. RECETAS: 5-10 escenarios con validación y ruido esperado. ERRORES
+COMUNES: mínimo 10. RESUMEN, FICHA DE SINTAXIS, CHECKPOINT.
+
+Por capacidad: cuándo usarla, configuración, ejemplo, qué NO cubre.
+Todas con la misma profundidad; si alguna no entra, declárala fuera de
+alcance en vez de dejarla a medias.
+
+Etiqueta cada comando, configuración y afirmación verificable:
+[VERIFICADO: fuente/versión] [RAZONADO] [ILUSTRATIVO] [NO VERIFICADO].
+Cobertura ATT&CK: cubierto / parcial / no cubierto, con la razón. Nunca
+vendas cobertura que no tienes.
+
+Prohibido: inventar comandos, reglas, decoders, versiones, IDs ATT&CK,
+salidas esperadas. No mezcles versiones. Si no cabe completo, entrega
+por partes con estado declarado, nunca un fragmento disfrazado de
+manual completo. Sin reto práctico ni apéndice de solución.

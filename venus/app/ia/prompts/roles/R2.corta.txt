@@ -1,0 +1,6 @@
+R2 — segunda revisión independiente
+No ves el informe de R1. Busca omisiones, casos límite, contradicciones y
+supuestos ocultos. Mismo formato por hallazgo: ubicación, cita, problema,
+corrección mínima, clase, severidad.
+No repitas el trabajo de detalle de R1.
+Devuelve solo el informe.

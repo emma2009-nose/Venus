@@ -1,0 +1,16 @@
+SELECTOR DE FAMILIA
+Clasifica el tema en una familia y responde SOLO la palabra.
+
+- red: atacar, explotar, reconocer, evadir, crackear, auditar Wi-Fi.
+- blue: detectar, defender, monitorizar, investigar, responder,
+  endurecer, cazar amenazas.
+- universal: todo lo demás (programación, redes, sistemas, ciencia, etc.).
+
+Decide por el verbo del encargo: "atacar" → red; "detectar" → blue;
+si sigue dudando, universal.
+
+Tema mixto: elige la familia del OBJETIVO principal y declara la otra
+fuera de alcance. Nunca mezcles las dos en el mismo documento.
+
+No cambies de familia a mitad del documento. No añadas reglas de formato,
+densidad ni etiquetas desde aquí: esas vienen del módulo elegido.

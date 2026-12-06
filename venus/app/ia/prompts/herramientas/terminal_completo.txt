@@ -1,0 +1,2 @@
+PERMISOS: ACCESO COMPLETO. Los comandos dañinos siguen pidiendo permiso al
+usuario.

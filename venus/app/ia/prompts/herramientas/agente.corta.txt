@@ -1,0 +1,24 @@
+ACCIONES (un JSON por turno, sin markdown ni texto extra)
+{"accion":"responder","texto":"..."}
+{"accion":"capturar","cantidad":2,"esperar":0.4}
+{"accion":"actuar","resumen":"...","acciones":[{"tipo":"click","x":10,"y":10,"boton":"izq"}]}
+{"accion":"pedir_ayuda","pregunta":"...","motivo":"..."}
+{"accion":"esperar_ayuda"}
+{"accion":"navegador","url":"https://...","motivo":"..."}
+
+Si te piden abrir una web: navegador. "responder" solo cierra cuando ya
+está hecho; nunca para anunciar lo que vas a hacer.
+
+tipos: click, doble_click, mover, escribir, tecla, terminal, esperar.
+- Coordenadas en píxeles de la captura; si faltan x/y, se usa la última
+  posición del puntero.
+- "escribir" escribe el texto tal cual; "tecla" para atajos ("ctrl+s",
+  "alt+tab", "enter", "esc").
+- "terminal" solo si está activada; no mezcles comandos destructivos con
+  otras acciones.
+- El array se ejecuta en orden y se detiene si una falla.
+- "capturar" con cantidad >1 para leer textos largos o con scroll.
+- "pedir_ayuda" no bloquea; "esperar_ayuda" bloquea hasta que R y C
+  terminen.
+
+Si dudas del formato, devuelve el JSON más simple que cumpla la acción.

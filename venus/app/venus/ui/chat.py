@@ -17,6 +17,7 @@ from ia.codigo.proveedores import (CargarTodas, Completa, EtiquetaPerfilActivo,
 from ia.codigo.prompt_especial import (
     ExisteEspecial, TextoEspecial, TextoRazonamiento2)
 from ia.codigo.clasificador import EsTecnico
+from .. import instrucciones
 from ..config import (
     Apagado, BurbujaSistemaFondo, BurbujaUsuarioFondo, BurbujaVenusFondo,
     ColorTexto, ColorUsuario, ColorVenus,
@@ -247,6 +248,7 @@ class VentanaMemoriza:
             AlVelocidad=self._CambiarVelocidadVoz,
             AlIdioma=self._CambiarIdiomaVoz,
             AlInstrucciones=self._EditarInstrucciones,
+            AlPlantillas=self._MenuPlantillas,
             Instrucciones=bool((self._InstruccionesChat or "").strip()),
         )
         self.BarraVoz.pack(side=tk.TOP, fill=tk.X, padx=16, pady=(2, 0))
@@ -1554,6 +1556,24 @@ class VentanaMemoriza:
             text="Instrucciones para la IA en este chat (solo este chat):",
             bg=Fondo, fg=ColorTexto, font=(FuenteLectura, 10),
         ).pack(anchor="w")
+
+        # Fila de plantillas: elegir una guardada, guardar la actual o borrar.
+        FilaPlantillas = tk.Frame(Marco, bg=Fondo)
+        FilaPlantillas.pack(fill=tk.X, pady=(8, 0))
+        tk.Label(
+            FilaPlantillas, text="Plantillas:", bg=Fondo, fg=ColorTexto,
+            font=(FuenteLectura, 10),
+        ).pack(side=tk.LEFT)
+        Selector = tk.Menubutton(
+            FilaPlantillas, text="usar una guardada ▾", anchor="w",
+            bg=Panel, fg=ColorTexto, activebackground=Panel,
+            activeforeground=ColorTexto, relief="flat", bd=0,
+            font=(FuenteLectura, 10), padx=10, pady=2, cursor="hand2",
+        )
+        MenuGuardadas = tk.Menu(Selector, tearoff=0)
+        Selector.configure(menu=MenuGuardadas)
+        Selector.pack(side=tk.LEFT, padx=(8, 4))
+
         Caja = tk.Text(
             Marco, width=62, height=10, wrap="word", undo=True,
             bg=Panel, fg=ColorTexto, insertbackground=ColorTexto,
@@ -1602,6 +1622,82 @@ class VentanaMemoriza:
                     "Instrucciones", f"No se pudo guardar:\n{E}",
                     parent=Ventana)
                 return
+
+        # --- Plantillas: guardar el texto actual y reutilizarlo después ---
+        def RefrescarPlantillas():
+            """Rehace el desplegable con las plantillas guardadas."""
+            MenuGuardadas.delete(0, tk.END)
+            Nombres = instrucciones.Listar()
+            if not Nombres:
+                MenuGuardadas.add_command(
+                    label="(ninguna guardada todavía)", state="disabled")
+            for Nombre in Nombres:
+                MenuGuardadas.add_command(
+                    label=Nombre, command=lambda N=Nombre: UsarPlantilla(N))
+            MenuGuardadas.add_separator()
+            MenuGuardadas.add_command(label="Guardar como…", command=GuardarComo)
+            if Nombres:
+                BorrarMenu = tk.Menu(MenuGuardadas, tearoff=0)
+                for Nombre in Nombres:
+                    BorrarMenu.add_command(
+                        label=Nombre,
+                        command=lambda N=Nombre: BorrarPlantilla(N))
+                MenuGuardadas.add_cascade(label="Eliminar ▸", menu=BorrarMenu)
+
+        def UsarPlantilla(Nombre):
+            Texto = instrucciones.Leer(Nombre)
+            if not Texto:
+                return
+            Caja.delete("1.0", tk.END)
+            Caja.insert("1.0", Texto)
+            Caja.focus_set()
+            instrucciones.MarcarUso(Nombre)
+            Selector.configure(text=f"{Nombre} ▾")
+
+        def GuardarComo():
+            Actual = Caja.get("1.0", "end-1c").strip()
+            if not Actual:
+                messagebox.showinfo(
+                    "Instrucciones",
+                    "El cuadro está vacío: no hay nada que guardar como "
+                    "plantilla.", parent=Ventana)
+                return
+            Nombre = PedirTextoDialogo(
+                Ventana, "Guardar plantilla",
+                "Nombre para reutilizarla en otros chats:",
+                Inicial=instrucciones.CrearDesdeTexto(Actual),
+                LargoMaximo=instrucciones.LargoMaximoNombre)
+            if not Nombre:
+                return
+            Nombre = instrucciones.LimpiarNombre(Nombre)
+            if not Nombre:
+                return
+            if instrucciones.Existe(Nombre) and not messagebox.askyesno(
+                    "Instrucciones",
+                    f"Ya existe «{Nombre}». ¿Sobrescribirla?", parent=Ventana):
+                return
+            try:
+                instrucciones.Guardar(Nombre, Actual)
+            except (ValueError, OSError) as E:
+                messagebox.showerror(
+                    "Instrucciones", f"No se pudo guardar la plantilla:\n{E}",
+                    parent=Ventana)
+                return
+            RefrescarPlantillas()
+            Selector.configure(text=f"{Nombre} ▾")
+
+        def BorrarPlantilla(Nombre):
+            if not messagebox.askyesno(
+                    "Instrucciones", f"¿Borrar la plantilla «{Nombre}»?",
+                    parent=Ventana):
+                return
+            instrucciones.Eliminar(Nombre)
+            RefrescarPlantillas()
+            Selector.configure(text="usar una guardada ▾")
+
+        tk.Button(FilaPlantillas, text="Guardar como…",
+                  command=GuardarComo).pack(side=tk.RIGHT)
+        RefrescarPlantillas()
 
         Menu = tk.Menu(Ventana, tearoff=0)
         Menu.add_command(label="Deshacer",
@@ -1652,7 +1748,7 @@ class VentanaMemoriza:
             side=tk.RIGHT)
         Ventana.bind("<Escape>", lambda E: Ventana.destroy())
         Ventana.update_idletasks()
-        Ancho, Alto = 600, 360
+        Ancho, Alto = 600, 420
         X = self.VentanaMemoriza.winfo_rootx() + max(
             0, (self.VentanaMemoriza.winfo_width() - Ancho) // 2)
         Y = self.VentanaMemoriza.winfo_rooty() + max(
@@ -1690,6 +1786,83 @@ class VentanaMemoriza:
                 bool((self._InstruccionesChat or "").strip()))
         except tk.TclError:
             pass
+
+    # ------------------------------------------------------------------
+    # Plantillas de instrucciones (usar rápido desde la barra)
+    # ------------------------------------------------------------------
+    def _MenuPlantillas(self, Evento=None):
+        """Desplegable junto a «instrucciones» con las plantillas guardadas."""
+        Nombres = instrucciones.Listar()
+        Menu = tk.Menu(self.VentanaMemoriza, tearoff=0)
+        if Nombres:
+            for Nombre in Nombres:
+                Menu.add_command(
+                    label=Nombre,
+                    command=lambda N=Nombre: self._AplicarPlantilla(N))
+            Menu.add_separator()
+        else:
+            Menu.add_command(label="(no hay plantillas guardadas)",
+                             state="disabled")
+            Menu.add_separator()
+        Menu.add_command(label="Guardar las instrucciones de este chat…",
+                         command=self._GuardarInstruccionesComoPlantilla)
+        Menu.add_command(label="Editar instrucciones…",
+                         command=self._EditarInstrucciones)
+        try:
+            if Evento is not None:
+                Menu.tk_popup(Evento.x_root, Evento.y_root)
+            else:
+                Menu.tk_popup(
+                    self.VentanaMemoriza.winfo_pointerx(),
+                    self.VentanaMemoriza.winfo_pointery())
+        finally:
+            Menu.grab_release()
+        return "break"
+
+    def _AplicarPlantilla(self, Nombre):
+        """Pone la plantilla en ESTE chat, sin abrir ningún diálogo."""
+        Texto = instrucciones.Leer(Nombre)
+        if not Texto.strip():
+            return "break"
+        self._InstruccionesChat = Texto
+        self._PersistirInstrucciones()
+        self._ActualizarBotonInstrucciones()
+        instrucciones.MarcarUso(Nombre)
+        self.AgregarTexto("Sistema", f"Instrucciones aplicadas: {Nombre}")
+        return "break"
+
+    def _GuardarInstruccionesComoPlantilla(self):
+        """Guarda las instrucciones actuales del chat como plantilla."""
+        Actual = (self._InstruccionesChat or "").strip()
+        if not Actual:
+            messagebox.showinfo(
+                "Instrucciones",
+                "Este chat no tiene instrucciones. Escríbelas primero en "
+                "«instrucciones».", parent=self.VentanaMemoriza)
+            return
+        Nombre = PedirTextoDialogo(
+            self.VentanaMemoriza, "Guardar plantilla",
+            "Nombre para reutilizarla en otros chats:",
+            Inicial=instrucciones.CrearDesdeTexto(Actual),
+            LargoMaximo=instrucciones.LargoMaximoNombre)
+        if not Nombre:
+            return
+        Nombre = instrucciones.LimpiarNombre(Nombre)
+        if not Nombre:
+            return
+        if instrucciones.Existe(Nombre) and not messagebox.askyesno(
+                "Instrucciones",
+                f"Ya existe «{Nombre}». ¿Sobrescribirla?",
+                parent=self.VentanaMemoriza):
+            return
+        try:
+            instrucciones.Guardar(Nombre, Actual)
+        except (ValueError, OSError) as E:
+            messagebox.showerror(
+                "Instrucciones", f"No se pudo guardar la plantilla:\n{E}",
+                parent=self.VentanaMemoriza)
+            return
+        self.AgregarTexto("Sistema", f"Plantilla guardada: {Nombre}")
 
     def _AlternarVoz(self):
         self.VozActiva = not self.VozActiva

@@ -1,0 +1,3 @@
+PERMISOS: ESCRITURA EN EL ESPACIO DE TRABAJO. Puedes crear y modificar
+dentro de la carpeta de trabajo; fuera de ella y para comandos dañinos se
+pide permiso al usuario.

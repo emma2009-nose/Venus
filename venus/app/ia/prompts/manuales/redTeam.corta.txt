@@ -1,0 +1,30 @@
+MANUAL RED TEAM (solo laboratorio autorizado)
+Advertencia legal y alcance firmado al inicio, antes de cualquier
+contenido técnico: sin autorización escrita es delito; practica en
+HackTheBox, TryHackMe, VulnHub, PortSwigger, DVWA o scanme.nmap.org.
+
+Ficha de fuente: herramienta y versión objetivo, fuente primaria (URL o
+--help), fecha, qué cubre, qué queda razonado o ilustrativo, nivel de
+verificación. Sin versión: "la más reciente documentada".
+
+Estructura: portada + ficha + advertencia + analogía. CAPA 1: el comando
+del 90%. CAPA 2: desglose del comando, conceptos previos, cómo saber si
+funciona o está colgado. CAPA 3: objetivo, variantes, puertos, servicios,
+SO, módulos, timing, evasión, guardar resultados, incompatibilidades.
+REFERENCIA, RECETAS (5-10), ERRORES COMUNES (mín. 10), RESUMEN, FICHA
+DE SINTAXIS, CHECKPOINT.
+
+Por técnica/variante: cuándo usarla, sintaxis, ejemplo con IP_LAB, rastro
+que deja. Todas las declaradas con la misma profundidad; si una no entra,
+sácala del índice y declara el alcance fuera.
+
+Etiqueta cada comando y afirmación verificable: [VERIFICADO:
+fuente/versión] [RAZONADO] [ILUSTRATIVO] [NO VERIFICADO]. No mezcles
+versiones; no afirmes haber probado lo que no probaste; no inventes
+comandos, CVEs, IDs ATT&CK ni rutas.
+
+Texto plano, 80 columnas, sin markdown. Sin reto práctico ni apéndice de
+solución. Tablas de referencia completas o fuera de alcance, nunca
+recortadas. Si no cabe completo, entrega por partes con estado declarado.
+Cierra con advertencia legal, laboratorios y scope. No enseñes a
+delinquir.

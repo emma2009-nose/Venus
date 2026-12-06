@@ -20,6 +20,8 @@ from concurrent.futures import Future
 from pathlib import Path
 from urllib.parse import urlparse
 
+from .. import biblioteca, limites
+
 
 class ErrorWeb(Exception):
     """Fallo específico de la inferencia web, con un ``Tipo`` tipado."""
@@ -218,6 +220,34 @@ def TextoDirecto(Conversacion):
         if Contenido:
             Partes.append(Contenido)
     return "\n\n".join(Partes)
+
+
+def EnvolverWeb(Conversacion, Texto, Proveedor=None):
+    """Marca las reglas de sistema dentro del texto que se pega en la web.
+
+    La web no tiene mensajes con rol ``system``: ``TextoDirecto`` lo pega todo
+    como si el usuario lo hubiera escrito. Sin esta marca el modelo lee las
+    reglas de la app como una petición más y las obedece a medias (o contesta
+    explicándolas). Se abre con el bloque de reglas y se cierra recordando qué
+    hay que entregar; la posición importa: el cierre va al final.
+
+    Solo envuelve si de verdad hay reglas de sistema; un chat con prompts
+    propios del usuario se queda como está.
+    """
+    TieneSistema = any(
+        isinstance(Mensaje, dict) and Mensaje.get("role") == "system"
+        for Mensaje in (Conversacion or []))
+    if not TieneSistema:
+        return Texto
+    try:
+        Variante = limites.varianteDe(limites.nivelDeProveedor(Proveedor))
+    except Exception:
+        Variante = "corta"
+    Reglas = biblioteca.ReglasWeb(Variante)
+    if not Reglas:
+        return Texto
+    Cierre = biblioteca.CierreWeb()
+    return "\n\n".join(P for P in (Reglas, Texto, Cierre) if P)
 
 
 def ImagenesDe(Conversacion):
@@ -554,7 +584,8 @@ class MotorWeb:
         Url = (self.A.get("url_nueva") or "").strip()
         if not Url:
             raise ErrorWeb("adaptador", "Falta la URL de la web.")
-        Texto = TextoDirecto(Conversacion)
+        Texto = EnvolverWeb(Conversacion, TextoDirecto(Conversacion),
+                            self.P)
         Puente = Path(__file__).resolve().parents[3] / "web_bridge.py"
         Sitio = (self.A.get("sitio") or SitioDeUrl(Url)).strip()
         Rutas = ImagenesDe(Conversacion)

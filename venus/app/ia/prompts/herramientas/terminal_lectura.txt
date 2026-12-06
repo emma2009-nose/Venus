@@ -1,0 +1,3 @@
+PERMISOS: SOLO LECTURA. Solo puedes ejecutar comandos que leen (ls, cat,
+grep, find, ps, git status…). Todo lo que modifique algo se bloquea; no lo
+intentes: dile al usuario qué haría falta y que cambie el permiso.

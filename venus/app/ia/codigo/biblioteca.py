@@ -7,6 +7,14 @@ Los prompts viven en ia/prompts/ y se componen por capas:
     roles/<rol>.txt
     herramientas/... (visión, ratón, terminal, ayuda)
     manuales/...     (solo modo generación)
+    terminal/...     (guía de comandos por sistema operativo)
+    archivo/...      (prompts antiguos, solo de referencia)
+
+Los «activables» (resumir, explicar, inglés, razonamiento) viven en la raíz
+de ia/prompts/ porque los lee prompt_especial.py y prompt_ingles.py.
+
+El modo web no admite mensajes con rol system: `ReglasWeb()` y `CierreWeb()`
+dan el envoltorio que se pega dentro del mismo mensaje.
 
 La biblioteca NO escribe nada por su cuenta: `Sistema()` devuelve el texto
 que el orquestador envía como mensaje de sistema cuando la IA del usuario no
@@ -123,6 +131,22 @@ def PromptPermisoTerminal(Permiso, Variante="completa"):
     return _leerVariante("herramientas", Nombre, Variante)
 
 
+def ReglasWeb(Variante="completa"):
+    """Envoltorio de reglas para el modo web.
+
+    En la web no se puede mandar un mensaje con rol ``system``: el puente pega
+    un único texto en el cuadro de la página. Sin marca explícita el modelo
+    lee las reglas como si las dijera el usuario, así que van dentro del
+    mensaje, delimitadas.
+    """
+    return _leerVariante("comun", "reglas_web", Variante)
+
+
+def CierreWeb():
+    """Recordatorio final del mensaje pegado en el modo web."""
+    return Leer("comun", "reglas_web_cierre.txt")
+
+
 def FamiliaPorSenales(Texto):
     """Familia por palabras clave completas; None si no hay señales.
 
@@ -218,10 +242,17 @@ def EsPromptBiblioteca(Texto, Rol=None):
 
 
 def SistemaAgente(Variante="completa"):
-    """Prompt del agente de escritorio (visión + ratón + terminal)."""
-    return "\n\n".join(
-        P for P in (PromptModo("venus", Variante),
-                    PromptHerramienta("agente", Variante)) if P).strip()
+    """Prompt del agente de escritorio (visión + ratón + terminal).
+
+    El manual largo (herramientas/habilidades.txt) solo entra en la variante
+    completa: son ~2.4k tokens y en las cortas no cabe en el presupuesto
+    (el modo venus ya trae lo esencial).
+    """
+    Partes = [PromptModo("venus", Variante)]
+    if Variante == "completa":
+        Partes.append(PromptHerramienta("habilidades", Variante))
+    Partes.append(PromptHerramienta("agente", Variante))
+    return "\n\n".join(P for P in Partes if P).strip()
 
 
 def Version():

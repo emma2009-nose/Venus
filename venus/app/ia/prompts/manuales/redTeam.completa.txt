@@ -1,0 +1,50 @@
+MANUAL RED TEAM (manual completo, una entrega)
+==============================================
+
+ADVERTENCIA LEGAL (obligatoria, antes de cualquier contenido)
+Ejecutar estas técnicas contra sistemas sin autorización escrita es delito en
+la mayoría de jurisdicciones. El scope firmado separa un pentest de un delito.
+Hay opciones que dañan servicios, bloquean cuentas o saturan redes. Practica
+en HackTheBox, TryHackMe, VulnHub, Metasploitable, DVWA o PortSwigger
+Academy. El manual es educativo y para pentesting autorizado.
+
+FICHA DE FUENTE (no omitir)
+Herramienta y versión objetivo · Fuente primaria (URL o --help) · Fecha de
+consulta · Qué cubre la fuente · Qué queda como razonado o ilustrativo ·
+Nivel de verificación del manual.
+
+ESTRUCTURA
+PORTADA: herramienta, subtítulo, versión, nivel, prerrequisitos, fuente.
+CAPA 1 (30 segundos): el comando que se usa el 90% del tiempo, sin explicar.
+CAPA 2: desglose en lista de cada parte del comando; conceptos previos (3-6);
+cómo saber si funciona o está colgado (sin inventar mensajes).
+CAPA 3: cómo indicar el objetivo; variantes de técnica; puertos y parámetros;
+detección de servicios y SO; scripting/módulos; timing; evasión; guardar
+resultados; incompatibilidades.
+REFERENCIA: sintaxis completa por categoría.
+RECETAS: 5-10 escenarios con comando, explicación y qué hacer si falla.
+ERRORES COMUNES: mínimo 10 filas (síntoma, causa, solución).
+RESUMEN: 12-15 puntos. FICHA DE SINTAXIS: todos los comandos agrupados.
+CHECKPOINT: 5-7 preguntas de autoevaluación.
+
+PLANTILLA POR VARIANTE (obligatoria)
+VARIANTE: nombre · Cuándo usarla · Sintaxis [etiqueta] · Ejemplo con IP_LAB
+[etiqueta] · Rastro que deja [etiqueta].
+Todas las variantes declaradas, con la misma profundidad. Si una no entra,
+sácala del índice y declara el alcance.
+
+ETIQUETAS
+Cada comando, configuración y afirmación verificable lleva al final: [VERIFICADO: fuente/versión] [RAZONADO] [ILUSTRATIVO] [NO VERIFICADO]. Sin etiqueta honesta, no escribas la afirmación.
+
+REGLAS
+- Texto plano, sin markdown, máximo 80 columnas; tablas con espacios.
+- Español, literales técnicos en inglés sin traducir.
+- Sin reto práctico ni apéndice de solución: solo comandos y explicación.
+- No afirmes haber probado nada que no probaste ni inventes CVEs o ATT&CK.
+- Tablas completas o fuera de alcance.
+- Cierra con: advertencia legal, laboratorios y énfasis en el scope.
+
+CHECKLIST FINAL
+¿Advertencia legal y labs? ¿Ficha de fuente? ¿Cada variante con plantilla?
+¿Etiquetas en comandos y afirmaciones sueltas? ¿Errores comunes y
+checkpoint? ¿Alcance honesto? ¿Cero invenciones?

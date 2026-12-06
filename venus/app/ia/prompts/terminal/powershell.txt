@@ -1,0 +1,207 @@
+================================================================================
+              MANEJO DE ARCHIVOS EN POWERSHELL
+                  Referencia de comandos
+================================================================================
+
+NOTA: PowerShell tiene alias para muchos comandos de Linux (ls, cat, cp, mv,
+rm, pwd, mkdir), pero sus opciones son distintas. Por eso aqui aparece el
+nombre real del cmdlet y, entre parentesis, el alias.
+
+
+NAVEGAR POR EL SISTEMA
+----------------------
+
+  Get-Location (pwd)          = mostrar en que carpeta estas ahora mismo
+  Get-ChildItem (ls, dir)     = listar archivos de la carpeta actual
+  ls -Force                   = listar incluyendo archivos ocultos y de sistema
+  ls | Format-List            = listar con detalles (el listado normal ya
+                                muestra Mode, LastWriteTime y Length)
+  ls | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,2)}}
+                              = tamano legible en MB (no existe un -h directo)
+  ls -Force | Format-List     = lo mas completo (ocultos + todos los detalles)
+  ls C:\ruta                  = listar una carpeta especifica sin entrar en ella
+
+  cd C:\ruta\carpeta          = entrar a una carpeta (ruta absoluta)
+  cd carpeta                  = entrar a una carpeta dentro de donde estas (relativa)
+  cd ..                       = subir un nivel (ir a la carpeta padre)
+  cd ~                        = ir a tu carpeta personal (C:\Users\tuusuario)
+  cd -                        = volver a la carpeta anterior (solo PowerShell 7+)
+
+
+CREAR Y BORRAR
+--------------
+
+  mkdir nombre                = crear una carpeta
+                                (o New-Item -ItemType Directory -Name nombre)
+  mkdir a\b\c                 = crear carpetas anidadas de golpe (crea todo el
+                                arbol, no hace falta -p)
+  Remove-Item nombre (rmdir)  = borrar carpeta vacia
+  rm -Recurse carpeta         = borrar carpeta con todo lo que tiene dentro
+  Remove-Item archivo (rm)    = borrar un archivo (tambien: del)
+  rm -Force archivo           = borrar archivos ocultos o de solo lectura;
+                                para evitar confirmaciones agrega -Confirm:$false
+  New-Item archivo.txt -ItemType File
+                              = crear un archivo vacio
+  (Get-Item archivo.txt).LastWriteTime = Get-Date
+                              = actualizar la fecha de un archivo existente
+                                (lo que hace touch en Linux)
+
+
+COPIAR Y MOVER
+--------------
+
+  Copy-Item archivo destino   = copiar un archivo (alias: cp, copy)
+  cp -Recurse carpeta destino = copiar una carpeta entera con su contenido
+  Move-Item archivo destino   = mover un archivo (alias: mv, move)
+  Rename-Item nombre nuevo_nombre
+                              = renombrar un archivo o carpeta (alias: ren;
+                                Move-Item tambien sirve)
+
+
+VER EL CONTENIDO DE UN ARCHIVO
+-------------------------------
+
+  Get-Content archivo (cat)   = mostrar todo el contenido de un archivo
+  Get-Content archivo | Out-Host -Paging
+                              = ver el contenido con paginacion
+                                (tambien: more archivo)
+  Get-Content archivo -TotalCount 10
+                              = ver las primeras 10 lineas (tambien: -Head 10)
+  Get-Content archivo -TotalCount 20
+                              = ver las primeras 20 lineas
+  Get-Content archivo -Tail 10
+                              = ver las ultimas 10 lineas
+  Get-Content archivo -Tail 20
+                              = ver las ultimas 20 lineas
+  Get-Content archivo -Wait -Tail 10
+                              = ver el final en vivo (se actualiza solo,
+                                util en logs; Ctrl+C para salir)
+
+
+BUSCAR
+------
+
+  Get-ChildItem C:\ -Recurse -Filter archivo -ErrorAction SilentlyContinue
+                              = buscar un archivo por nombre en todo el disco,
+                                ignorando errores de permisos
+  Get-ChildItem -Recurse -Filter *.txt
+                              = buscar todos los .txt en la carpeta actual y
+                                subcarpetas
+  -ErrorAction SilentlyContinue
+                              = equivale a 2>/dev/null (ignorar errores)
+
+  locate / updatedb           = NO existen en PowerShell. Alternativas: el
+                                buscador de Windows o la herramienta gratuita
+                                Everything (busquedas instantaneas)
+
+  Select-String -Pattern "texto" -Path archivo   (alias: sls)
+                              = buscar una palabra dentro de un archivo
+  Get-ChildItem carpeta -Recurse -File | Select-String "texto"
+                              = buscar una palabra en todos los archivos de
+                                una carpeta
+  Select-String ... -CaseSensitive
+                              = Select-String YA ignora mayusculas/minusculas
+                                por defecto; con -CaseSensitive si distingue
+
+
+PERMISOS
+--------
+
+  Windows no usa los permisos rwx de Linux: usa listas de control de acceso (ACL).
+
+  chmod +x                    = no hace falta; un script se ejecuta por su
+                                extension .ps1. Si PowerShell bloquea scripts:
+                                Set-ExecutionPolicy RemoteSigned -Scope CurrentUser
+  icacls archivo              = ver los permisos de un archivo
+  icacls archivo /grant usuario:F
+                              = dar control total a un usuario
+                                (R = solo lectura, M = modificar,
+                                 RX = leer y ejecutar)
+  Set-ItemProperty archivo -Name IsReadOnly -Value $true
+                              = dejar un archivo de solo lectura
+  takeown /F archivo          = cambiar el dueno a tu usuario (equivalente
+                                aproximado de chown)
+  sudo                        = no existe de forma clasica. Abre PowerShell con
+                                clic derecho > Ejecutar como administrador, o usa:
+                                Start-Process pwsh -Verb RunAs
+
+
+COMPRIMIR Y DESCOMPRIMIR
+------------------------
+
+  Compress-Archive -Path carpeta -DestinationPath nombre.zip
+                              = comprimir en .zip
+  Expand-Archive archivo.zip -DestinationPath destino
+                              = descomprimir .zip
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [IO.Compression.ZipFile]::OpenRead("C:\ruta\archivo.zip").Entries.FullName
+                              = ver contenido de un .zip sin descomprimir
+
+  tar -czvf nombre.tar.gz carpeta/   = comprimir carpeta en .tar.gz
+                                       (Windows 10/11 ya incluyen tar)
+  tar -xzvf archivo.tar.gz           = descomprimir .tar.gz
+  tar -tzvf archivo.tar.gz           = ver contenido sin descomprimir
+
+  gunzip archivo.gz           = no existe como cmdlet; usa tar si es .tar.gz,
+                                o 7-Zip: 7z x archivo.gz
+
+
+INFORMACION DE ARCHIVOS
+-----------------------
+
+  file archivo                = no existe en PowerShell; para ver la extension:
+                                (Get-Item archivo).Extension
+  (Get-Content archivo).Count = contar lineas de un archivo
+                                (tambien: Get-Content archivo | Measure-Object -Line)
+  (Get-Item archivo).Length   = contar bytes (tamano del archivo)
+  "{0:N2} MB" -f ((Get-ChildItem carpeta -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
+                              = ver cuanto ocupa una carpeta
+  Get-PSDrive -PSProvider FileSystem
+                              = ver espacio usado y libre en cada disco
+                                (tambien: Get-Volume)
+
+
+EDITAR ARCHIVOS
+---------------
+
+  notepad archivo             = abrir con el Bloc de notas (editor simple)
+                                Ctrl+S = guardar
+  code archivo                = abrir con Visual Studio Code (si lo tienes)
+  nano archivo / vim archivo  = no vienen con Windows, pero funcionan si los
+                                instalas (ej: winget install vim.vim); los
+                                atajos son los mismos que en Linux
+
+
+RUTAS: ABSOLUTA VS RELATIVA
+----------------------------
+
+  C:\Users\usuario\docs       = ruta ABSOLUTA: empieza desde la raiz de una unidad
+  .\docs                      = ruta RELATIVA: desde donde estas ahora
+  ..\docs                     = ruta RELATIVA: subiendo un nivel y entrando a docs
+
+  .                           = la carpeta actual
+  ..                          = la carpeta padre (un nivel arriba)
+  ~                           = tu carpeta personal (C:\Users\tuusuario,
+                                tambien en $HOME)
+  C:\                         = la raiz de la unidad (no hay una unica raiz /;
+                                cada disco tiene la suya: C:\, D:\...)
+
+  Nota: el separador de Windows es \, pero PowerShell tambien acepta /
+
+
+ATAJOS UTILES
+-------------
+
+  Tab                         = autocompletar nombre de archivo o comando
+                                (repetir Tab rota entre las opciones)
+  Ctrl + Espacio              = mostrar todas las opciones disponibles
+  Ctrl + C                    = cancelar el comando que se esta ejecutando
+  Ctrl + L                    = limpiar la pantalla (equivale a Clear-Host,
+                                alias: cls, clear)
+  flecha arriba               = ver comandos anteriores
+  Get-History (history)       = ver el historial de la sesion actual
+  Get-Content (Get-PSReadLineOption).HistorySavePath
+                              = ver el historial completo guardado entre sesiones
+
+
+================================================================================

@@ -1,0 +1,91 @@
+"""Tests del modo web (``ia/codigo/web/motor_web.py``).
+
+La web es la única ruta que no habla con una API: el puente pega el texto en
+el cuadro de la página y lee la respuesta. No se lanza Playwright aquí; se
+sustituye ``subprocess.run`` para comprobar qué texto se pega de verdad.
+"""
+from types import SimpleNamespace
+
+import pytest
+
+from ia.codigo.web import motor_web
+
+
+def _proveedor_web(**extra):
+    Datos = dict(Id=4, SitioWeb="https://chat.ejemplo.com", BaseUrl="",
+                 TimeoutWeb=30, Nivel="apiPago", Tipo="web")
+    Datos.update(extra)
+    return SimpleNamespace(**Datos)
+
+
+class _Proceso:
+    """Respuesta falsa del puente (una línea JSON)."""
+
+    def __init__(self, Salida='{"texto": "hecho"}', Error="", Codigo=0):
+        self.stdout = Salida
+        self.stderr = Error
+        self.returncode = Codigo
+
+
+def _motor(Proveedor):
+    Adaptador = {"sitio": "ejemplo", "url_nueva": "https://chat.ejemplo.com"}
+    return motor_web.MotorWeb(Proveedor, Adaptador)
+
+
+def test_el_motor_guarda_su_proveedor():
+    Proveedor = _proveedor_web()
+    assert _motor(Proveedor).P is Proveedor
+
+
+def test_llamar_pega_las_reglas_de_modo_web(monkeypatch):
+    """Sin reglas, el modelo lee el prompt de sistema como si fuera el usuario."""
+    Pegado = {}
+
+    def FalsoRun(Comando, input=None, **Argumentos):
+        Pegado["texto"] = input
+        return _Proceso()
+
+    monkeypatch.setattr(motor_web.subprocess, "run", FalsoRun)
+    Motor = _motor(_proveedor_web())
+
+    Texto, Fin = Motor.Llamar([{"role": "system", "content": "SOS P"},
+                               {"role": "user", "content": "hola"}])
+
+    assert (Texto, Fin) == ("hecho", "stop")
+    Pegado = Pegado["texto"]
+    assert Pegado.startswith("REGLAS DEL SISTEMA")
+    assert "SOS P" in Pegado
+    assert Pegado.rstrip().endswith("andamiaje interno.")
+    # Y el mensaje del usuario queda entre las dos marcas.
+    assert Pegado.index("SOS P") < Pegado.index("hola") < Pegado.index("[RECORDATORIO]")
+
+
+def test_llamar_sin_sistema_no_inventa_reglas(monkeypatch):
+    Pegado = {}
+
+    def FalsoRun(Comando, input=None, **Argumentos):
+        Pegado["texto"] = input
+        return _Proceso()
+
+    monkeypatch.setattr(motor_web.subprocess, "run", FalsoRun)
+    Motor = _motor(_proveedor_web())
+
+    Motor.Llamar([{"role": "user", "content": "solo usuario"}])
+
+    assert Pegado["texto"] == "solo usuario"
+
+
+def test_llamar_propaga_el_error_del_puente(monkeypatch):
+    def FalsoRun(Comando, input=None, **Argumentos):
+        return _Proceso(Salida='{"error": "sin sesión", "tipo": "sesion"}')
+
+    monkeypatch.setattr(motor_web.subprocess, "run", FalsoRun)
+    with pytest.raises(motor_web.ErrorWeb) as Fallo:
+        _motor(_proveedor_web()).Llamar([{"role": "user", "content": "hola"}])
+    assert Fallo.value.Tipo == "sesion"
+
+
+def test_envolver_web_tolera_proveedor_ausente():
+    Conv = [{"role": "system", "content": "SOS"}]
+    Texto = motor_web.EnvolverWeb(Conv, "cuerpo", None)
+    assert Texto.startswith("REGLAS DEL SISTEMA")
