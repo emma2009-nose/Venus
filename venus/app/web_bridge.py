@@ -77,6 +77,20 @@ def main():
                     time.sleep(1)
                 return 0
 
+            # Sitios donde el chat exige cuenta: avisar en vez de esperar.
+            if A.get("sesion_obligatoria") and A.get("sin_sesion"):
+                # La página redirige/pinta el estado tras cargar: se espera.
+                Pagina.wait_for_timeout(2500)
+                try:
+                    if Pagina.locator(A["sin_sesion"]).first.is_visible():
+                        print(json.dumps({
+                            "error": f"No hay sesión iniciada en «{Sitio}». "
+                                     "Pulsa «Abrir navegador» e inicia sesión.",
+                            "tipo": "sesion"}, ensure_ascii=False))
+                        return 0
+                except Exception:
+                    pass
+
             # Espera a que aparezca el cuadro de entrada. Si el sitio pide
             # login, el usuario puede entrar en la ventana abierta y seguimos.
             Encontrado = False
@@ -108,7 +122,8 @@ def main():
                 try:
                     SubirAdjuntos(Pagina, A, Args.imagen)
                 except ErrorWeb as E:
-                    print(json.dumps({"error": str(E)}, ensure_ascii=False))
+                    print(json.dumps({"error": str(E), "tipo": E.Tipo},
+                                     ensure_ascii=False))
                     return 0
                 except Exception as E:
                     print(json.dumps({

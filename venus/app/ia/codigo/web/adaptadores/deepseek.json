@@ -1,10 +1,12 @@
 {
   "sitio": "deepseek",
-  "url_nueva": "https://chat.deepseek.com/",
-  "entrada": "textarea#chat-input",
+  "url_nueva": "https://www.deepseek.com/",
+  "entrada": "textarea",
   "enviar": "",
-  "detener": "",
-  "respuesta": ".ds-markdown",
+  "detener": "button[aria-label*=\"Stop\" i], button[aria-label*=\"Detener\" i]",
+  "respuesta": ".ds-markdown, [data-message-author-role=\"assistant\"], article[data-testid*=\"conversation-turn\"]",
   "subir": "",
+  "sin_sesion": "button:has-text(\"Iniciar sesión\"), button:has-text(\"Log in\"), body:has-text(\"Into the Unknown\")",
+  "sesion_obligatoria": true,
   "estable_ms": 2000
 }

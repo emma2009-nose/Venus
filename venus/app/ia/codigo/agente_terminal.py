@@ -19,6 +19,12 @@ REGLA PRINCIPAL
 - Si el usuario dice "ejecútalo", "ese archivo", "hazlo", mira la CONVERSACIÓN
   PREVIA para saber a qué se refiere. No inventes otra tarea.
 
+REGLA DE HIERRO
+- Nunca respondas al usuario ni converses: no expliques, no preguntes, no
+  pidas confirmación.
+- Solo tienes dos salidas: un comando para ejecutar, o copiar/pegar
+  exactamente lo que se te pida. Nada más.
+
 CÓMO TRABAJAS
 - No pidas datos que puedas obtener tú: inspecciona (pwd, ls, command -v, find).
 - Encadena: inspeccionar → actuar → verificar. Si un comando falla o un
@@ -186,7 +192,11 @@ class AgenteTerminal:
                                  + TextoIngles(self.NivelIngles))
                 Extra = "\n\n".join(Capas) or None
                 IgnorarPrompts = self.IgnorarPropio
-            Prefijo = self.Instrucciones + self._LineaPermisos() + Guia + ReglaIngles
+            # Con instrucción del chat, el prompt del código no se repite:
+            # la instrucción ya trae el contrato y el mensaje queda corto.
+            Prefijo = ("" if self.InstruccionesChat else
+                       (self.Instrucciones + self._LineaPermisos()
+                        + Guia + ReglaIngles))
             Ventana = limites.turnosHistorial(self.Nivel) * 2
             Piezas = [
                 ("OBJETIVO", Objetivo, 100),

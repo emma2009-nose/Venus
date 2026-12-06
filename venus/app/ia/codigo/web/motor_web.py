@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -69,7 +70,26 @@ def SitioDeUrl(Url):
         return "claude"
     if "deepseek" in Host:
         return "deepseek"
-    return ""
+    # Cualquier otra web de IA: nombre de sitio derivado del dominio, para
+    # que el usuario pueda sobrescribir su JSON en web_adaptadores.
+    return re.sub(r"[^a-z0-9]+", "_", Host).strip("_")
+
+
+def AdaptadorGenerico(Sitio=""):
+    """Selectores amplios para cualquier web de chat con IA."""
+    return {
+        "sitio": Sitio,
+        "entrada": ("textarea, [contenteditable=\"true\"], "
+                    "div[role=\"textbox\"], .ProseMirror, .ql-editor"),
+        "enviar": "",
+        "detener": ("button[aria-label*=\"Stop\" i], "
+                    "button[aria-label*=\"Detener\" i]"),
+        "respuesta": ("[data-message-author-role=\"assistant\"], "
+                      ".model-response-text, .ds-markdown, "
+                      ".font-claude-response, .markdown, "
+                      "article[data-testid*=\"conversation-turn\"]"),
+        "estable_ms": 1500,
+    }
 
 
 def CargarAdaptador(Sitio):
@@ -81,7 +101,8 @@ def CargarAdaptador(Sitio):
         Datos = _LeerJson(Carpeta / f"{Sitio}.json")
         if Datos:
             return Datos
-    return {}
+    # Sin adaptador propio: se intenta con los selectores genéricos.
+    return AdaptadorGenerico(Sitio)
 
 
 def _DominiosDe(Url):
@@ -565,7 +586,7 @@ class MotorWeb:
                 "navegador",
                 f"Salida inesperada del puente: {(Proc.stderr or Salida)[:300]}")
         if Datos.get("error"):
-            raise ErrorWeb("adaptador", Datos["error"])
+            raise ErrorWeb(Datos.get("tipo") or "adaptador", Datos["error"])
         return Datos.get("texto", ""), "stop"
 
     def _Pagina(self, Pw):
