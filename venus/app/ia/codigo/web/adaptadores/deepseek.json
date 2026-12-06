@@ -1,0 +1,9 @@
+{
+  "sitio": "deepseek",
+  "url_nueva": "https://chat.deepseek.com/",
+  "entrada": "textarea#chat-input",
+  "enviar": "",
+  "detener": "",
+  "respuesta": ".ds-markdown",
+  "estable_ms": 2000
+}

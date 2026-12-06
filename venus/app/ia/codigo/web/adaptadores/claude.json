@@ -1,0 +1,9 @@
+{
+  "sitio": "claude",
+  "url_nueva": "https://claude.ai/new",
+  "entrada": "div.ProseMirror",
+  "enviar": "button[aria-label=\"Send Message\"], button[aria-label=\"Send message\"], button[aria-label=\"Send\"]",
+  "detener": "button[aria-label=\"Stop\"], button[aria-label=\"Detener\"]",
+  "respuesta": ".font-claude-response",
+  "estable_ms": 1500
+}

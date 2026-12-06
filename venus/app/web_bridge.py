@@ -1,0 +1,143 @@
+"""Puente de la web: abre el navegador, pega el mensaje y devuelve la respuesta.
+
+Se ejecuta como un proceso suelto desde la terminal (igual que un script normal):
+
+    python web_bridge.py --url https://gemini.google.com/app --perfil ~/.venus/ias/4/navegador
+    (el mensaje se pasa por stdin)
+
+    python web_bridge.py --url ... --perfil ... --solo-abrir   # abre y espera
+
+Salida: una línea JSON  {"texto": "..."}  o  {"error": "..."}.
+"""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent
+sys.path.insert(0, str(RAIZ))
+
+from ia.codigo.web.motor_web import (
+    CargarAdaptador, SitioDeUrl, LeerCookiesFirefox, _DominiosDe)
+
+
+def main():
+    Ap = argparse.ArgumentParser()
+    Ap.add_argument("--url", required=True)
+    Ap.add_argument("--perfil", required=True)
+    Ap.add_argument("--sitio", default="")
+    Ap.add_argument("--solo-abrir", action="store_true")
+    Ap.add_argument("--timeout", type=int, default=180)
+    Ap.add_argument("--headless", action="store_true")
+    Ap.add_argument("--login-espera", type=int, default=120)
+    Args = Ap.parse_args()
+
+    Sitio = (Args.sitio or SitioDeUrl(Args.url)).strip()
+    A = CargarAdaptador(Sitio)
+    if not A:
+        print(json.dumps({"error": f"Sin adaptador para {Args.url!r} (sitio={Sitio!r})."}, ensure_ascii=False))
+        return 0
+    if not A.get("entrada") or not A.get("respuesta"):
+        print(json.dumps({"error": f"El adaptador «{Sitio}» está incompleto."}, ensure_ascii=False))
+        return 0
+
+    Mensaje = ""
+    if not Args.solo_abrir:
+        Mensaje = sys.stdin.read()
+
+    Directorio = Path(Args.perfil).expanduser()
+    Directorio.mkdir(parents=True, exist_ok=True)
+
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as Pw:
+        Contexto = Pw.chromium.launch_persistent_context(
+            str(Directorio), headless=Args.headless,
+            args=["--no-first-run", "--no-default-browser-check",
+                  "--disable-dev-shm-usage"])
+        try:
+            # Reutiliza la sesión que el usuario ya tiene en Firefox (si la hay).
+            try:
+                Cookies = LeerCookiesFirefox(_DominiosDe(Args.url))
+                # Solo si el perfil del navegador aun no tiene sesion de ese sitio.
+                if Cookies and not Contexto.cookies(Args.url):
+                    Contexto.add_cookies(Cookies)
+            except Exception:
+                pass
+            Pagina = Contexto.pages[0] if Contexto.pages else Contexto.new_page()
+            Pagina.goto(Args.url, wait_until="domcontentloaded")
+            if Args.solo_abrir:
+                # Deja el navegador abierto hasta que el usuario lo cierre.
+                while True:
+                    if Pagina.is_closed():
+                        break
+                    time.sleep(1)
+                return 0
+
+            # Espera a que aparezca el cuadro de entrada. Si el sitio pide
+            # login, el usuario puede entrar en la ventana abierta y seguimos.
+            Encontrado = False
+            FinEspera = time.monotonic() + max(5, Args.login_espera)
+            while time.monotonic() < FinEspera:
+                try:
+                    Pagina.locator(A["entrada"]).first.wait_for(
+                        state="visible", timeout=2000)
+                    Encontrado = True
+                    break
+                except Exception:
+                    if Pagina.is_closed():
+                        break
+            if not Encontrado:
+                print(json.dumps({
+                    "error": f"No aparece el selector de entrada «{A['entrada']}». "
+                             "Inicia sesión en el navegador (botón «Abrir navegador») "
+                             "o revisa el adaptador."}, ensure_ascii=False))
+                return 0
+
+            Antes = Pagina.locator(A["respuesta"]).count()
+            Pagina.locator(A["entrada"]).first.fill(Mensaje)
+            if A.get("enviar"):
+                try:
+                    Pagina.locator(A["enviar"]).first.wait_for(state="visible", timeout=10000)
+                    Pagina.locator(A["enviar"]).first.click()
+                except Exception:
+                    print(json.dumps({"error": f"No aparece el botón enviar «{A['enviar']}»."}, ensure_ascii=False))
+                    return 0
+            else:
+                Pagina.locator(A["entrada"]).first.press("Enter")
+
+            Emitido = ""
+            Inicio = time.monotonic()
+            UltimoCambio = Inicio
+            Estable = (int(A.get("estable_ms") or 1500) or 1500) / 1000
+            while True:
+                Nodos = Pagina.locator(A["respuesta"])
+                if Nodos.count() > Antes:
+                    Actual = (Nodos.last.inner_text() or "").strip()
+                    if Actual != Emitido:
+                        Emitido = Actual
+                        UltimoCambio = time.monotonic()
+                Generando = False
+                if A.get("detener"):
+                    try:
+                        Det = Pagina.locator(A["detener"])
+                        Generando = Det.count() > 0 and Det.first.is_visible()
+                    except Exception:
+                        Generando = False
+                if Emitido and not Generando and time.monotonic() - UltimoCambio > Estable:
+                    break
+                if time.monotonic() - Inicio > Args.timeout:
+                    break
+                Pagina.wait_for_timeout(250)
+            print(json.dumps({"texto": Emitido}, ensure_ascii=False))
+            return 0
+        finally:
+            try:
+                Contexto.close()
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())

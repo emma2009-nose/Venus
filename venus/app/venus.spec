@@ -21,6 +21,8 @@ DATOS = [
     # existir junto al modulo control.py tambien en el build.
     (str(RAIZ / "ia" / "codigo" / "captura_screencast.py"), "ia/codigo"),
     (str(RAIZ / "ia" / "codigo" / "captura_wayland.py"), "ia/codigo"),
+    # Selectores del modo web (se pueden corregir en ~/.venus).
+    (str(RAIZ / "ia" / "codigo" / "web" / "adaptadores"), "ia/codigo/web/adaptadores"),
 ]
 
 ICONO = RAIZ / "venus.ico"
@@ -36,6 +38,18 @@ elif sys.platform == "darwin":
     HIDDENIMPORTS += ["pyttsx3.drivers.nsss"]
 else:
     HIDDENIMPORTS += ["pyttsx3.drivers.espeak", "pyttsx3.drivers._espeak"]
+
+# Modo web: Playwright necesita su driver (node) ademas del paquete. No se
+# empaquetan navegadores.
+try:
+    import playwright
+    _PW_DRIVER = Path(playwright.__file__).resolve().parent / "driver"
+    if _PW_DRIVER.is_dir():
+        DATOS.append((str(_PW_DRIVER), "playwright/driver"))
+    HIDDENIMPORTS += ["playwright", "playwright.sync_api", "playwright.async_api",
+                      "playwright._impl._driver", "greenlet"]
+except Exception:
+    pass
 
 a = Analysis(
     ["Venus.py"],

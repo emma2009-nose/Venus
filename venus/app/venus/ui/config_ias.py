@@ -10,7 +10,9 @@ Se abre antes de la ventana principal. Cada slot corresponde a un nodo fijo:
 No hay ninguna API ni modelo precargado: el usuario los pone aquí.
 """
 import logging
+import os
 import ssl
+import sys
 import threading
 import tkinter as tk
 from tkinter import messagebox
@@ -140,6 +142,11 @@ class VentanaConfigIA:
         self._Estados = {}
         self._Razonamiento = {}
         self._Modo = {}
+        self._ConductorVar = {}
+        self._MarcoConductor = {}
+        self._SitioWebVar = {}
+        self._CampoSitioWeb = {}
+        self._MarcoSitioWeb = {}
         self._Nivel = {}
         self._ModoAnterior = {}
         self._CheckRazonamiento = {}
@@ -396,7 +403,8 @@ class VentanaConfigIA:
             fg=ColorTexto, bg=Panel,
         ).pack(side=tk.LEFT)
         VarModo = tk.StringVar(master=self.VentanaConfig, value="api")
-        for TextoModo, ValorModo in (("API", "api"), ("IA local", "local")):
+        for TextoModo, ValorModo in (("API", "api"), ("IA local", "local"),
+                                      ("Web", "web")):
             tk.Radiobutton(
                 FilaInferior, text=TextoModo, variable=VarModo,
                 value=ValorModo, command=lambda: self._CambiarModo(IdIA),
@@ -433,6 +441,46 @@ class VentanaConfigIA:
                 bg=Panel, activebackground=Panel, activeforeground=Lila,
                 selectcolor=Panel, highlightthickness=0,
             ).pack(side=tk.LEFT, padx=(4, 0))
+        FilaConductor = tk.Frame(Tarjeta, bg=Panel)
+        FilaConductor.grid(row=8, column=0, columnspan=3, sticky="we",
+                           padx=10, pady=(0, 8))
+        tk.Label(
+            FilaConductor, text="Tipo de IA:", font=(FuenteLectura, 8),
+            fg=ColorTexto, bg=Panel,
+        ).pack(side=tk.LEFT)
+        VarConductor = tk.StringVar(master=self.VentanaConfig, value="local")
+        for TextoC, ValorC in (("Local", "local"), ("API", "api")):
+            tk.Radiobutton(
+                FilaConductor, text=TextoC, variable=VarConductor,
+                value=ValorC, font=(FuenteLectura, 8), fg=ColorTexto,
+                bg=Panel, activebackground=Panel, activeforeground=Lila,
+                selectcolor=Panel, highlightthickness=0,
+            ).pack(side=tk.LEFT, padx=(4, 0))
+        self._ConductorVar[IdIA] = VarConductor
+        self._MarcoConductor[IdIA] = FilaConductor
+        FilaConductor.grid_remove()
+
+        FilaSitioWeb = tk.Frame(Tarjeta, bg=Panel)
+        FilaSitioWeb.grid(row=9, column=0, columnspan=3, sticky="we",
+                          padx=10, pady=(0, 8))
+        tk.Label(
+            FilaSitioWeb, text="Sitio web (URL):", font=(FuenteLectura, 9),
+            fg=ColorTexto, bg=Panel,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        VarSitioWeb = tk.StringVar(master=self.VentanaConfig, value="")
+        CampoSitioWeb = tk.Entry(
+            FilaSitioWeb, textvariable=VarSitioWeb, font=(FuenteMono, 9))
+        CampoSitioWeb.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        instalar_texto(CampoSitioWeb, Editable=True)
+        self._Boton(
+            FilaSitioWeb, "Abrir navegador",
+            lambda: self._AbrirNavegador(IdIA), Compacto=True,
+        ).pack(side=tk.LEFT)
+        self._SitioWebVar[IdIA] = VarSitioWeb
+        self._CampoSitioWeb[IdIA] = CampoSitioWeb
+        self._MarcoSitioWeb[IdIA] = FilaSitioWeb
+        FilaSitioWeb.grid_remove()
+
         self._Nivel[IdIA] = VarNivel
         self._Razonamiento[IdIA] = VarRazonamiento
         self._Modo[IdIA] = VarModo
@@ -473,16 +521,26 @@ class VentanaConfigIA:
                 if Valor:
                     Campos[Clave].insert(0, Valor)
             EsLocal = Proveedor.Tipo == "local"
-            Modo = "local" if EsLocal else "api"
+            if Proveedor.Tipo == "local":
+                Modo = "local"
+            elif Proveedor.Tipo == "web":
+                Modo = "web"
+            else:
+                Modo = "api"
             self._Modo[Proveedor.Id].set(Modo)
             self._ModoAnterior[Proveedor.Id] = Modo
+            self._ConductorVar[Proveedor.Id].set(
+                Proveedor.Conductor if Proveedor.Conductor in ("local", "api")
+                else "local")
+            self._SitioWebVar[Proveedor.Id].set(Proveedor.SitioWeb)
             self._Razonamiento[Proveedor.Id].set(
                 Proveedor.Razonamiento == "off")
             self._Nivel[Proveedor.Id].set(
                 Proveedor.Modo if Proveedor.Modo in ("auto", "alto", "medio", "bajo")
                 else "auto")
             self._CheckRazonamiento[Proveedor.Id].config(
-                state="disabled" if EsLocal else "normal")
+                state="disabled" if EsLocal or Modo == "web" else "normal")
+            self._AplicarModoVista(Proveedor.Id, Modo)
             self._PintarEstado(Proveedor.Id)
 
     def _Estado(self, IdIA):
@@ -490,7 +548,15 @@ class VentanaConfigIA:
         Base = Campos["base"].get().strip()
         Clave = Campos["clave"].get().strip()
         Modelo = Campos["modelo"].get().strip()
-        Etiqueta = "IA local" if self._Modo[IdIA].get() == "local" else "API"
+        Modo = self._Modo[IdIA].get()
+        if Modo == "web":
+            Sitio = (self._SitioWebVar[IdIA].get().strip() or Base)
+            if Sitio:
+                return True, "[+] Web lista", ColorExito
+            if IdIA in (3, 5) and not Sitio:
+                return False, "[·] opcional (sin configurar)", Apagado
+            return False, "[!] Web: falta el sitio web (URL)", ColorError
+        Etiqueta = "IA local" if Modo == "local" else "API"
         if Base and Clave and Modelo:
             return True, f"[+] {Etiqueta} lista", ColorExito
         if IdIA in (3, 5) and not (Base or Clave or Modelo):
@@ -578,8 +644,11 @@ class VentanaConfigIA:
                 Alias=(self._VarAlias.get().strip()
                        if self.SoloId and self._VarAlias is not None else None),
                 Razonamiento=("off" if self._Razonamiento[IdIA].get() else "auto"),
-                Tipo=("local" if self._Modo[IdIA].get() == "local" else "api"),
+                Tipo=("local" if self._Modo[IdIA].get() == "local"
+                      else ("web" if self._Modo[IdIA].get() == "web" else "api")),
                 Modo=self._Nivel[IdIA].get(),
+                Conductor=self._ConductorVar[IdIA].get(),
+                SitioWeb=self._SitioWebVar[IdIA].get().strip(),
             )
 
     def _SeleccionarPerfil(self, Nombre):
@@ -730,13 +799,30 @@ class VentanaConfigIA:
         for Campos in self._Campos.values():
             Campos["clave"].config(show=Mostrar)
 
+    def _AplicarModoVista(self, IdIA, Modo):
+        """Muestra la seccion web (Tipo de IA + Sitio web) solo en modo Web."""
+        Web = Modo == "web"
+        for Dicc in (self._MarcoConductor, self._MarcoSitioWeb):
+            Marco = Dicc.get(IdIA)
+            if Marco is None:
+                continue
+            if Web:
+                Marco.grid()
+            else:
+                Marco.grid_remove()
+
     def _CambiarModo(self, IdIA):
-        """Cambia el slot entre API remota e IA local."""
+        """Cambia el slot entre API, IA local y Web."""
         Modo = self._Modo[IdIA].get()
         if Modo == self._ModoAnterior.get(IdIA):
             return
         self._ModoAnterior[IdIA] = Modo
+        self._AplicarModoVista(IdIA, Modo)
         Campos = self._Campos[IdIA]
+        if Modo == "web":
+            self._CheckRazonamiento[IdIA].config(state="disabled")
+            self._PintarEstado(IdIA)
+            return
         Campos["modelo"].delete(0, tk.END)
         if Modo == "local":
             Base = Campos["base"].get().strip()
@@ -755,6 +841,34 @@ class VentanaConfigIA:
                 Campos["clave"].delete(0, tk.END)
             self._CheckRazonamiento[IdIA].config(state="normal")
             self._PintarEstado(IdIA)
+
+    def _AbrirNavegador(self, IdIA):
+        """Abre el NAVEGADOR PREDETERMINADO del usuario en la web del slot."""
+        import subprocess
+        Url = (self._SitioWebVar[IdIA].get().strip()
+               or self._Campos[IdIA]["base"].get().strip())
+        if not Url:
+            messagebox.showinfo("Web", "Escribe primero el sitio web (URL).",
+                                parent=self.VentanaConfig)
+            return
+        self._GuardarPerfilActual()
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(Url)  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", Url])
+            else:
+                subprocess.Popen(["xdg-open", Url],
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+            self._Estados[IdIA].config(
+                text="[+] Navegador predeterminado abierto. Inicia sesión ahí.",
+                fg=ColorExito)
+        except Exception as E:
+            logging.exception("No se pudo abrir el navegador predeterminado")
+            messagebox.showerror(
+                "Web", f"No se pudo abrir el navegador:\n{E}",
+                parent=self.VentanaConfig)
 
     def _VerModelos(self, IdIA, Campo="modelo"):
         Campos = self._Campos[IdIA]

@@ -90,11 +90,20 @@ class NodoIA:
     def __init__(self, Proveedor):
         self.Proveedor = Proveedor
         self.Nombre = f"{Proveedor.Rol} · {Proveedor.Nombre}"
-        self.Cliente = OpenAI(
-            api_key=Proveedor.ApiKey or "ollama",
-            base_url=Proveedor.BaseUrl,
-            max_retries=0,
-        )
+        self.EsWeb = Proveedor.Tipo == "web"
+        self.Motor = None
+        if self.EsWeb:
+            from .web.motor_web import MotorWeb, CargarAdaptador, SitioDeUrl
+            self.Cliente = None
+            UrlWeb = (getattr(Proveedor, "SitioWeb", "")
+                      or getattr(Proveedor, "BaseUrl", ""))
+            self.Motor = MotorWeb(Proveedor, CargarAdaptador(SitioDeUrl(UrlWeb)))
+        else:
+            self.Cliente = OpenAI(
+                api_key=Proveedor.ApiKey or "ollama",
+                base_url=Proveedor.BaseUrl,
+                max_retries=0,
+            )
         self.Prompts = LeerPrompts(Proveedor.Id)
         self.Nivel = limites.nivelDeProveedor(Proveedor)
         self.EsLocal = limites.esLocal(self.Nivel)
@@ -264,6 +273,14 @@ class NodoIA:
         return Contenido
 
     def _Llamar(self, Mensajes, Tokens, AlFragmento=None):
+        if self.EsWeb:
+            from .web.motor_web import ErrorWeb
+            try:
+                return self.Motor.Llamar(Mensajes, Tokens, AlFragmento)
+            except ErrorWeb as E:
+                if E.Tipo == "sesion":
+                    raise ErrorIAConfiguracion(f"{self.Nombre}: {E}") from E
+                raise ErrorIA(f"{self.Nombre}: {E}") from E
         Extra = {}
         EsLocal = self.EsLocal
         if EsLocal:

@@ -23,6 +23,7 @@ presupuestos = {
     "local16": 1800,
     "apiGratis": 12000,
     "apiPago": 32000,
+    "web": 12000,
 }
 
 niveles = tuple(presupuestos)
@@ -124,8 +125,8 @@ def varianteDe(nivel):
 
 def turnosHistorial(nivel):
     """Turnos recientes que se mandan a P (el resto se resume)."""
-    return {"local8": 4, "local16": 4, "apiGratis": 6, "apiPago": 10}.get(
-        nivel, 4)
+    return {"local8": 4, "local16": 4, "apiGratis": 6, "apiPago": 10,
+            "web": 6}.get(nivel, 4)
 
 
 def esLocal(nivel):
@@ -180,6 +181,8 @@ def nivelDeProveedor(proveedor):
     Forzado = (os.environ.get("VENUS_NIVEL") or "").strip()
     if Forzado.lower() in Mapa:
         return Mapa[Forzado.lower()]
+    if getattr(proveedor, "Tipo", "") == "web":
+        return "web"
     Base = ((getattr(proveedor, "BaseUrl", "") or "") + " "
             + (getattr(proveedor, "Tipo", "") or "")).lower()
     EsLocal = (getattr(proveedor, "Tipo", "") == "local"

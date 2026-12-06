@@ -1,0 +1,9 @@
+{
+  "sitio": "gemini",
+  "url_nueva": "https://gemini.google.com/app",
+  "entrada": "div.ql-editor",
+  "enviar": "button[aria-label*=\"Enviar\"], button[aria-label*=\"Send message\"], button[aria-label*=\"Send\"]",
+  "detener": "button[aria-label*=\"Detener\"], button[aria-label*=\"Stop\"]",
+  "respuesta": ".model-response-text",
+  "estable_ms": 1500
+}

@@ -208,9 +208,14 @@ class Proveedor:
     Tipo: str = "api"
     Modo: str = "auto"
     Nivel: str = "auto"
+    Conductor: str = "local"
+    TimeoutWeb: int = 180
+    SitioWeb: str = ""
 
     def Lista(self):
-        """True si tiene lo mínimo para llamar a la API."""
+        """True si tiene lo mínimo para llamar a la API o a la web."""
+        if self.Tipo == "web":
+            return bool((self.SitioWeb or self.BaseUrl).strip())
         return bool(self.BaseUrl.strip() and self.ApiKey.strip() and self.Modelo.strip())
 
 
@@ -232,6 +237,9 @@ def _Defecto(IdIA):
         "tipo": "api",
         "modo": "auto",
         "nivel": "auto",
+        "conductor": "local",
+        "timeout_web": 180,
+        "sitio_web": "",
     }
 
 
@@ -323,6 +331,7 @@ def _ConfigVacia():
         "base_url": "", "api_key": "", "modelo": "",
         "razonamiento": "auto", "tipo": "api",
         "habilitada": True, "max_tokens": 8000,
+        "conductor": "local", "timeout_web": 180, "sitio_web": "",
     }
 
 
@@ -365,6 +374,8 @@ def _ProveedorDesdeDict(IdIA, Datos):
     Tipo = str(Datos.get("tipo", "api")).strip().lower()
     if Tipo in ("ollama", "local"):
         Tipo = "local"
+    elif Tipo == "web":
+        Tipo = "web"
     else:
         Tipo = "api"
     try:
@@ -382,6 +393,13 @@ def _ProveedorDesdeDict(IdIA, Datos):
     Niveles = {"auto": "auto", "local8": "local8", "local16": "local16",
                "apigratis": "apiGratis", "apipago": "apiPago"}
     Nivel = Niveles.get(str(Datos.get("nivel", "auto")).strip().lower(), "auto")
+    Conductor = str(Datos.get("conductor", "local")).strip().lower()
+    if Conductor not in ("local", "api"):
+        Conductor = "local"
+    try:
+        TimeoutWeb = int(Datos.get("timeout_web", 180) or 180)
+    except (TypeError, ValueError):
+        TimeoutWeb = 180
     return Proveedor(
         Id=IdIA,
         Rol=Rol["clave"],
@@ -400,6 +418,9 @@ def _ProveedorDesdeDict(IdIA, Datos):
         Tipo=Tipo,
         Modo=Modo,
         Nivel=Nivel,
+        Conductor=Conductor,
+        TimeoutWeb=TimeoutWeb,
+        SitioWeb=str(Datos.get("sitio_web", "")).strip(),
     )
 
 
@@ -597,7 +618,8 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
                   Alias=None, BaseUrlRespaldo=None, ApiKeyRespaldo=None,
                   ModeloRespaldo=None, Habilitada=None, MaxTokens=None,
                   Razonamiento=None, Tipo=None, Modo=None, Nivel=None,
-                  Temperatura=None):
+                  Temperatura=None, Conductor=None, TimeoutWeb=None,
+                  SitioWeb=None):
     """Guarda la config en el modo activo. api_key=None conserva la clave."""
     AsegurarPerfiles()
     Nombre = LeerPerfilActivo()
@@ -629,6 +651,8 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
     Datos["tipo"] = Actual.Tipo if Tipo is None else str(Tipo).strip().lower()
     if Datos["tipo"] in ("ollama", "local"):
         Datos["tipo"] = "local"
+    elif Datos["tipo"] == "web":
+        Datos["tipo"] = "web"
     else:
         Datos["tipo"] = "api"
     Datos["modo"] = Actual.Modo if Modo is None else str(Modo).strip().lower()
@@ -638,6 +662,18 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
                "apigratis": "apiGratis", "apipago": "apiPago"}
     Datos["nivel"] = Niveles.get(
         (Actual.Nivel if Nivel is None else str(Nivel)).strip().lower(), "auto")
+    ConductorVal = (Actual.Conductor if Conductor is None
+                    else str(Conductor).strip().lower())
+    Datos["conductor"] = ConductorVal if ConductorVal in ("local", "api") else "local"
+    Datos["sitio_web"] = (Actual.SitioWeb if SitioWeb is None
+                          else str(SitioWeb).strip())
+    if TimeoutWeb is None:
+        Datos["timeout_web"] = Actual.TimeoutWeb
+    else:
+        try:
+            Datos["timeout_web"] = int(TimeoutWeb)
+        except (TypeError, ValueError):
+            Datos["timeout_web"] = 180
     Ias[str(IdIA)] = {
         "alias": Datos["alias"],
         "base_url": Datos["base_url"],
@@ -650,6 +686,9 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
         "tipo": Datos["tipo"],
         "modo": Datos["modo"],
         "nivel": Datos["nivel"],
+        "conductor": Datos["conductor"],
+        "timeout_web": Datos["timeout_web"],
+        "sitio_web": Datos["sitio_web"],
         "habilitada": Datos["habilitada"],
         "max_tokens": Datos["max_tokens"],
     }
