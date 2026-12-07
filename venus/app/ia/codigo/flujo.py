@@ -98,6 +98,8 @@ class Orquestador:
         self.PromptIngles = bool(PromptIngles) and self.Ingles
         self.NivelIngles = max(1, min(3, int(NivelIngles or 1)))
         self.Historial = [dict(M) for M in (Historial or [])]
+        self._SoloP = False
+        self._VenusWeb = False
         self.AlProgreso = AlProgreso
         self.AlFragmento = AlFragmento
         self.Instrucciones = (Instrucciones or "").strip()
@@ -146,7 +148,9 @@ class Orquestador:
         self._Avisar("Preparando el contexto…")
         Contexto = self._Contexto(Texto)
         try:
-            if self._SoloP:
+            if self._VenusWeb:
+                Final = self._ModoVenusSoloP(Texto, Contexto)
+            elif self._SoloP:
                 Final = self._ModoNormal(Texto, Contexto)
             elif self.Modo == "venus":
                 Final = self._ModoVenus(Texto, Contexto)
@@ -172,11 +176,23 @@ class Orquestador:
     def CargarHistorial(self, Turnos):
         self.Historial = [dict(T) for T in (Turnos or [])]
 
+    @staticmethod
+    def _PWeb():
+        """True si P está configurada en modo web."""
+        try:
+            P = next((X for X in CargarTodas(ParaUso=True) if X.Rol == "P"), None)
+            return bool(P is not None and getattr(P, "Tipo", "") == "web")
+        except Exception:
+            logging.exception("No se pudo saber si P es web")
+            return False
+
     def _Verificar(self):
         # El modo normal responde con P sola. Los demás necesitan C, R1 y P;
         # si falta alguno, se degrada a P para no romper el chat.
         self._SoloP = (self.Modo == "normal" or not Completa((1, 2, 4)))
-        SoloP = self._SoloP
+        # Venus en web: sin R ni C (cada llamada web es lenta); P hace todo.
+        self._VenusWeb = (self.Modo == "venus" and self._PWeb())
+        SoloP = self._SoloP or self._VenusWeb
         Necesarias = (4,) if SoloP else None
         Roles = ("P",) if SoloP else ("C", "R1", "P")
         if self._Nodos is None:
@@ -627,6 +643,46 @@ class Orquestador:
                 ("ARTEFACTO: AMPLIADO v2", Ampliado),
                 ("VERSION_FILTRADA", Filtrada),
             ]))
+        return Final or Ampliado
+
+    def _ModoVenusSoloP(self, Texto, Contexto):
+        """Venus en web: P planifica, redacta, amplía y entrega.
+
+        Sin R1/R2 ni C: en web cada llamada abre navegador y tarda; se acepta
+        que vaya en serie con una sola IA. No hay revisión cruzada.
+        """
+        self._Avisar("Venus · planificando…")
+        Plan = self._Llamar(
+            "P", "PLAN", self._Cuerpo("P", "PLAN", Texto, Contexto))
+        if not Plan:
+            Plan = "(sin plan)"
+
+        self._Avisar("Venus · redactando el borrador…")
+        Borrador = self._Llamar(
+            "P", "BORRADOR",
+            self._Cuerpo("P", "BORRADOR", Texto, Contexto, [("PLAN", Plan)]))
+        if not Borrador:
+            return "Ninguna IA pudo generar una respuesta. Revisa la configuración."
+
+        self._Avisar("Venus · ampliando el artefacto…")
+        Ampliado = self._Llamar(
+            "P", "AMPLIAR",
+            self._Cuerpo("P", "AMPLIAR", Texto, Contexto, [
+                ("PLAN", Plan),
+                ("ARTEFACTO: BORRADOR v1", Borrador),
+            ])) or Borrador
+
+        self._Avisar("Venus · entregando…")
+        Final = self._Llamar(
+            "P", "ENTREGAR",
+            self._Cuerpo("P", "ENTREGAR", Texto, Contexto, [
+                ("PLAN", Plan),
+                ("ARTEFACTO: AMPLIADO v2", Ampliado),
+            ]))
+        if not Final:
+            self.Cambios.append(
+                "[AVISO] Modo Venus en web: P no respondió al paso ENTREGAR; "
+                "se devuelve la versión ampliada.")
         return Final or Ampliado
 
     def _ModoGeneracion(self, Texto, Contexto):

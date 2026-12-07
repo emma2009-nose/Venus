@@ -653,10 +653,18 @@ class VentanaMemoriza:
 
     @staticmethod
     def _PEnWeb():
-        """True si el slot P está configurado en modo Web (sin capturas)."""
+        """True si P está en web SIN navegador real (sin sesión para capturas).
+
+        Con un navegador real (``auto`` o el nombre de uno) la sesión del
+        usuario está disponible y las capturas sí se pueden subir, así que el
+        modo Venus ya no se bloquea.
+        """
         try:
             P = next((X for X in CargarTodas() if X.Rol == "P"), None)
-            return bool(P is not None and getattr(P, "Tipo", "") == "web")
+            if P is None or getattr(P, "Tipo", "") != "web":
+                return False
+            Navegador = (getattr(P, "NavegadorWeb", "") or "").strip().lower()
+            return Navegador in ("", "propio", "venus")
         except Exception:
             logging.exception("No se pudo leer el tipo de P")
             return False
@@ -1322,9 +1330,11 @@ class VentanaMemoriza:
         if Nuevo == "venus" and self._PEnWeb():
             messagebox.showwarning(
                 "Modo Venus no disponible",
-                "El modo Venus no se puede usar con P en modo Web "
-                "(las capturas no se pueden enviar sin iniciar sesión).\n\n"
-                "Cambia P a API o IA local, o usa Normal/Profesor.",
+                "El modo Venus no se puede usar con P en modo Web y el "
+                "navegador propio de Venus (las capturas no se pueden "
+                "enviar sin iniciar sesión).\n\n"
+                "Elige un navegador real en «APIs y modelos» → «Navegador», "
+                "o cambia P a API o IA local.",
                 parent=self.VentanaMemoriza)
             self._PintarBotonModo()
             return
