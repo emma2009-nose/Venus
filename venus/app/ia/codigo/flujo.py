@@ -334,6 +334,20 @@ class Orquestador:
 
     def _ElegirFamilia(self, Texto):
         """Bloque de manual: señales primero; si no hay, una llamada mínima."""
+        if self.Modo == "profesor":
+            Bajo = (Texto or "").lower()
+            if any(P in Bajo for P in (
+                    "crear clase", "crear una clase", "hazme una clase",
+                    "quiero una clase", "diseña una clase", "diseñar una clase",
+                    "ruta de aprendizaje", "plan de clase", "mapa de clase",
+                    "plan de estudio")):
+                return "clase"
+            if any(P in Bajo for P in (
+                    "enséñame", "ensename", "enséñar", "ensenar",
+                    "tutoría", "tutoria", "explícame paso a paso",
+                    "explicame paso a paso")):
+                return "tutoria"
+            return "universal"
         if self.Modo not in ("generar", "generacion"):
             return "universal"
         Familia = biblioteca.FamiliaPorSenales(Texto)
@@ -547,8 +561,11 @@ class Orquestador:
         EtapaTexto = InstruccionesPaso.get(Paso, "") if Paso else ""
         Texto = compositor.Sistema(
             Rol, self.Modo,
-            Familia=(self.Familia
-                     if self.Modo in ("generar", "generacion") else None),
+            Familia=(
+                self.Familia if self.Modo in ("generar", "generacion")
+                or (self.Modo == "profesor" and Rol == "P"
+                    and self.Familia in ("clase", "tutoria"))
+                else None),
             Variante=Variante,
             Instrucciones=(self.Instrucciones if Rol == "P" else ""),
             Herramientas=tuple(Herramientas),
@@ -1062,12 +1079,8 @@ class Orquestador:
             "P", "PROFE_BASE",
             self._Cuerpo("P", "PROFE_BASE", Texto, Contexto, Idioma=Idioma))
         if not Base:
-            self._Avisar("P no respondió; C prepara la explicación…")
-            Base = self._Llamar(
-                "C", "PROFE_BASE",
-                self._Cuerpo("C", "PROFE_BASE", Texto, Contexto, Idioma=Idioma))
-        if not Base:
-            return "Ninguna IA pudo preparar la explicación. Revisa la configuración."
+            return ("P no pudo preparar la clase. Revisa la IA principal "
+                    "en «APIs y modelos».")
 
         Revisiones = self._Paralelo(
             ("R1", "R2"), "PROFE_REVISION", Texto, Contexto,
@@ -1084,7 +1097,7 @@ class Orquestador:
 
         Piezas = [("EXPLICACION_PROFE", Base)]
         if VeredictoC:
-            Piezas.append(("EXPLICACION_REVISADA", VeredictoC))
+            Piezas.append(("VERSION_FILTRADA", VeredictoC))
         Piezas += [
             ("REVISION_R1", Revisiones.get("R1", "")),
             ("REVISION_R2", Revisiones.get("R2", "")),
@@ -1094,4 +1107,4 @@ class Orquestador:
             "P", "PROFE_ENTREGAR",
             self._Cuerpo("P", "PROFE_ENTREGAR", Texto, Contexto, Piezas,
                          Idioma=Idioma))
-        return Final or VeredictoC or Base
+        return Final or Base or "P no entregó la clase."

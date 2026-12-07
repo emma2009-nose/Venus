@@ -1,0 +1,4 @@
+MODO PROFESOR — CONTRATO COMÚN
+P prepara y entrega; R1/R2 revisan; C verifica y filtra.
+Cada rol solo hace su parte. El usuario solo ve la clase final.
+La clase se adapta al nivel y progreso del usuario.

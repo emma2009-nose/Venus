@@ -18,7 +18,7 @@ Ruta = Path(__file__).resolve().parent.parent / "prompts"
 
 Modos = ("normal", "profesor", "generacion", "generar", "venus")
 
-Familias = ("universal", "red", "blue")
+Familias = ("universal", "red", "blue", "clase", "tutoria")
 
 # Palabras que deciden la familia de un manual (el router es código, no prompt).
 _Senales = {

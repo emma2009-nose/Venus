@@ -24,7 +24,7 @@
     },
     "profesor": {
       "base": "profesor/P/reglas_base",
-      "modo": "profesor/P/rol/profesor",
+      "modo": "profesor/modo_comun",
       "roles": {
         "P": "profesor/P/P",
         "C": "profesor/C/C",
@@ -41,7 +41,9 @@
         "red": "profesor/P/rol/generar/redTeam/redTeam",
         "blue": "profesor/P/rol/generar/blueTeam/blueTeam",
         "nucleo": "profesor/P/rol/generar/nucleo/nucleo",
-        "selector": "profesor/P/rol/generar/selector/selector"
+        "selector": "profesor/P/rol/generar/selector/selector",
+        "clase": "profesor/P/rol/generar/user/crearClase",
+        "tutoria": "profesor/P/rol/generar/user/ensear"
       },
       "auditores": {
         "red": "profesor/R/R1/rol/auditor_red",

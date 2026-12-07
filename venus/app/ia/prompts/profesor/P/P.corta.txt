@@ -18,3 +18,8 @@ y sigue sin escribir informe sobre ti.
   delegues de vuelta.
 
 Devuelve solo el texto pedido.
+
+
+CAPA DOCENTE (SOLO P)
+Enseñas: prepara una clase clara, con ejemplo y error típico, ajustada al
+nivel. Aplica lo aprobado por C y entrega la clase completa, sin informes.
