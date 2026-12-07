@@ -21,6 +21,7 @@ from .notes import VentanaNotas
 from .perfiles import VentanaPerfiles
 from ia.codigo.precalentar import PrecalentarEnSegundoPlano
 from .settings import VentanaAjustes
+from .ventanas import AlFrente
 
 GeometriaPrincipal = (1000, 680)
 GeometriaMinima = (1000, 680)
@@ -94,12 +95,16 @@ class VentanaPrincipal(tk.Tk):
     def AbrirConsola(self):
         PrecalentarEnSegundoPlano()
         self.ModuloMemoriza.MostrarVentanaMemoriza()
+        AlFrente(self.ModuloMemoriza.VentanaMemoriza,
+                 getattr(self.ModuloMemoriza, "CampoEntrada", None))
 
     def AbrirManuales(self):
         self.ModuloManuales.MostrarVentanaManuales()
+        AlFrente(self.ModuloManuales.VentanaManuales)
 
     def AbrirAjustes(self):
         self.ModuloAjustes.MostrarVentanaAjustes()
+        AlFrente(self.ModuloAjustes.VentanaAjustes)
 
     def AbrirMenuIA(self):
         """Menú IA (perfiles / APIs / carpeta) sin pasar por Ajustes."""
@@ -109,10 +114,13 @@ class VentanaPrincipal(tk.Tk):
         """Solo la ventana de historial (sin abrir la consola detrás)."""
         self.Historial = VentanaHistorial(
             self, self.BaseDatos, AlAbrir=self.AbrirConversacion)
+        AlFrente(self.Historial.Ventana)
 
     def AbrirConversacion(self, IdConv):
         """Desde el historial: abre la consola y carga esa conversación."""
         self.ModuloMemoriza.MostrarVentanaMemoriza()
+        AlFrente(self.ModuloMemoriza.VentanaMemoriza,
+                 getattr(self.ModuloMemoriza, "CampoEntrada", None))
         self.ModuloMemoriza.CargarConversacion(IdConv)
 
     def AlternarTema(self):
@@ -130,12 +138,14 @@ class VentanaPrincipal(tk.Tk):
             self._Cuadernos.Ventana.lift()
             return
         self._Cuadernos = VentanaNotasProfesor(self)
+        AlFrente(self._Cuadernos.Ventana)
 
     def AbrirCalendario(self):
         if self._Calendario is not None and self._Calendario.Ventana.winfo_exists():
             self._Calendario.Ventana.lift()
             return
         self._Calendario = VentanaCalendario(self)
+        AlFrente(self._Calendario.Ventana)
 
     def AbrirPerfiles(self):
         if self._Perfiles is not None and self._Perfiles.Ventana.winfo_exists():
@@ -145,6 +155,7 @@ class VentanaPrincipal(tk.Tk):
             self, self.BaseDatos,
             AlCambiar=self._ConfigCambiada,
             AbrirConfig=self.AbrirConfigIA)
+        AlFrente(self._Perfiles.Ventana)
 
     def AbrirConfigIA(self):
         if self._ConfigIA is not None and self._ConfigIA.VentanaConfig.winfo_exists():
@@ -152,6 +163,7 @@ class VentanaPrincipal(tk.Tk):
             return
         self._ConfigIA = VentanaConfigIA(
             self, self.BaseDatos, AlGuardar=self._ConfigCambiada, Obligatoria=False)
+        AlFrente(self._ConfigIA.VentanaConfig)
 
     def _ConfigCambiada(self):
         PrecalentarEnSegundoPlano(Forzar=True)

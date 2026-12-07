@@ -134,7 +134,8 @@ class VentanaMemoriza:
 
     def MostrarVentanaMemoriza(self):
         if self.VentanaMemoriza is not None and self.VentanaMemoriza.winfo_exists():
-            self.VentanaMemoriza.lift()
+            from .ventanas import AlFrente
+            AlFrente(self.VentanaMemoriza, getattr(self, "CampoEntrada", None))
             return True
 
         self._HistorialIA = []
