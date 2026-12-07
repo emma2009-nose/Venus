@@ -53,6 +53,7 @@ class VentanaPrincipal(tk.Tk):
         self._ModuloNotas = None
         self._ModuloAjustes = None
         self._TareaHora = None
+        self._VentanaSeccion = None
         self.withdraw()
         self._PedirNombre()
         self.deiconify()
@@ -103,12 +104,14 @@ class VentanaPrincipal(tk.Tk):
 
     def AbrirManuales(self):
         self.ModuloManuales.MostrarVentanaManuales()
+        self._CerrarSeccionAnterior(self.ModuloManuales.VentanaManuales)
         self.Inicio.ActivarRail("Manuales")
         self._SeguirRail(self.ModuloManuales.VentanaManuales, "Manuales")
         AlFrente(self.ModuloManuales.VentanaManuales)
 
     def AbrirAjustes(self):
         self.ModuloAjustes.MostrarVentanaAjustes()
+        self._CerrarSeccionAnterior(self.ModuloAjustes.VentanaAjustes)
         self.Inicio.ActivarRail("Ajustes")
         self._SeguirRail(self.ModuloAjustes.VentanaAjustes, "Ajustes")
         AlFrente(self.ModuloAjustes.VentanaAjustes)
@@ -121,6 +124,7 @@ class VentanaPrincipal(tk.Tk):
         """Solo la ventana de historial (sin abrir la consola detrás)."""
         self.Historial = VentanaHistorial(
             self, self.BaseDatos, AlAbrir=self.AbrirConversacion)
+        self._CerrarSeccionAnterior(self.Historial.Ventana)
         self.Inicio.ActivarRail("Consola")
         self._SeguirRail(self.Historial.Ventana, "Consola")
         AlFrente(self.Historial.Ventana)
@@ -145,10 +149,12 @@ class VentanaPrincipal(tk.Tk):
         if (self._Cuadernos is not None
                 and self._Cuadernos.Ventana.winfo_exists()):
             self._Cuadernos.Ventana.lift()
+            self._CerrarSeccionAnterior(self._Cuadernos.Ventana)
             self.Inicio.ActivarRail("Cuadernos")
             self._SeguirRail(self._Cuadernos.Ventana, "Cuadernos")
             return
         self._Cuadernos = VentanaNotasProfesor(self)
+        self._CerrarSeccionAnterior(self._Cuadernos.Ventana)
         self.Inicio.ActivarRail("Cuadernos")
         self._SeguirRail(self._Cuadernos.Ventana, "Cuadernos")
         AlFrente(self._Cuadernos.Ventana)
@@ -156,10 +162,12 @@ class VentanaPrincipal(tk.Tk):
     def AbrirCalendario(self):
         if self._Calendario is not None and self._Calendario.Ventana.winfo_exists():
             self._Calendario.Ventana.lift()
+            self._CerrarSeccionAnterior(self._Calendario.Ventana)
             self.Inicio.ActivarRail("Calendario")
             self._SeguirRail(self._Calendario.Ventana, "Calendario")
             return
         self._Calendario = VentanaCalendario(self)
+        self._CerrarSeccionAnterior(self._Calendario.Ventana)
         self.Inicio.ActivarRail("Calendario")
         self._SeguirRail(self._Calendario.Ventana, "Calendario")
         AlFrente(self._Calendario.Ventana)
@@ -167,6 +175,7 @@ class VentanaPrincipal(tk.Tk):
     def AbrirPerfiles(self):
         if self._Perfiles is not None and self._Perfiles.Ventana.winfo_exists():
             self._Perfiles.Ventana.lift()
+            self._CerrarSeccionAnterior(self._Perfiles.Ventana)
             self.Inicio.ActivarRail("Ajustes")
             self._SeguirRail(self._Perfiles.Ventana, "Ajustes")
             return
@@ -174,6 +183,7 @@ class VentanaPrincipal(tk.Tk):
             self, self.BaseDatos,
             AlCambiar=self._ConfigCambiada,
             AbrirConfig=self.AbrirConfigIA)
+        self._CerrarSeccionAnterior(self._Perfiles.Ventana)
         self.Inicio.ActivarRail("Ajustes")
         self._SeguirRail(self._Perfiles.Ventana, "Ajustes")
         AlFrente(self._Perfiles.Ventana)
@@ -181,11 +191,13 @@ class VentanaPrincipal(tk.Tk):
     def AbrirConfigIA(self):
         if self._ConfigIA is not None and self._ConfigIA.VentanaConfig.winfo_exists():
             self._ConfigIA.VentanaConfig.lift()
+            self._CerrarSeccionAnterior(self._ConfigIA.VentanaConfig)
             self.Inicio.ActivarRail("Ajustes")
             self._SeguirRail(self._ConfigIA.VentanaConfig, "Ajustes")
             return
         self._ConfigIA = VentanaConfigIA(
             self, self.BaseDatos, AlGuardar=self._ConfigCambiada, Obligatoria=False)
+        self._CerrarSeccionAnterior(self._ConfigIA.VentanaConfig)
         self.Inicio.ActivarRail("Ajustes")
         self._SeguirRail(self._ConfigIA.VentanaConfig, "Ajustes")
         AlFrente(self._ConfigIA.VentanaConfig)
@@ -219,6 +231,23 @@ class VentanaPrincipal(tk.Tk):
                     self.Inicio.ActivarRail(None)
 
             Ventana.bind("<Destroy>", AlCerrar, add="+")
+        except tk.TclError:
+            pass
+
+    def _CerrarSeccionAnterior(self, Nueva):
+        """Una sola ventana de sección a la vez.
+
+        No cierra la ventana principal, la consola ni los diálogos modales:
+        solo reemplaza la sección anterior (Manuales, Cuadernos, Calendario,
+        Ajustes, Perfiles, Configuración o Historial).
+        """
+        Anterior = self._VentanaSeccion
+        self._VentanaSeccion = Nueva
+        if Anterior is None or Anterior is Nueva:
+            return
+        try:
+            if Anterior.winfo_exists():
+                Anterior.destroy()
         except tk.TclError:
             pass
 
