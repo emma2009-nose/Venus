@@ -21,6 +21,7 @@ sys.path.insert(0, str(RAIZ))
 from ia.codigo.web.motor_web import (
     CargarAdaptador, SitioDeUrl, LeerCookiesFirefox, _DominiosDe,
     SubirAdjuntos, ErrorWeb)
+from ia.codigo.web import navegadores, navegador_real
 
 
 def main():
@@ -33,6 +34,9 @@ def main():
     Ap.add_argument("--imagen", action="append", default=[])
     Ap.add_argument("--headless", action="store_true")
     Ap.add_argument("--login-espera", type=int, default=120)
+    Ap.add_argument("--navegador", default="",
+                    help="propio (Venus) | auto | opera-gx | chrome | ...")
+    Ap.add_argument("--refrescar-perfil", action="store_true")
     Args = Ap.parse_args()
 
     Sitio = (Args.sitio or SitioDeUrl(Args.url)).strip()
@@ -48,26 +52,57 @@ def main():
     if not Args.solo_abrir:
         Mensaje = sys.stdin.read()
 
+    Navegador = None
+    if Args.navegador not in ("", "propio", "venus"):
+        if Args.navegador == "auto":
+            Navegador = navegadores.ElegirAuto()
+        else:
+            Navegador = navegadores.Buscar(Args.navegador)
+        if Navegador is None:
+            Disponibles = ", ".join(
+                N["nombre"] for N in navegadores.Detectar()) or "ninguno"
+            print(json.dumps({
+                "error": f"No encuentro el navegador «{Args.navegador}». "
+                         f"Detectados: {Disponibles}.",
+                "tipo": "navegador"}, ensure_ascii=False))
+            return 0
+        if not Navegador.get("soportado"):
+            print(json.dumps({
+                "error": f"«{Navegador['titulo']}» no se puede conducir por CDP "
+                         "(solo la familia Chromium).",
+                "tipo": "navegador"}, ensure_ascii=False))
+            return 0
+
     Directorio = Path(Args.perfil).expanduser()
     Directorio.mkdir(parents=True, exist_ok=True)
 
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as Pw:
-        Contexto = Pw.chromium.launch_persistent_context(
-            str(Directorio), headless=Args.headless,
-            args=["--no-first-run", "--no-default-browser-check",
-                  "--disable-dev-shm-usage"])
         try:
-            # Reutiliza la sesión que el usuario ya tiene en Firefox (si la hay).
-            try:
-                Cookies = LeerCookiesFirefox(_DominiosDe(Args.url))
-                # Solo si el perfil del navegador aun no tiene sesion de ese sitio.
-                if Cookies and not Contexto.cookies(Args.url):
-                    Contexto.add_cookies(Cookies)
-            except Exception:
-                pass
-            Pagina = Contexto.pages[0] if Contexto.pages else Contexto.new_page()
+            if Navegador is not None:
+                Contexto = navegador_real.Abrir(
+                    Pw, Navegador, Args.refrescar_perfil)
+                Pagina = Contexto.new_page()
+            else:
+                Contexto = Pw.chromium.launch_persistent_context(
+                    str(Directorio), headless=Args.headless,
+                    args=["--no-first-run", "--no-default-browser-check",
+                          "--disable-dev-shm-usage"])
+                # Reutiliza la sesión que el usuario ya tiene en Firefox (si la hay).
+                try:
+                    Cookies = LeerCookiesFirefox(_DominiosDe(Args.url))
+                    # Solo si el perfil del navegador aun no tiene sesion de ese sitio.
+                    if Cookies and not Contexto.cookies(Args.url):
+                        Contexto.add_cookies(Cookies)
+                except Exception:
+                    pass
+                Pagina = Contexto.pages[0] if Contexto.pages else Contexto.new_page()
+        except navegador_real.NavegadorRealError as E:
+            print(json.dumps({"error": str(E), "tipo": "navegador"},
+                             ensure_ascii=False))
+            return 0
+        try:
             Pagina.goto(Args.url, wait_until="domcontentloaded")
             if Args.solo_abrir:
                 # Deja el navegador abierto hasta que el usuario lo cierre.
@@ -189,10 +224,16 @@ def main():
                         ensure_ascii=False))
             return 0
         finally:
-            try:
-                Contexto.close()
-            except Exception:
-                pass
+            if Navegador is not None:
+                try:
+                    Pagina.close()
+                except Exception:
+                    pass
+            else:
+                try:
+                    Contexto.close()
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":

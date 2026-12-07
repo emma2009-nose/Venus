@@ -545,6 +545,9 @@ class MotorWeb:
                        or getattr(Proveedor, "BaseUrl", "")) or "").strip()
         if UrlUsuario:
             self.A["url_nueva"] = UrlUsuario
+        # Navegador para el modo web: "" / "propio" = Chromium de Venus;
+        # "auto" o el nombre de un navegador real = se conduce por CDP.
+        self.NavegadorWeb = (getattr(Proveedor, "NavegadorWeb", "") or "").strip()
         self.Timeout = int(getattr(Proveedor, "TimeoutWeb", 180) or 180)
         self.Lock = threading.Lock()  # un envío a la vez
         self.Directorio = self._DirectorioPerfil()
@@ -593,6 +596,8 @@ class MotorWeb:
             Comando = [sys.executable, str(Puente), "--url", Url,
                        "--perfil", str(self.Directorio),
                        "--sitio", Sitio, "--timeout", str(self.Timeout)]
+            if self.NavegadorWeb:
+                Comando += ["--navegador", self.NavegadorWeb]
             for Ruta in Rutas:
                 Comando += ["--imagen", str(Ruta)]
             Proc = subprocess.run(
@@ -702,10 +707,13 @@ class MotorWeb:
         if not Url:
             raise ErrorWeb("adaptador", "Falta la URL de la web.")
         Puente = Path(__file__).resolve().parents[3] / "web_bridge.py"
+        Argumentos = [sys.executable, str(Puente), "--url", Url,
+                      "--perfil", str(self.Directorio),
+                      "--sitio", SitioDeUrl(Url), "--solo-abrir"]
+        if self.NavegadorWeb:
+            Argumentos += ["--navegador", self.NavegadorWeb]
         subprocess.Popen(
-            [sys.executable, str(Puente), "--url", Url,
-             "--perfil", str(self.Directorio),
-             "--sitio", SitioDeUrl(Url), "--solo-abrir"],
+            Argumentos,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True
 

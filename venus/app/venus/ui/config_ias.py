@@ -25,6 +25,7 @@ from ia.codigo.proveedores import (
     CarpetaBase, CambiarPerfil, LeerPerfilActivo, PerfilesDisponibles,
     BorrarIAsPerfil, CrearPerfil,
 )
+from ia.codigo.web.navegadores import Etiquetas as EtiquetasNavegador
 from ..config import (
     Apagado, Borde, ColorError, ColorExito, ColorTexto, Fondo,
     FuenteLectura, FuenteMono, Lila, Oscuro, Panel,
@@ -147,6 +148,9 @@ class VentanaConfigIA:
         self._SitioWebVar = {}
         self._CampoSitioWeb = {}
         self._MarcoSitioWeb = {}
+        self._NavegadorWebVar = {}
+        self._NavegadorWebMapa = {}
+        self._MarcoNavegador = {}
         self._Nivel = {}
         self._ModoAnterior = {}
         self._CheckRazonamiento = {}
@@ -481,6 +485,29 @@ class VentanaConfigIA:
         self._MarcoSitioWeb[IdIA] = FilaSitioWeb
         FilaSitioWeb.grid_remove()
 
+        FilaNavegador = tk.Frame(Tarjeta, bg=Panel)
+        FilaNavegador.grid(row=10, column=0, columnspan=3, sticky="we",
+                           padx=10, pady=(0, 8))
+        tk.Label(
+            FilaNavegador, text="Navegador:", font=(FuenteLectura, 9),
+            fg=ColorTexto, bg=Panel,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        OpcionesNav = EtiquetasNavegador()
+        MapaNav = {Texto: Valor for Texto, Valor in OpcionesNav}
+        VarNav = tk.StringVar(master=self.VentanaConfig,
+                              value=OpcionesNav[0][0])
+        MenuNav = tk.OptionMenu(FilaNavegador, VarNav,
+                                *[Texto for Texto, _ in OpcionesNav])
+        MenuNav.config(font=(FuenteLectura, 9), fg=ColorTexto, bg=Panel,
+                       activebackground=Panel, activeforeground=Lila,
+                       highlightthickness=0, bd=0)
+        MenuNav["menu"].config(font=(FuenteLectura, 9))
+        MenuNav.pack(side=tk.LEFT)
+        self._NavegadorWebVar[IdIA] = VarNav
+        self._NavegadorWebMapa[IdIA] = MapaNav
+        self._MarcoNavegador[IdIA] = FilaNavegador
+        FilaNavegador.grid_remove()
+
         self._Nivel[IdIA] = VarNivel
         self._Razonamiento[IdIA] = VarRazonamiento
         self._Modo[IdIA] = VarModo
@@ -533,6 +560,12 @@ class VentanaConfigIA:
                 Proveedor.Conductor if Proveedor.Conductor in ("local", "api")
                 else "local")
             self._SitioWebVar[Proveedor.Id].set(Proveedor.SitioWeb)
+            MapaNav = self._NavegadorWebMapa.get(Proveedor.Id, {})
+            ValorNav = getattr(Proveedor, "NavegadorWeb", "") or ""
+            TextoNav = next((T for T, V in MapaNav.items() if V == ValorNav), None)
+            if TextoNav is None:
+                TextoNav = next(iter(MapaNav), "")
+            self._NavegadorWebVar[Proveedor.Id].set(TextoNav)
             self._Razonamiento[Proveedor.Id].set(
                 Proveedor.Razonamiento == "off")
             self._Nivel[Proveedor.Id].set(
@@ -649,6 +682,8 @@ class VentanaConfigIA:
                 Modo=self._Nivel[IdIA].get(),
                 Conductor=self._ConductorVar[IdIA].get(),
                 SitioWeb=self._SitioWebVar[IdIA].get().strip(),
+                NavegadorWeb=(self._NavegadorWebMapa.get(IdIA, {})
+                              .get(self._NavegadorWebVar[IdIA].get(), "")),
             )
 
     def _SeleccionarPerfil(self, Nombre):
@@ -802,7 +837,8 @@ class VentanaConfigIA:
     def _AplicarModoVista(self, IdIA, Modo):
         """Muestra la seccion web (Tipo de IA + Sitio web) solo en modo Web."""
         Web = Modo == "web"
-        for Dicc in (self._MarcoConductor, self._MarcoSitioWeb):
+        for Dicc in (self._MarcoConductor, self._MarcoSitioWeb,
+                     self._MarcoNavegador):
             Marco = Dicc.get(IdIA)
             if Marco is None:
                 continue

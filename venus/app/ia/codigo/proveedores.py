@@ -211,6 +211,7 @@ class Proveedor:
     Conductor: str = "local"
     TimeoutWeb: int = 180
     SitioWeb: str = ""
+    NavegadorWeb: str = ""
 
     def Lista(self):
         """True si tiene lo mínimo para llamar a la API o a la web."""
@@ -240,6 +241,7 @@ def _Defecto(IdIA):
         "conductor": "local",
         "timeout_web": 180,
         "sitio_web": "",
+        "navegador_web": "",
     }
 
 
@@ -332,6 +334,7 @@ def _ConfigVacia():
         "razonamiento": "auto", "tipo": "api",
         "habilitada": True, "max_tokens": 8000,
         "conductor": "local", "timeout_web": 180, "sitio_web": "",
+        "navegador_web": "",
     }
 
 
@@ -421,6 +424,7 @@ def _ProveedorDesdeDict(IdIA, Datos):
         Conductor=Conductor,
         TimeoutWeb=TimeoutWeb,
         SitioWeb=str(Datos.get("sitio_web", "")).strip(),
+        NavegadorWeb=str(Datos.get("navegador_web", "")).strip(),
     )
 
 
@@ -619,7 +623,7 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
                   ModeloRespaldo=None, Habilitada=None, MaxTokens=None,
                   Razonamiento=None, Tipo=None, Modo=None, Nivel=None,
                   Temperatura=None, Conductor=None, TimeoutWeb=None,
-                  SitioWeb=None):
+                  SitioWeb=None, NavegadorWeb=None):
     """Guarda la config en el modo activo. api_key=None conserva la clave."""
     AsegurarPerfiles()
     Nombre = LeerPerfilActivo()
@@ -667,6 +671,8 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
     Datos["conductor"] = ConductorVal if ConductorVal in ("local", "api") else "local"
     Datos["sitio_web"] = (Actual.SitioWeb if SitioWeb is None
                           else str(SitioWeb).strip())
+    Datos["navegador_web"] = (Actual.NavegadorWeb if NavegadorWeb is None
+                              else str(NavegadorWeb).strip())
     if TimeoutWeb is None:
         Datos["timeout_web"] = Actual.TimeoutWeb
     else:
@@ -689,6 +695,7 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
         "conductor": Datos["conductor"],
         "timeout_web": Datos["timeout_web"],
         "sitio_web": Datos["sitio_web"],
+        "navegador_web": Datos["navegador_web"],
         "habilitada": Datos["habilitada"],
         "max_tokens": Datos["max_tokens"],
     }

@@ -89,3 +89,22 @@ def test_envolver_web_tolera_proveedor_ausente():
     Conv = [{"role": "system", "content": "SOS"}]
     Texto = motor_web.EnvolverWeb(Conv, "cuerpo", None)
     assert Texto.startswith("REGLAS DEL SISTEMA")
+
+
+def test_llamar_pasa_el_navegador_elegido(monkeypatch):
+    """El motor debe reenviar el navegador del slot al puente."""
+    Visto = {}
+
+    def FalsoRun(Comando, input=None, **Argumentos):
+        Visto["comando"] = Comando
+        return _Proceso()
+
+    monkeypatch.setattr(motor_web.subprocess, "run", FalsoRun)
+    Proveedor = _proveedor_web(NavegadorWeb="opera-gx")
+    Motor = motor_web.MotorWeb(
+        Proveedor, {"sitio": "ejemplo", "url_nueva": "https://chat.ejemplo.com"})
+    Motor.Llamar([{"role": "user", "content": "hola"}])
+
+    Comando = Visto["comando"]
+    assert "--navegador" in Comando
+    assert Comando[Comando.index("--navegador") + 1] == "opera-gx"
