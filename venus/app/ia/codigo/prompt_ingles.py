@@ -1,6 +1,7 @@
 from pathlib import Path
 
-_RUTA = Path(__file__).resolve().parent.parent / "prompts" / "ingles.txt"
+_RUTA = (Path(__file__).resolve().parent.parent / "prompts"
+         / "activables" / "ingles.txt")
 _RESPALDO = (
     "Responde en spanglish progresivo. Todo lo que escribas en inglés debe ir "
     "en **negrita**; el español no lleva negrita."

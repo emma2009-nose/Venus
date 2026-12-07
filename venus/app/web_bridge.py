@@ -22,6 +22,7 @@ from ia.codigo.web.motor_web import (
     CargarAdaptador, SitioDeUrl, LeerCookiesFirefox, _DominiosDe,
     SubirAdjuntos, ErrorWeb)
 from ia.codigo.web import navegadores, navegador_real
+from ia.codigo import vision
 
 
 def main():
@@ -37,6 +38,11 @@ def main():
     Ap.add_argument("--navegador", default="",
                     help="propio (Venus) | auto | opera-gx | chrome | ...")
     Ap.add_argument("--refrescar-perfil", action="store_true")
+    Ap.add_argument("--seco", action="store_true",
+                    help="no enviar: preparar, capturar y auditar (dry-run)")
+    Ap.add_argument("--captcha-espera", type=int, default=-1,
+                    help="segundos de espera de verificación humana "
+                         "(-1 = vision.json)")
     Args = Ap.parse_args()
 
     Sitio = (Args.sitio or SitioDeUrl(Args.url)).strip()
@@ -51,6 +57,13 @@ def main():
     Mensaje = ""
     if not Args.solo_abrir:
         Mensaje = sys.stdin.read()
+
+    Permitido, Motivo = vision.Permitido(Args.url)
+    if not Permitido:
+        vision.Auditar(Args.url, "bloqueado", Motivo, "politica")
+        print(json.dumps({"error": f"Política de visión: {Motivo}",
+                          "tipo": "politica"}, ensure_ascii=False))
+        return 0
 
     Navegador = None
     if Args.navegador not in ("", "propio", "venus"):
@@ -73,6 +86,8 @@ def main():
                 "tipo": "navegador"}, ensure_ascii=False))
             return 0
 
+    ConservarPagina = False
+    EsperaReto = None if Args.captcha_espera < 0 else Args.captcha_espera
     Directorio = Path(Args.perfil).expanduser()
     Directorio.mkdir(parents=True, exist_ok=True)
 
@@ -104,12 +119,35 @@ def main():
             return 0
         try:
             Pagina.goto(Args.url, wait_until="domcontentloaded")
+            try:
+                vision.Comprobar()
+            except vision.Detenido as E:
+                ConservarPagina = True
+                vision.Auditar(Sitio, "cancelado", str(E))
+                print(json.dumps({"error": str(E), "tipo": "cancelado"},
+                                 ensure_ascii=False))
+                return 0
+            vision.Auditar(Sitio, "abrir", Args.url)
             if Args.solo_abrir:
                 # Deja el navegador abierto hasta que el usuario lo cierre.
                 while True:
                     if Pagina.is_closed():
                         break
                     time.sleep(1)
+                return 0
+
+            try:
+                vision.EsperarDesafio(Pagina, Sitio, EsperaReto)
+            except vision.Detenido as E:
+                ConservarPagina = True
+                vision.Auditar(Sitio, "cancelado", str(E))
+                print(json.dumps({"error": str(E), "tipo": "cancelado"},
+                                 ensure_ascii=False))
+                return 0
+            except vision.DesafioPendiente as E:
+                ConservarPagina = True
+                print(json.dumps({"error": str(E), "tipo": "captcha"},
+                                 ensure_ascii=False))
                 return 0
 
             # Sitios donde el chat exige cuenta: avisar en vez de esperar.
@@ -166,7 +204,16 @@ def main():
                         ensure_ascii=False))
                     return 0
             try:
+                vision.Comprobar()
                 Pagina.locator(A["entrada"]).first.fill(Mensaje)
+                vision.Auditar(Sitio, "pegar", Mensaje[:120])
+                if Args.seco or vision.Seco():
+                    Ruta = vision.CapturarParaRevision(Pagina, Sitio)
+                    vision.Auditar(Sitio, "seco", Mensaje[:120], "no enviado")
+                    print(json.dumps({"texto": "", "seco": True,
+                                      "captura": Ruta, "accion": "enviar"},
+                                     ensure_ascii=False))
+                    return 0
                 if A.get("enviar"):
                     try:
                         Pagina.locator(A["enviar"]).first.wait_for(state="visible", timeout=10000)
@@ -178,6 +225,12 @@ def main():
                         return 0
                 else:
                     Pagina.locator(A["entrada"]).first.press("Enter")
+            except vision.Detenido as E:
+                ConservarPagina = True
+                vision.Auditar(Sitio, "cancelado", str(E))
+                print(json.dumps({"error": str(E), "tipo": "cancelado"},
+                                 ensure_ascii=False))
+                return 0
             except Exception as E:
                 if "closed" in str(E).lower():
                     print(json.dumps({
@@ -187,12 +240,29 @@ def main():
                     return 0
                 raise
 
+            vision.Auditar(Sitio, "enviar", Mensaje[:120], "ok")
+            try:
+                vision.EsperarDesafio(Pagina, Sitio, EsperaReto)
+            except vision.Detenido as E:
+                ConservarPagina = True
+                print(json.dumps({"error": str(E), "tipo": "cancelado"},
+                                 ensure_ascii=False))
+                return 0
+            except vision.DesafioPendiente as E:
+                ConservarPagina = True
+                print(json.dumps({"error": str(E), "tipo": "captcha"},
+                                 ensure_ascii=False))
+                return 0
+
             Emitido = ""
             Inicio = time.monotonic()
             UltimoCambio = Inicio
             Estable = (int(A.get("estable_ms") or 1500) or 1500) / 1000
             try:
                 while True:
+                    if vision.Parado():
+                        raise vision.Detenido(
+                            "Cancelado por el usuario (kill switch de visión).")
                     Nodos = Pagina.locator(A["respuesta"])
                     if Nodos.count() > Antes:
                         Actual = (Nodos.last.inner_text() or "").strip()
@@ -212,6 +282,11 @@ def main():
                         break
                     Pagina.wait_for_timeout(250)
                 print(json.dumps({"texto": Emitido}, ensure_ascii=False))
+            except vision.Detenido as E:
+                ConservarPagina = True
+                vision.Auditar(Sitio, "cancelado", str(E))
+                print(json.dumps({"error": str(E), "tipo": "cancelado"},
+                                 ensure_ascii=False))
             except Exception as E:
                 if "closed" in str(E).lower():
                     print(json.dumps({
@@ -224,7 +299,9 @@ def main():
                         ensure_ascii=False))
             return 0
         finally:
-            if Navegador is not None:
+            if ConservarPagina:
+                pass  # el usuario tiene que resolver el reto: no se cierra
+            elif Navegador is not None:
                 try:
                     Pagina.close()
                 except Exception:

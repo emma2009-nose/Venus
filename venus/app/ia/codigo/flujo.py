@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 import time
@@ -12,6 +13,7 @@ from .proveedores import (
     Anotar, CargarTodas, Completa, ContextoCuadernos, TextoFaltantes,
 )
 from .prompt_ingles import TextoIngles
+from .promptos import asignador, compositor
 
 Modos = ("normal", "profesor", "generacion", "venus")
 MaxContexto = 7000
@@ -89,7 +91,7 @@ def _Prioridad(Titulo):
 class Orquestador:
     def __init__(self, Modo="generacion", Historial=None, AlProgreso=None,
                  Ingles=False, PromptIngles=False, NivelIngles=1,
-                 AlFragmento=None, Instrucciones=None):
+                 AlFragmento=None, Instrucciones=None, Sesion=None):
         if Modo == "ingles":
             Modo = "profesor"
             Ingles = True
@@ -100,6 +102,10 @@ class Orquestador:
         self.Historial = [dict(M) for M in (Historial or [])]
         self._SoloP = False
         self._VenusWeb = False
+        self._Sesion = None
+        self._Reparto = {}
+        self._RepartoHecho = False
+        self.Sesion = Sesion
         self.AlProgreso = AlProgreso
         self.AlFragmento = AlFragmento
         self.Instrucciones = (Instrucciones or "").strip()
@@ -139,7 +145,9 @@ class Orquestador:
         self.EsCodigo = (clasificador.EsCodigo(Texto)
                          or (AnteriorCodigo
                              and clasificador.EsSeguimientoCodigo(Texto)))
+        self._PrepararSesion()
         self._Verificar()
+        self._PrepararReparto()
         if self.EsCodigo and biblioteca.FamiliaPorSenales(Texto) is None:
             self.Familia = None
         else:
@@ -175,6 +183,62 @@ class Orquestador:
 
     def CargarHistorial(self, Turnos):
         self.Historial = [dict(T) for T in (Turnos or [])]
+
+    def _PrepararSesion(self):
+        """Preflight único por conversación: roles, capacidades y avisos."""
+        if self._Sesion is not None:
+            return
+        try:
+            from .sesion import Preflight
+            self._Sesion = Preflight(Modo=self.Modo)
+            for Aviso in self._Sesion["avisos"]:
+                logging.info("[SESIÓN] %s", Aviso)
+            for Idea in self._Sesion["sugerencias"]:
+                logging.info("[SESIÓN] %s", Idea)
+            for Problema in self._Sesion["problemas"]:
+                logging.warning("[SESIÓN] %s", Problema)
+            if self._Sesion["problemas"]:
+                self._Avisar("Sesión: " + self._Sesion["problemas"][0])
+        except Exception:
+            logging.exception("No se pudo preparar la sesión")
+
+    def _PrepararReparto(self):
+        """Una vez por conversación: P reparte variantes; fallback determinista."""
+        if self._RepartoHecho:
+            return
+        self._RepartoHecho = True
+        Clave = f"reparto_prompts:{self.Sesion or 'global'}"
+        Base = None
+        try:
+            from venus.database import BaseDatos
+            Base = BaseDatos()
+            Crudo = Base.LeerAjuste(Clave)
+            if Crudo:
+                Guardado = json.loads(Crudo)
+                if isinstance(Guardado, dict) and any(
+                        V in ("corta", "completa") for V in Guardado.values()):
+                    self._Reparto = {
+                        R: V for R, V in Guardado.items()
+                        if V in ("corta", "completa")}
+        except Exception:
+            logging.exception("No se pudo leer el reparto guardado")
+        if not self._Reparto:
+            try:
+                self._Reparto = asignador.Repartir(
+                    self._Nodos, self.Modo, self._NivelDe("P"))
+                if Base is not None:
+                    Base.GuardarAjuste(Clave, json.dumps(self._Reparto))
+            except Exception:
+                logging.exception("No se pudo preparar el reparto de prompts")
+        Etiqueta = " · ".join(
+            f"{Rol} {Valor}" for Rol, Valor in self._Reparto.items()
+            if Rol in ("P", "C", "R1", "R2"))
+        if Etiqueta:
+            self._Avisar("Reparto: " + Etiqueta)
+
+    def InformeSesion(self):
+        """Informe del preflight (None si aún no se ejecutó)."""
+        return self._Sesion
 
     @staticmethod
     def _PWeb():
@@ -233,10 +297,9 @@ class Orquestador:
         if Nodo is None:
             return "universal"
         Nivel = self._NivelDe("P")
-        Sistema = biblioteca.Leer("manuales", "selector.corta.txt")
-        Ignorar = self._IgnorarPropios("P")
-        Propios = 0 if Ignorar else sum(
-            limites.contarTokens(P) for P in (Nodo.Prompts or []))
+        Sistema = biblioteca.SelectorManual("corta")
+        Ignorar = True
+        Propios = 0
         Cuerpo = limites.recortarATokens(
             "TEXTO:\n" + Texto,
             max(60, limites.presupuestoDe(Nivel)
@@ -245,7 +308,7 @@ class Orquestador:
         try:
             Salida = Nodo.Completar([{"role": "user", "content": Cuerpo}],
                                     MaxTokens=8, SistemaExtra=Sistema,
-                                    IgnorarPrompts=Ignorar)
+                                    IgnorarPrompts=True)
         except Exception:
             logging.exception("No se pudo clasificar la familia del manual")
             return "universal"
@@ -363,8 +426,6 @@ class Orquestador:
         if Alcance == "auto":
             Alcance = "completo" if Rol == "P" else "revision"
         Prefijo = [f"[PASO: {Paso}]"]
-        if Paso in InstruccionesPaso:
-            Prefijo.append("[INSTRUCCIÓN DEL PASO]\n" + InstruccionesPaso[Paso])
         if Idioma:
             Prefijo.append(f"[IDIOMA: {Idioma}]")
         if self.Modo in ("generar", "generacion") and self.Familia:
@@ -394,39 +455,30 @@ class Orquestador:
         return {"prefijo": Prefijo, "piezas": Lista}
 
     def _SistemaExtra(self, Rol, Nivel=None, ForzarVariante=None,
-                      IgnorarPrompts=False):
-        """Prompt de sistema de la biblioteca (capa fija, va primero)."""
-        if self.Instrucciones and Rol == "P":
-            # La instrucción del chat es el ÚNICO prompt de P en ese chat.
-            return self.Instrucciones
+                      IgnorarPrompts=False, Paso=None):
+        """Sistema compuesto del catálogo (capas, prioridad y variante)."""
         Nivel = Nivel or self._NivelDe(Rol)
-        Variante = ForzarVariante or limites.varianteDe(Nivel)
-        Partes = []
-        try:
-            Prompts = self._Nodos[Rol].Prompts
-            Propio = (bool(Prompts) and not IgnorarPrompts
-                      and not biblioteca.EsPromptBiblioteca(Prompts[0], Rol))
-            if config.PromptsBiblioteca and not Propio:
-                Texto = biblioteca.Capa(Rol, self.Modo, self.Familia,
-                                        ConRol=IgnorarPrompts or not Prompts,
-                                        Variante=Variante)
-                if Texto:
-                    Partes.append(Texto)
-                if (getattr(self, "EsCodigo", False) and Rol == "P"
-                        and self.Modo in ("normal", "profesor", "venus",
-                                          "generacion", "generar")):
-                    VarCodigo = ("mini" if Nivel == "local8"
-                                 else ("completa" if Variante == "completa"
-                                       else "corta"))
-                    Codigo = biblioteca.PromptCodigo(VarCodigo)
-                    if Codigo:
-                        Partes.append(Codigo)
-        except Exception:
-            logging.exception("No se pudo cargar la biblioteca de prompts")
+        Variante = (ForzarVariante
+                    or self._Reparto.get(Rol)
+                    or limites.varianteDe(Nivel))
+        Herramientas = []
+        if Rol == "P":
+            Herramientas.append("buscarInfo")
+            if getattr(self, "EsCodigo", False):
+                Herramientas.append("escribirCodigo")
+        EtapaTexto = InstruccionesPaso.get(Paso, "") if Paso else ""
+        Texto = compositor.Sistema(
+            Rol, self.Modo,
+            Familia=(self.Familia
+                     if self.Modo in ("generar", "generacion") else None),
+            Variante=Variante,
+            Instrucciones=(self.Instrucciones if Rol == "P" else ""),
+            Herramientas=tuple(Herramientas),
+            EtapaTexto=EtapaTexto)
         if self.PromptIngles and Rol == "P":
-            Partes.append("[PROMPT DE INGLÉS ACTIVO]\n"
-                          + TextoIngles(self.NivelIngles))
-        return "\n\n".join(Partes) if Partes else None
+            Texto = ((Texto or "") + "\n\n[PROMPT DE INGLÉS ACTIVO]\n"
+                     + TextoIngles(self.NivelIngles)).strip()
+        return Texto or None
 
     @staticmethod
     def _Partes(Cuerpo):
@@ -445,16 +497,12 @@ class Orquestador:
         Nodo = self._Nodos[Rol]
         Nivel = self._NivelDe(Rol)
         self._Avisar(f"{Rol} · {Paso.lower().replace('_', ' ')}…")
-        Prompts = list(Nodo.Prompts or [])
-        # Los prompts de fábrica se reconstruyen por variante; los del usuario
-        # se respetan y se cuentan en el presupuesto.
-        Ignorar = bool(Prompts) and biblioteca.EsPromptBiblioteca(Prompts[0], Rol)
-        if self.Instrucciones and Rol == "P":
-            # Sin prompts de fábrica: manda solo lo que escribió el usuario.
-            Ignorar = True
-        TokensPropios = 0 if Ignorar else sum(
-            limites.contarTokens(P) for P in Prompts)
-        Sistema = self._SistemaExtra(Rol, Nivel, IgnorarPrompts=Ignorar)
+        # El sistema lo compone el catálogo (ia/prompts); los prompts
+        # personales por IA ya no se inyectan en el flujo.
+        Prompts = []
+        Ignorar = True
+        TokensPropios = 0
+        Sistema = self._SistemaExtra(Rol, Nivel, IgnorarPrompts=True, Paso=Paso)
         try:
             Mensaje = self._Componer(Sistema, Cuerpo, Nivel, TokensPropios)
         except limites.errorPresupuesto:
@@ -463,7 +511,7 @@ class Orquestador:
             logging.warning(Aviso)
             self.Cambios.append(Aviso)
             Sistema = self._SistemaExtra(Rol, Nivel, ForzarVariante="corta",
-                                         IgnorarPrompts=Ignorar)
+                                         IgnorarPrompts=True, Paso=Paso)
             try:
                 Mensaje = self._Componer(Sistema, Cuerpo, Nivel, TokensPropios)
             except limites.errorPresupuesto:

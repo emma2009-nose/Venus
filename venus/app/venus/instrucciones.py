@@ -132,6 +132,36 @@ def MarcarUso(Nombre):
         pass
 
 
+def ImportarPromptsAntiguos():
+    """Importa los prompt_1/2 de cada IA como instrucciones reutilizables.
+
+    Idempotente: si la instrucción ya existe con ese nombre, no la toca.
+    """
+    try:
+        from ia.codigo.proveedores import Ids, Roles, RutaPrompts
+    except Exception:
+        return []
+    Importados = []
+    for IdIA in Ids:
+        Rol = (Roles.get(IdIA) or {}).get("clave", "")
+        if Rol not in ("P", "C", "R1", "R2"):
+            continue
+        for Numero in (1, 2):
+            Ruta = RutaPrompts(IdIA) / f"prompt_{Numero}.txt"
+            try:
+                Texto = Ruta.read_text(encoding="utf-8").strip()
+            except OSError:
+                continue
+            if not Texto:
+                continue
+            Nombre = f"{Rol} · antiguo prompt {Numero}"
+            if Existe(Nombre):
+                continue
+            Guardar(Nombre, Texto)
+            Importados.append(Nombre)
+    return Importados
+
+
 def CrearDesdeTexto(Texto, Sugerencia="instrucciones"):
     """Nombre libre a partir de la primera línea del texto.
 

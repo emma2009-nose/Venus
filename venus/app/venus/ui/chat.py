@@ -2399,7 +2399,8 @@ class VentanaMemoriza:
                             AlProgreso=self._Progreso, Ingles=Ingles,
                             NivelIngles=NivelIngles,
                             PromptIngles=(Modo in ("normal", "profesor")),
-                            Instrucciones=self._InstruccionesChat)
+                            Instrucciones=self._InstruccionesChat,
+                            Sesion=self._IdConversacion)
                         Respuesta = OrquestadorObj.Preguntar(PreguntaIA)
                         self._HistorialIA = OrquestadorObj.Historial
                         if Especial and self._HistorialIA:
@@ -2456,11 +2457,16 @@ class VentanaMemoriza:
             except queue.Empty:
                 break
         if Ultimo:
-            if self.EtiquetaProgreso is not None:
+            EsReparto = Ultimo.startswith("Reparto:")
+            if self.EtiquetaProgreso is not None and not EsReparto:
                 self.EtiquetaProgreso.config(text=Ultimo)
             if getattr(self, "PipelineConsola", None) is not None:
-                self.PipelineConsola.activar(Ultimo)
-            self.VentanaMemoriza.title(f"Consola · {Ultimo}")
+                if EsReparto:
+                    self.PipelineConsola.marcar_reparto(Ultimo)
+                else:
+                    self.PipelineConsola.activar(Ultimo)
+            if not EsReparto:
+                self.VentanaMemoriza.title(f"Consola · {Ultimo}")
         self._TareaProgreso = self.VentanaMemoriza.after(150, self._ProcesarProgreso)
 
     def MostrarRespuesta(self, Respuesta, Razonamiento="", EsAviso=False,

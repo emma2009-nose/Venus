@@ -9,12 +9,14 @@ from ia.codigo import biblioteca, terminal_guia
 
 
 def test_existen_las_carpetas_del_catalogo():
-    assert biblioteca.Existe("comun", "reglas_base.txt")
-    assert biblioteca.Existe("comun", "reglas_base.corta.txt")
-    assert biblioteca.Existe("roles", "P.txt")
-    assert biblioteca.Existe("modos", "venus.txt")
-    assert biblioteca.Existe("herramientas", "agente.txt")
-    assert biblioteca.Existe("manuales", "universal.completa.txt")
+    assert biblioteca.Existe("normal", "reglas_base.txt")
+    assert biblioteca.Existe("normal", "P.corta.txt")
+    assert biblioteca.Existe("Venus", "P", "P", "P.txt")
+    assert biblioteca.Existe("Venus", "P", "P", "venus.txt")
+    assert biblioteca.Existe("Venus", "P", "rol", "agente.txt")
+    assert biblioteca.Existe("profesor", "P", "rol", "generar",
+                             "universal", "universal.completa.txt")
+    assert biblioteca.Existe("harness", "reglas_web.txt")
     assert biblioteca.Existe("terminal", "bash.txt")
 
 
@@ -45,8 +47,7 @@ def test_los_manuales_y_auditores_resuelven():
 
 
 def test_el_selector_de_familia_existe():
-    # _ElegirFamilia() lo lee directamente con Leer().
-    assert biblioteca.Leer("manuales", "selector.corta.txt")
+    assert biblioteca.SelectorManual("corta")
 
 
 def test_el_agente_recibe_su_manual_solo_en_variante_completa():

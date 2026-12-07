@@ -217,6 +217,7 @@ class PipelineConsola(tk.Canvas):
         super().__init__(Master, height=68, bg=Fondo, highlightthickness=0, bd=0)
         self.Activo = None
         self.Hechos = set()
+        self.Reparto = ""
         self.Estado = "listo"
         self.bind("<Configure>", lambda E: self.redibujar())
         self.redibujar()
@@ -231,6 +232,10 @@ class PipelineConsola(tk.Canvas):
                 self.Hechos.add(self.Activo)
             self.Activo = Rol
         self.Estado = Mensaje or ""
+        self.redibujar()
+
+    def marcar_reparto(self, Texto):
+        self.Reparto = (Texto or "").replace("Reparto:", "").strip()
         self.redibujar()
 
     def completar(self):
@@ -269,6 +274,9 @@ class PipelineConsola(tk.Canvas):
             texto(self, Ancho - 24, 32, self.Estado[:70], "dato", Pal["medio"], "e")
         else:
             texto(self, Ancho - 24, 32, "listo", "dato", Pal["bajo"], "e")
+        if self.Reparto:
+            texto(self, Ancho - 24, 58, self.Reparto[:80], "dato",
+                  Pal["oro"], "e")
 
 
 class CompositorConsola(tk.Canvas):

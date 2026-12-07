@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "prioridades": {
+    "base": 100, "rol": 90, "modo": 80, "etapa": 70,
+    "herramientas": 60, "instrucciones": 50, "activables": 40,
+    "especializacion": 30
+  },
+  "modos": {
+    "normal": {
+      "base": "normal/reglas_base",
+      "modo": "normal/normal",
+      "roles": {"P": "normal/P"},
+      "herramientas": {
+        "terminal": "normal/terminal",
+        "buscarInfo": "normal/buscarInfo"
+      }
+    },
+    "profesor": {
+      "base": "profesor/P/reglas_base",
+      "modo": "profesor/P/rol/profesor",
+      "roles": {
+        "P": "profesor/P/P",
+        "C": "profesor/C/C",
+        "R1": "profesor/R/R1/R1",
+        "R2": "profesor/R/R2/R2"
+      },
+      "herramientas": {
+        "terminal": "profesor/terminal",
+        "buscarInfo": "profesor/P/rol/BuscarInfo",
+        "escribirCodigo": "Venus/P/rol/EscribirCodigo"
+      },
+      "manuales": {
+        "universal": "profesor/P/rol/generar/universal/universal",
+        "red": "profesor/P/rol/generar/redTeam/redTeam",
+        "blue": "profesor/P/rol/generar/blueTeam/blueTeam",
+        "nucleo": "profesor/P/rol/generar/nucleo/nucleo",
+        "selector": "profesor/P/rol/generar/selector/selector"
+      },
+      "auditores": {
+        "red": "profesor/R/R1/rol/auditor_red",
+        "blue": "profesor/R/R1/rol/auditor_blue"
+      }
+    },
+    "venus": {
+      "base": "Venus/P/P/reglas_base",
+      "modo": "Venus/P/P/venus",
+      "roles": {
+        "P": "Venus/P/P/P",
+        "C": "profesor/C/C",
+        "R1": "profesor/R/R1/R1",
+        "R2": "profesor/R/R2/R2"
+      },
+      "herramientas": {
+        "terminal": "Venus/P/rol/terminal",
+        "buscarInfo": "Venus/P/rol/BuscarInfo",
+        "escribirCodigo": "Venus/P/rol/EscribirCodigo",
+        "agente": "Venus/P/rol/agente",
+        "habilidades": "Venus/P/rol/habilidades",
+        "mouse": "Venus/P/rol/mouse",
+        "pedirAyuda": "Venus/P/rol/pedirAyuda",
+        "vision": "Venus/P/rol/vision"
+      },
+      "agente": "Venus/P/venus",
+      "manuales": {
+        "universal": "profesor/P/rol/generar/universal/universal",
+        "red": "profesor/P/rol/generar/redTeam/redTeam",
+        "blue": "profesor/P/rol/generar/blueTeam/blueTeam",
+        "nucleo": "profesor/P/rol/generar/nucleo/nucleo",
+        "selector": "profesor/P/rol/generar/selector/selector"
+      },
+      "auditores": {
+        "red": "profesor/R/R1/rol/auditor_red",
+        "blue": "profesor/R/R1/rol/auditor_blue"
+      }
+    }
+  },
+  "global": {
+    "activables": {
+      "explicar": "activables/explicar",
+      "explicar2": "activables/explicar2",
+      "resumir": "activables/resumir",
+      "razonamiento2": "activables/razonamiento2",
+      "random": "activables/random",
+      "ingles": "activables/ingles"
+    },
+    "harness": {
+      "reglas_web": "harness/reglas_web",
+      "reglas_web_cierre": "harness/reglas_web_cierre",
+      "terminal_lectura": "harness/terminal_lectura",
+      "terminal_escritura": "harness/terminal_escritura",
+      "terminal_completo": "harness/terminal_completo",
+      "agente_terminal": "harness/agente_terminal"
+    },
+    "terminais": {
+      "bash": "terminal/bash",
+      "powershell": "terminal/powershell"
+    }
+  }
+}

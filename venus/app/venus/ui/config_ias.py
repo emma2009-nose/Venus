@@ -25,6 +25,7 @@ from ia.codigo.proveedores import (
     CarpetaBase, CambiarPerfil, LeerPerfilActivo, PerfilesDisponibles,
     BorrarIAsPerfil, CrearPerfil,
 )
+from ia.codigo import capacidades
 from ia.codigo.web.navegadores import Etiquetas as EtiquetasNavegador
 from ..config import (
     Apagado, Borde, ColorError, ColorExito, ColorTexto, Fondo,
@@ -151,6 +152,7 @@ class VentanaConfigIA:
         self._NavegadorWebVar = {}
         self._NavegadorWebMapa = {}
         self._MarcoNavegador = {}
+        self._Capacidades = {}
         self._Nivel = {}
         self._ModoAnterior = {}
         self._CheckRazonamiento = {}
@@ -397,7 +399,12 @@ class VentanaConfigIA:
         ).grid(row=4, column=2, sticky="e", padx=(0, 10), pady=2)
 
         Estado = tk.Label(Tarjeta, text="", font=(FuenteLectura, 8), bg=Panel)
-        Estado.grid(row=5, column=0, columnspan=3, sticky="w", padx=10, pady=(4, 0))
+        Estado.grid(row=5, column=0, columnspan=2, sticky="w", padx=10,
+                    pady=(4, 0))
+        Capacidades = tk.Label(Tarjeta, text="", font=(FuenteLectura, 8),
+                               fg=Apagado, bg=Panel, anchor="e")
+        Capacidades.grid(row=5, column=2, sticky="e", padx=(0, 10), pady=(4, 0))
+        self._Capacidades[IdIA] = Capacidades
 
         FilaInferior = tk.Frame(Tarjeta, bg=Panel)
         FilaInferior.grid(row=6, column=0, columnspan=3, sticky="we",
@@ -560,6 +567,7 @@ class VentanaConfigIA:
                 Proveedor.Conductor if Proveedor.Conductor in ("local", "api")
                 else "local")
             self._SitioWebVar[Proveedor.Id].set(Proveedor.SitioWeb)
+            self._ActualizarCapacidades(Proveedor.Id)
             MapaNav = self._NavegadorWebMapa.get(Proveedor.Id, {})
             ValorNav = getattr(Proveedor, "NavegadorWeb", "") or ""
             TextoNav = next((T for T, V in MapaNav.items() if V == ValorNav), None)
@@ -575,6 +583,25 @@ class VentanaConfigIA:
                 state="disabled" if EsLocal or Modo == "web" else "normal")
             self._AplicarModoVista(Proveedor.Id, Modo)
             self._PintarEstado(Proveedor.Id)
+
+    def _ActualizarCapacidades(self, IdIA):
+        """Muestra contexto/visión/fortaleza del modelo de la tarjeta."""
+        Etiqueta = self._Capacidades.get(IdIA)
+        if Etiqueta is None:
+            return
+        try:
+            from types import SimpleNamespace
+            Campos = self._Campos[IdIA]
+            Modo = self._Modo[IdIA].get()
+            Tipo = ("local" if Modo == "local"
+                    else ("web" if Modo == "web" else "api"))
+            Falso = SimpleNamespace(
+                Modelo=Campos["modelo"].get().strip(),
+                SitioWeb=self._SitioWebVar[IdIA].get().strip(),
+                Tipo=Tipo)
+            Etiqueta.config(text=capacidades.Describir(Falso))
+        except Exception:
+            logging.exception("No se pudieron calcular las capacidades")
 
     def _Estado(self, IdIA):
         Campos = self._Campos[IdIA]
@@ -685,6 +712,7 @@ class VentanaConfigIA:
                 NavegadorWeb=(self._NavegadorWebMapa.get(IdIA, {})
                               .get(self._NavegadorWebVar[IdIA].get(), "")),
             )
+            self._ActualizarCapacidades(IdIA)
 
     def _SeleccionarPerfil(self, Nombre):
         if Nombre == self.PerfilActual:
@@ -816,10 +844,18 @@ class VentanaConfigIA:
                                  parent=self.VentanaConfig)
 
     def _AbrirEditor(self, IdIA):
-        from .ias import VentanaIAs
-        if self._Editor is None or not self._Editor.Ventana.winfo_exists():
-            self._Editor = VentanaIAs(self.VentanaConfig, IdInicial=IdIA)
-        self._Editor.Mostrar(IdIA)
+        from .promptos import VentanaPromptos
+        try:
+            Modo = self.BaseDatos.LeerAjuste("modo_ia") or "normal"
+        except Exception:
+            Modo = "normal"
+        try:
+            if self._Editor is not None and self._Editor.Ventana.winfo_exists():
+                self._Editor.Cerrar()
+        except tk.TclError:
+            pass
+        self._Editor = VentanaPromptos(
+            self.VentanaConfig, IdInicial=IdIA, Modo=Modo)
 
     def _RecuperarGrab(self):
         """Vuelve a dejar esta ventana como modal tras cerrar una hija."""

@@ -34,6 +34,9 @@ def _ConfigurarIAsAntesDeAbrir(BaseDatos):
     return Continuar
 
 
+_Vigilante = None
+
+
 def Main():
     ConfigurarLogging()
     InstalarRegistroErroresUI()
@@ -43,6 +46,23 @@ def Main():
     if len(sys.argv) >= 3 and sys.argv[1] == "--aviso":
         EjecutarAviso(sys.argv[2])
         return
+
+    try:
+        from .instrucciones import ImportarPromptsAntiguos
+        Importados = ImportarPromptsAntiguos()
+        if Importados:
+            logging.info("Instrucciones importadas de prompts antiguos: %s",
+                         ", ".join(Importados))
+    except Exception:
+        logging.exception("No se pudieron importar los prompts antiguos")
+
+    global _Vigilante
+    try:
+        from ia.codigo.promptos.watcher import Vigilante
+        _Vigilante = Vigilante()
+        _Vigilante.Iniciar()
+    except Exception:
+        logging.exception("No se pudo iniciar el vigilante de prompts")
 
     BaseDatosObj = BaseDatos()
     try:

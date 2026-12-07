@@ -1,6 +1,7 @@
 from pathlib import Path
 
 _RUTA = Path(__file__).resolve().parent.parent / "prompts"
+_ACTIVABLES = _RUTA / "activables"
 _VALIDOS = {"resumir", "explicar", "random", "explicar2",
             "crear_clase", "iniciar_clase"}
 
@@ -8,14 +9,19 @@ _VALIDOS = {"resumir", "explicar", "random", "explicar2",
 def TextoRazonamiento2():
     """Guía de razonamiento que se inyecta en el modo explicar."""
     try:
-        return (_RUTA / "razonamiento2.txt").read_text(encoding="utf-8").strip()
+        Ruta = _ACTIVABLES / "razonamiento2.txt"
+        if not Ruta.is_file():
+            Ruta = _RUTA / "razonamiento2.txt"
+        return Ruta.read_text(encoding="utf-8").strip()
     except OSError:
         return ""
 
 
 def ExisteEspecial(Nombre):
     """True si existe el prompt <Nombre>.txt en ia/prompts/."""
-    return Nombre in _VALIDOS and (_RUTA / f"{Nombre}.txt").is_file()
+    return Nombre in _VALIDOS and (
+        (_ACTIVABLES / f"{Nombre}.txt").is_file()
+        or (_RUTA / f"{Nombre}.txt").is_file())
 
 
 def TextoEspecial(Nombre, Texto):
@@ -23,8 +29,11 @@ def TextoEspecial(Nombre, Texto):
     Nombre = str(Nombre or "").lower()
     if Nombre not in _VALIDOS:
         return Texto
+    Ruta = _ACTIVABLES / f"{Nombre}.txt"
+    if not Ruta.is_file():
+        Ruta = _RUTA / f"{Nombre}.txt"
     try:
-        Plantilla = (_RUTA / f"{Nombre}.txt").read_text(encoding="utf-8").strip()
+        Plantilla = Ruta.read_text(encoding="utf-8").strip()
     except OSError:
         return Texto
     Texto = (Texto or "").strip()
