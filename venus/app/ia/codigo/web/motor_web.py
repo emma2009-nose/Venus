@@ -587,8 +587,11 @@ class MotorWeb:
         Url = (self.A.get("url_nueva") or "").strip()
         if not Url:
             raise ErrorWeb("adaptador", "Falta la URL de la web.")
-        Texto = EnvolverWeb(Conversacion, TextoDirecto(Conversacion),
-                            self.P)
+        Directo = bool(getattr(self, "Directo", False))
+        self.Directo = False
+        Texto = (TextoDirecto(Conversacion) if Directo
+                 else EnvolverWeb(Conversacion, TextoDirecto(Conversacion),
+                                  self.P))
         Puente = Path(__file__).resolve().parents[3] / "web_bridge.py"
         Sitio = (self.A.get("sitio") or SitioDeUrl(Url)).strip()
         NombreChat = (getattr(self.P, "ChatWeb", "") or "").strip()
@@ -600,7 +603,7 @@ class MotorWeb:
                 EsChatNuevo = not str(Registro.get("url") or "").strip()
             except Exception:
                 EsChatNuevo = False
-            if EsChatNuevo:
+            if EsChatNuevo and not Directo:
                 Encabezado = self._EncabezadoContexto(Conversacion)
                 if Encabezado:
                     Texto = Encabezado + "\n\n" + Texto
@@ -639,6 +642,11 @@ class MotorWeb:
         if Datos.get("error"):
             raise ErrorWeb(Datos.get("tipo") or "adaptador", Datos["error"])
         UrlChat = str(Datos.get("chat_url") or "").strip()
+        if UrlChat:
+            try:
+                self.P.ChatUrlWeb = UrlChat
+            except Exception:
+                logging.exception("No se pudo anotar la URL del chat web")
         if NombreChat and UrlChat:
             try:
                 from .chats import ActualizarUrl, Crear

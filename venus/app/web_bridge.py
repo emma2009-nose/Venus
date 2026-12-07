@@ -25,6 +25,7 @@ from ia.codigo.web.motor_web import (
     SubirAdjuntos, ErrorWeb)
 from ia.codigo.web import navegadores, navegador_real
 from ia.codigo import vision
+from ia.codigo.web import captura
 from ia.codigo.web import chats as ChatsWeb
 
 
@@ -203,7 +204,16 @@ def main():
                              "o revisa el adaptador."}, ensure_ascii=False))
                 return 0
 
-            Antes = Pagina.locator(A["respuesta"]).count()
+            # El historial del chat puede pintarse tarde: se espera un poco
+            # y se guarda el último texto como referencia.
+            Pagina.wait_for_timeout(1200)
+            try:
+                NodosAntes = Pagina.locator(A["respuesta"])
+                Antes = NodosAntes.count()
+                AntesTexto = ((NodosAntes.last.inner_text() or "").strip()
+                              if Antes else "")
+            except Exception:
+                Antes, AntesTexto = 0, ""
             if Args.imagen:
                 if (not (A.get("subir") or "").strip()
                         and not (A.get("pasos_subir") or [])):
@@ -304,11 +314,15 @@ def main():
                         raise vision.Detenido(
                             "Cancelado por el usuario (kill switch de visión).")
                     Nodos = Pagina.locator(A["respuesta"])
-                    if Nodos.count() > Antes:
-                        Actual = (Nodos.last.inner_text() or "").strip()
-                        if Actual != Emitido:
-                            Emitido = Actual
-                            UltimoCambio = time.monotonic()
+                    Cuenta = Nodos.count()
+                    Actual = ((Nodos.last.inner_text() or "").strip()
+                              if Cuenta else "")
+                    # No basta con que aumente el número de nodos: algunos
+                    # sitios reutilizan el nodo o cargan historial tarde.
+                    if (captura.EsNueva(Actual, Cuenta, Antes, AntesTexto,
+                                        Mensaje) and Actual != Emitido):
+                        Emitido = Actual
+                        UltimoCambio = time.monotonic()
                     Generando = False
                     if A.get("detener"):
                         try:
@@ -316,13 +330,27 @@ def main():
                             Generando = Det.count() > 0 and Det.first.is_visible()
                         except Exception:
                             Generando = False
-                    if Emitido and not Generando and time.monotonic() - UltimoCambio > Estable:
+                    # Vía rápida: texto estable y sin botón «detener». Respaldo:
+                    # el botón puede quedarse visible al terminar (DeepSeek) o
+                    # la respuesta puede pausar (Claude/Gemini); se espera más.
+                    Pausa = time.monotonic() - UltimoCambio
+                    EstableFinal = max(Estable, 2.5)
+                    if (Emitido and Pausa > EstableFinal
+                            and (not Generando
+                                 or Pausa > max(EstableFinal * 2, 6.0))):
                         break
                     if time.monotonic() - Inicio > Args.timeout:
                         break
                     Pagina.wait_for_timeout(250)
-                print(json.dumps({"texto": Emitido, "chat_url": Pagina.url},
-                                 ensure_ascii=False))
+                if not Emitido:
+                    print(json.dumps({
+                        "error": "La web no devolvió texto (posible cambio de "
+                                 "interfaz o respuesta no capturada).",
+                        "tipo": "timeout"}, ensure_ascii=False))
+                else:
+                    print(json.dumps({"texto": Emitido,
+                                      "chat_url": Pagina.url},
+                                     ensure_ascii=False))
             except vision.Detenido as E:
                 ConservarPagina = True
                 vision.Auditar(Sitio, "cancelado", str(E))

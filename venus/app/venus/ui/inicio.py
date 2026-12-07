@@ -747,7 +747,7 @@ class Inicio(Lienzo):
         Y = self.Pie
         linea(self, self.Izquierda, Y, self.Derecha, Y, Pal["borde"])
         self._T(self.Izquierda, Y - tokens.u(self, 14),
-              "Enter envía · Shift+Enter salta de línea", "dato", Pal["bajo"])
+              "Enter envía · Shift+Enter salta de línea · Enter con Venus ocupada encola", "dato", Pal["bajo"])
         Base = Y + tokens.u(self, 22)
         self._T(self.Izquierda, Base, VersionApp, "dato", Pal["bajo"], "w")
         self._T(self.Izquierda + tokens.u(self, 48), Base,

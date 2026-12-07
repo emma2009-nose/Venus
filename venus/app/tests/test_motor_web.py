@@ -129,3 +129,22 @@ def test_llamar_pasa_chat_web(monkeypatch, tmp_path):
     Comando = Visto["comando"]
     assert "--chat-nombre" in Comando
     assert Comando[Comando.index("--chat-nombre") + 1] == "tesis"
+    assert Proveedor.ChatUrlWeb == "https://x/chat/1"
+
+
+def test_web_directo_no_envuelve_ni_duplica(monkeypatch, tmp_path):
+    from ia.codigo.web import chats
+    monkeypatch.setattr(chats, "RUTA", tmp_path / "web_chats.json")
+    Visto = {}
+
+    def FalsoRun(Comando, input=None, **K):
+        Visto["stdin"] = input
+        return _Proceso('{"texto": "ok", "chat_url": ""}')
+
+    monkeypatch.setattr(motor_web.subprocess, "run", FalsoRun)
+    P = _proveedor_web(ChatWeb="")
+    M = motor_web.MotorWeb(
+        P, {"sitio": "ejemplo", "url_nueva": "https://chat.ejemplo.com"})
+    M.Directo = True
+    M.Llamar([{"role": "user", "content": "hola"}])
+    assert Visto["stdin"] == "hola"

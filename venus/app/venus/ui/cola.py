@@ -11,9 +11,9 @@ class ColaPeticiones:
     def __init__(self):
         self._Items = []
 
-    def Agregar(self, Texto, TextoIA=None, Visible=None):
+    def Agregar(self, Texto, TextoIA=None, Visible=None, SoloP=False):
         self._Items.append({"texto": Texto, "texto_ia": TextoIA,
-                            "visible": Visible})
+                            "visible": Visible, "solo_p": bool(SoloP)})
 
     def Sacar(self):
         return self._Items.pop(0) if self._Items else None

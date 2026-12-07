@@ -105,7 +105,6 @@ class VentanaMemoriza:
         self.InternetActiva = True
         self.AutorizacionTerminal = True
         self.MostrarRazonamiento = False
-        self.AtajosTerminal = {}
         self.RespaldoActivo = False
         self.RespaldoDisponible = False
         self.IAactiva = 4
@@ -199,9 +198,6 @@ class VentanaMemoriza:
                 self.BaseDatos.LeerAjuste("autorizacion_terminal") != "0")
             self.MostrarRazonamiento = (
                 self.BaseDatos.LeerAjuste("mostrar_razonamiento") == "1")
-            Datos = json.loads(
-                self.BaseDatos.LeerAjuste("atajos_terminal") or "{}")
-            self.AtajosTerminal = Datos if isinstance(Datos, dict) else {}
             self.IAsExtra = [X for X in CargarTodas()
                              if X.Id in (5, 6, 7)]
             self.RespaldoDisponible = any(X.Lista() for X in self.IAsExtra)
@@ -223,7 +219,6 @@ class VentanaMemoriza:
         except Exception:
             logging.exception("No se pudieron leer las preferencias del chat")
         Controlador.InternetActiva = self.InternetActiva
-        Controlador.AtajosTerminal = dict(self.AtajosTerminal)
 
         self.VentanaMemoriza = tk.Toplevel(self.VentanaPadre)
         self.VentanaMemoriza.title("Consola")
@@ -449,8 +444,6 @@ class VentanaMemoriza:
         if self.Modo not in ("normal", "profesor"):
             Filas.append(("control", "No volver a pedir permiso", True,
                           self.ControlEquipo, self._AlternarControl))
-        Filas.append(("atajos", "Atajos de terminal",
-                      self.TerminalActiva, False, self._EditarAtajos))
         if self.Modo == "venus":
             Filas.append(("accion", "Capturar pantalla(s)",
                           True, False, self._CapturarSerie))
@@ -1063,7 +1056,7 @@ class VentanaMemoriza:
         Visible = Visible or Nombre
         TextoIA = (TextoEspecial(Nombre, Ultimo) + (Extra or "")
                    + f"\n\n[MENSAJE DEL USUARIO]\n{Visible}")
-        self.Enviar(Visible, TextoIA=TextoIA, Visible=Visible)
+        self.Enviar(Visible, TextoIA=TextoIA, Visible=Visible, SoloP=True)
 
     def _UsarResumir(self, Texto=None):
         self._UsarBotonPrompt("resumir", Texto=Texto)
@@ -1125,73 +1118,6 @@ class VentanaMemoriza:
                 "1" if self.AutorizacionTerminal else "0")
         except Exception:
             logging.exception("No se pudo guardar la autorización de terminal")
-
-    def _EditarAtajos(self):
-        V = tk.Toplevel(self.VentanaMemoriza)
-        V.title("Atajos de terminal")
-        V.configure(bg=Fondo)
-        V.geometry("560x430")
-        V.transient(self.VentanaMemoriza)
-        tk.Label(
-            V, text="Atajos de terminal", font=(FuenteLectura, 16, "bold"),
-            fg=ColorVenus, bg=Fondo,
-        ).pack(anchor="w", padx=20, pady=(16, 2))
-        tk.Label(
-            V, text="Uno por línea: alias = comando.  Ejemplo:  a = cd Documentos\n"
-                    "Solo se aplican con la terminal activada.",
-            font=(FuenteLectura, 9), fg=Apagado, bg=Fondo, justify=tk.LEFT,
-        ).pack(anchor="w", padx=20)
-        T = tk.Text(
-            V, height=12, wrap="word", bd=0, highlightthickness=1,
-            highlightbackground=Panel, bg=Panel, fg=ColorTexto,
-            insertbackground=ColorVenus, font=(FuenteLectura, 10),
-            padx=8, pady=8,
-        )
-        T.pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
-        T.insert("1.0", "\n".join(
-            f"{Alias} = {Comando}"
-            for Alias, Comando in sorted(self.AtajosTerminal.items())))
-
-        def Guardar():
-            Nuevos = {}
-            for Linea in T.get("1.0", "end-1c").splitlines():
-                Linea = Linea.strip()
-                if not Linea or Linea.startswith("#"):
-                    continue
-                if "=" not in Linea:
-                    messagebox.showinfo(
-                        "Atajos", f"Línea sin '=':\n{Linea}", parent=V)
-                    return
-                Alias, Comando = Linea.split("=", 1)
-                Alias, Comando = Alias.strip(), Comando.strip()
-                if not Alias or not Comando or " " in Alias:
-                    messagebox.showinfo(
-                        "Atajos", f"Atajo inválido:\n{Linea}", parent=V)
-                    return
-                Nuevos[Alias] = Comando
-            self.AtajosTerminal = Nuevos
-            Controlador.AtajosTerminal = dict(Nuevos)
-            try:
-                self.BaseDatos.GuardarAjuste(
-                    "atajos_terminal", json.dumps(Nuevos, ensure_ascii=False))
-            except Exception:
-                logging.exception("No se pudieron guardar los atajos")
-            V.destroy()
-
-        Fila = tk.Frame(V, bg=Fondo)
-        Fila.pack(fill=tk.X, padx=20, pady=(0, 16))
-        Boton = tk.Button(
-            Fila, text="Guardar", command=Guardar, font=(FuenteLectura, 10, "bold"),
-            fg=Oscuro, bg=ColorVenus, activebackground=ColorVenus,
-            activeforeground=Oscuro, bd=0, padx=14, pady=6,
-        )
-        Boton.pack(side=tk.LEFT)
-        tk.Button(
-            Fila, text="Cancelar", command=V.destroy,
-            font=(FuenteLectura, 10), fg=ColorTexto, bg=Panel,
-            activebackground=Panel, activeforeground=ColorVenus,
-            bd=0, padx=14, pady=6,
-        ).pack(side=tk.LEFT, padx=8)
 
     def _AlternarInternet(self):
         self.InternetActiva = not self.InternetActiva
@@ -1404,6 +1330,8 @@ class VentanaMemoriza:
         Lineas = max(1, min(MaxLineasEntrada, Lineas))
         if int(self.CampoEntrada.cget("height")) != Lineas:
             self.CampoEntrada.configure(height=Lineas)
+        if getattr(self, "Compositor", None) is not None:
+            self.Compositor.ajustar_alto(Lineas)
 
     def _LimpiarChat(self):
         if self.Transcripcion is not None:
@@ -2213,7 +2141,7 @@ class VentanaMemoriza:
             Quien = "User" if Turno["role"] == "user" else "Venus"
             self.AgregarTexto(Quien, Turno["content"])
 
-    def Enviar(self, Texto=None, TextoIA=None, Visible=None):
+    def Enviar(self, Texto=None, TextoIA=None, Visible=None, SoloP=False):
         EsBoton = Texto is not None
         if not EsBoton and self._PlaceholderActivo:
             return
@@ -2228,9 +2156,13 @@ class VentanaMemoriza:
         if Aviso:
             messagebox.showwarning("Venus", Aviso, parent=self.VentanaMemoriza)
             return
+        SinChat = self._PWebSinChat()
+        if SinChat is not None:
+            if not self._PedirNombreChat(SinChat):
+                return
         if str(self.BotonEnviar["state"]) == "disabled":
             self._EncolarPeticion(Pregunta, TextoIA, Visible,
-                                  Limpiar=not EsBoton)
+                                  Limpiar=not EsBoton, SoloP=SoloP)
             return
         # Si es un seguimiento de lo que hizo el agente, P recibe el resumen
         # de esa ejecución; si no, no tendría ni idea de qué responder.
@@ -2309,7 +2241,7 @@ class VentanaMemoriza:
         self.EtiquetaProgreso.config(text="Preparando a las IAs…")
         self._IniciarProgreso()
 
-        Modo = self.Modo
+        Modo = "normal" if SoloP else self.Modo
         GenerarProf = (Modo == "profesor" and self.GenerarProfesor)
         CapturasIniciales = self._CapturasIniciales
         self._CapturasIniciales = 0
@@ -2404,7 +2336,13 @@ class VentanaMemoriza:
                             NivelIngles=NivelIngles,
                             PromptIngles=(Modo in ("normal", "profesor")),
                             Instrucciones=self._InstruccionesChat,
-                            Sesion=self._IdConversacion)
+                            Sesion=self._IdConversacion,
+                            Instantaneo=SoloP,
+                            Terminal=self.TerminalActiva,
+                            Autorizacion=self.AutorizacionTerminal,
+                            Internet=self.InternetActiva,
+                            Control=self.ControlEquipo,
+                            Acceso=self.PermisoTerminal)
                         Respuesta = OrquestadorObj.Preguntar(PreguntaIA)
                         self._HistorialIA = OrquestadorObj.Historial
                         if Especial and self._HistorialIA:
@@ -2506,8 +2444,9 @@ class VentanaMemoriza:
         except Exception:
             logging.exception("No se pudo autoguardar la conversación")
 
-    def _EncolarPeticion(self, Texto, TextoIA=None, Visible=None, Limpiar=False):
-        self._Cola.Agregar(Texto, TextoIA, Visible)
+    def _EncolarPeticion(self, Texto, TextoIA=None, Visible=None, Limpiar=False,
+                         SoloP=False):
+        self._Cola.Agregar(Texto, TextoIA, Visible, SoloP=SoloP)
         if Limpiar:
             self.CampoEntrada.delete("1.0", tk.END)
             self._PlaceholderActivo = False
@@ -2531,7 +2470,8 @@ class VentanaMemoriza:
         self._ActualizarCola()
         self.Enviar(Texto=Item.get("texto"),
                     TextoIA=Item.get("texto_ia"),
-                    Visible=Item.get("visible"))
+                    Visible=Item.get("visible"),
+                    SoloP=bool(Item.get("solo_p")))
 
     def DetenerRespuesta(self):
         if str(self.BotonEnviar["state"]) != "disabled":
@@ -2554,6 +2494,36 @@ class VentanaMemoriza:
         self.VentanaMemoriza.title("Consola · detenido")
         if getattr(self, "PipelineConsola", None) is not None:
             self.PipelineConsola.completar()
+
+    def _PedirNombreChat(self, Proveedor):
+        """Diálogo para nombrar/elegir chat web y guardarlo en la IA."""
+        from ia.codigo.proveedores import GuardarConfig
+        from ia.codigo.web.motor_web import SitioDeUrl
+        from .chats_web import DialogoNombreChat
+        Url = (getattr(Proveedor, "SitioWeb", "")
+               or getattr(Proveedor, "BaseUrl", ""))
+        Sitio = SitioDeUrl(Url) or "web"
+        Nombre = DialogoNombreChat(self.VentanaMemoriza, Sitio).Mostrar()
+        if not Nombre:
+            return False
+        try:
+            GuardarConfig(Proveedor.Id, ChatWeb=Nombre)
+        except Exception as E:
+            messagebox.showerror("Chats web", f"No se pudo guardar:\n{E}",
+                                 parent=self.VentanaMemoriza)
+            return False
+        return True
+
+    @staticmethod
+    def _PWebSinChat():
+        """P web sin chat nombrado: hay que elegir/crear uno antes de enviar."""
+        try:
+            from ia.codigo.proveedores import CargarTodas
+            from ia.codigo import roles
+            return roles.PWebSinChat(CargarTodas(ParaUso=True))
+        except Exception:
+            logging.exception("No se pudo comprobar el chat web")
+            return None
 
     def _ContextoUsuario(self):
         Partes = []
@@ -2674,7 +2644,6 @@ class VentanaMemoriza:
             self._Cancelar.set()
             self._Solicitud += 1
         Controlador.InternetActiva = True
-        Controlador.AtajosTerminal = {}
         Controlador.ZonasProtegidas = []
         self._CancelarPulsacionLarga()
         self._CerrarMenuCabecera()

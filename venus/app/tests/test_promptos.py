@@ -86,3 +86,4 @@ def test_watcher_detecta_cambios(tmp_path):
     os.utime(Archivo, (Archivo.stat().st_atime, Archivo.stat().st_mtime + 5))
     Despues = watcher._Foto(tmp_path)
     assert Antes != Despues
+

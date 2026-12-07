@@ -28,6 +28,11 @@ def _Fallback(Nodos, Nivel):
     return {Rol: Variante for Rol in Nodos if Rol in ("P", "C", "R1", "R2")}
 
 
+def Fallback(Nodos, Nivel="apiGratis"):
+    """Variantes deterministas, sin llamar a ninguna IA."""
+    return _Fallback(Nodos, Nivel)
+
+
 def _Validar(Datos, Nodos):
     if not isinstance(Datos, dict):
         return None

@@ -690,7 +690,6 @@ def CapturarPantalla(Padre=None):
 
 ZonasProtegidas = []
 InternetActiva = True
-AtajosTerminal = {}
 
 _PELIGROSOS = re.compile(
     r"(rm\s+-rf\s+/|mkfs|dd\s+if=|shutdown|reboot|poweroff|halt|"
@@ -763,18 +762,6 @@ def _ZonaProtegida(X, Y):
 
 def _TextoPeligroso(Texto):
     return bool(_PELIGROSOS.search(Texto or ""))
-
-
-def _ExpandirAtajos(Comando):
-    Comando = (Comando or "").strip()
-    if not Comando or not AtajosTerminal:
-        return Comando
-    Partes = Comando.split(None, 1)
-    Alias = Partes[0]
-    if Alias in AtajosTerminal:
-        Resto = Partes[1] if len(Partes) > 1 else ""
-        return AtajosTerminal[Alias] + ((" " + Resto) if Resto else "")
-    return Comando
 
 
 def _ComandoTerminal(Comando):
@@ -1319,7 +1306,7 @@ def EsComandoLectura(Comando, _Profundidad=0):
 
     pkexec se permite solo si el comando interno también es de lectura.
     """
-    Comando = _ExpandirAtajos(Comando)
+    Comando = (Comando or "").strip()
     if not Comando or "$(" in Comando or "${" in Comando:
         return False
     if TocaRutaProtegida(Comando):
@@ -1386,7 +1373,7 @@ def FueraDelEspacio(Comando, Espacio=None):
     """True si un comando que NO es de solo lectura toca rutas fuera del
     espacio de trabajo (heurística sobre el texto del comando; no es un
     sandbox del sistema operativo)."""
-    Comando = _ExpandirAtajos(Comando)
+    Comando = (Comando or "").strip()
     if EsComandoLectura(Comando):
         return False
     Espacio = Path(Espacio or EspacioTrabajo()).expanduser().resolve()
@@ -1411,7 +1398,7 @@ def FueraDelEspacio(Comando, Espacio=None):
 
 def EsComandoDanino(Comando):
     """True si el comando puede borrar, apagar o romper algo."""
-    Comando = _ExpandirAtajos(Comando)
+    Comando = (Comando or "").strip()
     return bool(_PELIGROSOS.search(Comando or "")
                 or _DANINOS.search(Comando or "")
                 or _RIESGO.search(Comando or ""))
@@ -1420,7 +1407,7 @@ def EsComandoDanino(Comando):
 def EjecutarTerminal(Comando, Autorizado=False):
     """Ejecuta un comando. Autorizado=True: el usuario ya aprobó, en un
     diálogo, este comando dañino (Normal y Profesor); sin eso se bloquea."""
-    Comando = _ExpandirAtajos(Comando)
+    Comando = (Comando or "").strip()
     if re.search(r"\bsudo\b", Comando or ""):
         return ("BLOQUEADO: sudo necesita tu contraseña. Ejecútalo tú o "
                 "configura NOPASSWD para ese comando.")

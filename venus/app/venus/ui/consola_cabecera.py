@@ -1,3 +1,4 @@
+import re
 import time
 import tkinter as tk
 
@@ -208,13 +209,15 @@ class CabeceraConsola(tk.Canvas):
 
 
 class PipelineConsola(tk.Canvas):
+    """Tira compacta de agentes: sin órbitas ni decoración."""
+
     Roles = (("C", "Amy"), ("R1", "Lost"), ("R2", "Vape"),
              ("P", "Venus"))
 
     def __init__(self, Master):
         self.paleta = tokens.Paleta()
-        Fondo = self.paleta["superficie"] if self.paleta.get("tema") == "blueberry" else self.paleta["fondo"]
-        super().__init__(Master, height=68, bg=Fondo, highlightthickness=0, bd=0)
+        super().__init__(Master, height=48, bg=self.paleta["fondo"],
+                         highlightthickness=0, bd=0)
         self.Activo = None
         self.Hechos = set()
         self.Reparto = ""
@@ -248,34 +251,32 @@ class PipelineConsola(tk.Canvas):
     def redibujar(self):
         Pal = tokens.Paleta()
         self.paleta = Pal
-        Fondo = Pal["superficie"] if Pal.get("tema") == "blueberry" else Pal["fondo"]
-        self.configure(bg=Fondo)
+        self.configure(bg=Pal["fondo"])
         self.delete("all")
         Ancho = max(self.winfo_width(), 700)
-        linea(self, 0, 67, Ancho, 67, Pal["borde"])
-        Inicio = 100
-        Fin = min(620, Ancho - 300)
-        Paso = (Fin - Inicio) / 3
-        linea(self, Inicio, 28, Fin, 28, Pal["borde"], 1)
-        for Indice, (Rol, Nombre) in enumerate(self.Roles):
-            X = Inicio + Indice * Paso
-            if Rol in self.Hechos:
-                punto(self, X, 28, 4, Pal["oro"])
-            elif Rol == self.Activo:
-                self.create_oval(X - 9, 19, X + 9, 37, outline=Pal["oro"], width=1)
-                punto(self, X, 28, 4, Pal["oro"])
-            else:
-                self.create_oval(X - 4, 24, X + 4, 32, fill=Fondo,
-                                 outline=Pal["bordeFuerte"], width=1)
-            texto(self, X, 48, Rol, "datoFuerte",
-                  Pal["oro"] if (Rol in self.Hechos or Rol == self.Activo) else Pal["bajo"], "center")
-            texto(self, X, 58, Nombre, "dato", Pal["bajo"], "center")
-        if self.Activo:
-            texto(self, Ancho - 24, 32, self.Estado[:70], "dato", Pal["medio"], "e")
-        else:
-            texto(self, Ancho - 24, 32, "listo", "dato", Pal["bajo"], "e")
+        linea(self, 0, 47, Ancho, 47, Pal["borde"])
+        X = 18
+        for Rol, Nombre in self.Roles:
+            Activo = Rol == self.Activo
+            Hecho = Rol in self.Hechos
+            Color = (Pal["oro"] if (Activo or Hecho)
+                     else Pal["medio"])
+            if Activo:
+                self.create_oval(X - 9, 15, X + 38, 38,
+                                 fill=Pal["superficie"],
+                                 outline=Pal["oro"], width=1)
+            self.create_oval(X, 22, X + 5, 27, fill=Color, outline="")
+            texto(self, X + 10, 23, Nombre, "dato", Color, "w")
+            X += 122
+        Nombres = {"P": "Venus", "C": "Amy", "R1": "Lost", "R2": "Vape"}
+        Patron = re.compile(r"\b(R1|R2|P|C)\b")
+        Estado = self.Estado if self.Activo else "listo"
+        Estado = Patron.sub(lambda M: Nombres[M.group(1)], Estado)
+        texto(self, Ancho - 18, 23, Estado[:70], "dato",
+              Pal["medio"] if self.Activo else Pal["bajo"], "e")
         if self.Reparto:
-            texto(self, Ancho - 24, 58, self.Reparto[:80], "dato",
+            Reparto = Patron.sub(lambda M: Nombres[M.group(1)], self.Reparto)
+            texto(self, Ancho - 18, 38, Reparto[:90], "dato",
                   Pal["oro"], "e")
 
 
@@ -323,14 +324,22 @@ class CompositorConsola(tk.Canvas):
         self.ControlActivo = False
         self.Habilitado = True
         self.Generando = False
+        self._AltoCampo = 54
         self.Campo = tk.Text(
             self, height=1, wrap="word", bd=0, highlightthickness=0,
             bg=self.paleta["superficie"], fg=self.paleta["texto"],
             insertbackground=self.paleta["oro"], font=tokens.Fuente("cuerpo"),
-            padx=4, pady=4,
+            padx=4, pady=4, undo=True, maxundo=-1, autoseparators=True,
         )
         self._Ventana = self.create_window(20, 16, window=self.Campo,
                                             anchor="nw", width=600, height=54)
+        for Secuencia, Evento in (("<Control-z>", "<<Undo>>"),
+                                  ("<Control-Z>", "<<Undo>>"),
+                                  ("<Control-y>", "<<Redo>>"),
+                                  ("<Control-Y>", "<<Redo>>")):
+            self.Campo.bind(
+                Secuencia,
+                lambda E, Ev=Evento: (self.Campo.event_generate(Ev), "break")[1])
         self.bind("<Configure>", lambda E: self.redibujar())
         self.tag_bind("comp:enviar", "<Button-1>", self._Enviar)
         self.tag_bind("comp:adjuntar", "<Button-1>", self._Adjuntar)
@@ -376,6 +385,19 @@ class CompositorConsola(tk.Canvas):
                           lambda E: self.configure(cursor="hand2"))
             self.tag_bind(f"comp:nivel:{Nivel}", "<Leave>",
                           lambda E: self.configure(cursor=""))
+        self.redibujar()
+
+    def ajustar_alto(self, Lineas):
+        """Crece con el texto hasta 6 líneas; luego el campo hace scroll."""
+        try:
+            Lineas = max(1, min(6, int(Lineas or 1)))
+        except (TypeError, ValueError):
+            Lineas = 1
+        try:
+            AltoLinea = tokens.AltoTexto(self, "cuerpo")
+        except Exception:
+            AltoLinea = 16
+        self._AltoCampo = max(54, Lineas * AltoLinea + 14)
         self.redibujar()
 
     def habilitar(self, Activo):
@@ -531,10 +553,10 @@ class CompositorConsola(tk.Canvas):
         self.delete("comp")
         Ancho = max(self.winfo_width(), 500)
         rect_redondeado(self, 0, 6, Ancho, 108, 9, Pal["superficie"],
-                        Pal["borde"], 1, ("comp",))
+                        Pal["borde"], 1, ("comp", "comp:bg"))
         linea(self, 18, 72, Ancho - 18, 72, Pal["borde"], Tags=("comp",))
-        self.create_text(18, 118, text="Shift+Enter salto de línea · Enter envía",
-                         anchor="w", fill=Pal["bajo"], font=tokens.Fuente("dato"),
+        self.create_text(18, 118, text="Shift+Enter salto de línea · Enter envía · Enter con Venus ocupada = en cola",
+                         anchor="w", fill=Pal["medio"], font=tokens.Fuente("dato"),
                          tags=("comp",))
         if self.Generando:
             self.create_oval(Ancho - 66, 28, Ancho - 26, 68, fill=Pal["rojo"],
@@ -705,6 +727,16 @@ class CompositorConsola(tk.Canvas):
                 (Inicio + Fin) / 2, 89, text=Etiqueta,
                 fill=Pal["medio"],
                 font=tokens.Fuente("dato"), tags=("comp", f"comp:{Nombre}"))
+        Dy = max(0, int(self._AltoCampo) - 54)
+        AltoNuevo = 128 + Dy
+        if int(self.cget("height")) != AltoNuevo:
+            self.configure(height=AltoNuevo)
+        self.move("comp", 0, Dy)
+        self.delete("comp:bg")
+        rect_redondeado(self, 0, 6, Ancho, 108 + Dy, 9, Pal["superficie"],
+                        Pal["borde"], 1, ("comp", "comp:bg"))
+        self.tag_lower("comp:bg")
         self.coords(self._Ventana, 18, 16)
-        self.itemconfigure(self._Ventana, width=max(120, Ancho - 138), height=54)
+        self.itemconfigure(self._Ventana, width=max(120, Ancho - 138),
+                           height=54 + Dy)
         self.tag_raise(self._Ventana)

@@ -151,3 +151,104 @@ class VentanaChatsWeb:
             self.Ventana.destroy()
         except tk.TclError:
             pass
+
+
+class DialogoNombreChat:
+    """Pide el nombre del chat web antes de iniciar (o elige uno existente)."""
+
+    def __init__(self, Padre, Sitio):
+        self.Sitio = Sitio or "web"
+        self.Resultado = None
+        self.Pal = tokens.Paleta()
+        self.Ventana = tk.Toplevel(Padre)
+        self.Ventana.title("Nombre del chat web")
+        self.Ventana.configure(bg=self.Pal["fondo"])
+        self.Ventana.geometry("520x420")
+        try:
+            self.Ventana.transient(Padre)
+        except tk.TclError:
+            pass
+        self._Construir()
+        self.Ventana.protocol("WM_DELETE_WINDOW", self.Cancelar)
+
+    def _Construir(self):
+        Pal = self.Pal
+        Caja = tk.Frame(self.Ventana, bg=Pal["fondo"])
+        Caja.pack(fill=tk.BOTH, expand=True, padx=14, pady=12)
+        tk.Label(Caja, text="Ponle nombre al chat web antes de empezar",
+                 bg=Pal["fondo"], fg=Pal["texto"],
+                 font=("DejaVu Sans", 13, "bold")).pack(anchor="w")
+        tk.Label(
+            Caja,
+            text=("La IA principal es web. Este chat necesita un nombre único "
+                  "por sitio para conservar la memoria."),
+            bg=Pal["fondo"], fg=Pal["medio"], wraplength=470,
+            justify="left", font=("DejaVu Sans", 9)).pack(anchor="w", pady=(4, 8))
+
+        tk.Label(Caja, text="Chats existentes", bg=Pal["fondo"],
+                 fg=Pal["medio"], font=("DejaVu Sans", 9)).pack(anchor="w")
+        self.Lista = tk.Listbox(
+            Caja, height=6, bg=Pal["superficie"], fg=Pal["texto"],
+            selectbackground=Pal["oro"], selectforeground=Pal["fondo"],
+            relief="flat", font=("DejaVu Sans", 10))
+        self.Lista.pack(fill=tk.BOTH, expand=True)
+        self._Nombres = [C.get("nombre", "") for C in chats.Listar(self.Sitio)]
+        for Nombre in self._Nombres:
+            self.Lista.insert(tk.END, Nombre)
+        self.Lista.bind("<Double-1>", lambda E: self._Usar())
+
+        FilaUsar = tk.Frame(Caja, bg=Pal["fondo"])
+        FilaUsar.pack(fill=tk.X, pady=6)
+        tk.Button(FilaUsar, text="Usar seleccionado", command=self._Usar,
+                  font=("DejaVu Sans", 9), fg=Pal["texto"],
+                  bg=Pal["superficie"], relief="flat", bd=0,
+                  padx=10, pady=3).pack(side=tk.LEFT)
+        tk.Button(FilaUsar, text="Cancelar", command=self.Cancelar,
+                  font=("DejaVu Sans", 9), fg=Pal["medio"],
+                  bg=Pal["fondo"], relief="flat", bd=0).pack(side=tk.RIGHT)
+
+        tk.Label(Caja, text="Nombre nuevo", bg=Pal["fondo"],
+                 fg=Pal["medio"], font=("DejaVu Sans", 9)).pack(anchor="w",
+                                                               pady=(8, 2))
+        self.Campo = tk.Entry(Caja, bg=Pal["superficie"], fg=Pal["texto"],
+                              insertbackground=Pal["texto"], relief="flat",
+                              font=("DejaVu Sans", 11))
+        self.Campo.pack(fill=tk.X, ipady=5)
+        self.Campo.bind("<Return>", lambda E: self._Crear())
+        tk.Button(Caja, text="Crear y usar", command=self._Crear,
+                  font=("DejaVu Sans", 10, "bold"), fg=Pal["fondo"],
+                  bg=Pal["oro"], relief="flat", bd=0,
+                  padx=14, pady=4).pack(anchor="w", pady=(8, 0))
+        self.Campo.focus_set()
+
+    def _Usar(self):
+        if not self.Lista.curselection():
+            return
+        self.Resultado = self._Nombres[self.Lista.curselection()[0]]
+        self.Ventana.destroy()
+
+    def _Crear(self):
+        Nombre = self.Campo.get().strip()
+        if not Nombre:
+            messagebox.showinfo("Chats web", "Escribe un nombre.",
+                                parent=self.Ventana)
+            return
+        try:
+            chats.Crear(Nombre, self.Sitio)
+            self.Resultado = chats.NombreValido(Nombre)
+        except chats.ErrorChats as E:
+            messagebox.showerror("Chats web", str(E), parent=self.Ventana)
+            return
+        self.Ventana.destroy()
+
+    def Cancelar(self):
+        self.Resultado = None
+        self.Ventana.destroy()
+
+    def Mostrar(self):
+        try:
+            self.Ventana.grab_set()
+            self.Ventana.wait_window()
+        except tk.TclError:
+            pass
+        return self.Resultado

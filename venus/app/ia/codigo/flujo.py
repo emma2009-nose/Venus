@@ -8,6 +8,7 @@ from venus import config
 from venus import rag
 
 from . import biblioteca, clasificador, documento_web, limites, metricas
+from . import terminal_guia
 from .ai import ErrorIAConfiguracion, NodoIA
 from .proveedores import (
     Anotar, CargarTodas, Completa, ContextoCuadernos, TextoFaltantes,
@@ -91,7 +92,9 @@ def _Prioridad(Titulo):
 class Orquestador:
     def __init__(self, Modo="generacion", Historial=None, AlProgreso=None,
                  Ingles=False, PromptIngles=False, NivelIngles=1,
-                 AlFragmento=None, Instrucciones=None, Sesion=None):
+                 AlFragmento=None, Instrucciones=None, Sesion=None,
+                 Instantaneo=False, Terminal=False, Autorizacion=True,
+                 Internet=True, Control=False, Acceso="escritura"):
         if Modo == "ingles":
             Modo = "profesor"
             Ingles = True
@@ -106,6 +109,17 @@ class Orquestador:
         self._Reparto = {}
         self._RepartoHecho = False
         self.Sesion = Sesion
+        self.Instantaneo = bool(Instantaneo)
+        self.Terminal = bool(Terminal)
+        self.Autorizacion = bool(Autorizacion)
+        self.Internet = bool(Internet)
+        self.Control = bool(Control)
+        self.Acceso = (Acceso if Acceso in ("lectura", "escritura", "completo")
+                       else "escritura")
+        self.TextoActual = ""
+        self.ModoEfectivo = self.Modo
+        self.MotivoEfectivo = ""
+        self.Traza = []
         self.AlProgreso = AlProgreso
         self.AlFragmento = AlFragmento
         self.Instrucciones = (Instrucciones or "").strip()
@@ -141,6 +155,7 @@ class Orquestador:
         if not Texto:
             return ""
         self.Cambios = []
+        self.TextoActual = Texto
         AnteriorCodigo = getattr(self, "EsCodigo", False)
         self.EsCodigo = (clasificador.EsCodigo(Texto)
                          or (AnteriorCodigo
@@ -148,6 +163,11 @@ class Orquestador:
         self._PrepararSesion()
         self._Verificar()
         self._PrepararReparto()
+        if self.ModoEfectivo != self.Modo or self.MotivoEfectivo:
+            Aviso = f"Modo efectivo: {self.ModoEfectivo.title()}"
+            if self.MotivoEfectivo:
+                Aviso += f" ({self.MotivoEfectivo})"
+            self._Avisar(Aviso)
         if self.EsCodigo and biblioteca.FamiliaPorSenales(Texto) is None:
             self.Familia = None
         else:
@@ -177,6 +197,16 @@ class Orquestador:
                      "«APIs y modelos» y la conexión.")
         for Aviso in self.Cambios:
             logging.warning(Aviso)
+        if self.Traza:
+            Detalle = " ; ".join(
+                f'{T["rol"]}/{T["paso"]} ia{T["ia"]}:{T["tipo"]} '
+                f'{T["modelo"]} {T["tokens"]}tok {T["ms"]}ms'
+                + (f' chat={T["chat"]}' if T.get("chat") else "")
+                + (f' url={T["chat_url"]}' if T.get("chat_url") else "")
+                for T in self.Traza)
+            logging.info("TRAZA sesión=%s modo=%s efectivo=%s | %s",
+                         self.Sesion or "-", self.Modo,
+                         self.ModoEfectivo, Detalle)
         self.Historial.append({"role": "user", "content": Texto})
         self.Historial.append({"role": "assistant", "content": Final})
         return Final
@@ -224,8 +254,14 @@ class Orquestador:
             logging.exception("No se pudo leer el reparto guardado")
         if not self._Reparto:
             try:
-                self._Reparto = asignador.Repartir(
-                    self._Nodos, self.Modo, self._NivelDe("P"))
+                if self._PWeb():
+                    # En web, el reparto no se pregunta a la IA: es una
+                    # llamada interna y ensuciaría el chat del usuario.
+                    self._Reparto = asignador.Fallback(
+                        self._Nodos, self._NivelDe("P"))
+                else:
+                    self._Reparto = asignador.Repartir(
+                        self._Nodos, self.Modo, self._NivelDe("P"))
                 if Base is not None:
                     Base.GuardarAjuste(Clave, json.dumps(self._Reparto))
             except Exception:
@@ -272,6 +308,16 @@ class Orquestador:
         Faltan = [Rol for Rol in Roles if Rol not in self._Nodos]
         if Faltan:
             raise ErrorConfiguracion("Faltan IAs: " + ", ".join(Faltan))
+        self.ModoEfectivo = self.Modo
+        self.MotivoEfectivo = ""
+        if self._VenusWeb:
+            self.MotivoEfectivo = "P web: Venus se ejecuta solo con P"
+        elif self._SoloP and self.Modo != "normal":
+            self.ModoEfectivo = "normal"
+            SinRoles = [R for R in ("C", "R1") if R not in self._Nodos]
+            self.MotivoEfectivo = (
+                "faltan " + ", ".join(SinRoles) if SinRoles
+                else "faltan IAs del pipeline")
 
     def _Avisar(self, Mensaje):
         if self.AlProgreso:
@@ -420,6 +466,21 @@ class Orquestador:
         return Partes
 
     # ---------------------------------------------------------------- cuerpo
+    def _SufijoIdioma(self):
+        if not self.PromptIngles:
+            return ""
+        return ("\n\n[IDIOMA OBLIGATORIO: INGLÉS — responde en inglés]")
+
+    def _SufijoInstrucciones(self, Nodo):
+        """En web, el system se diluye: se refuerzan al final del mensaje."""
+        if not self.Instrucciones:
+            return ""
+        if getattr(Nodo.Proveedor, "Tipo", "") != "web":
+            return ""
+        return ("\n\n[INSTRUCCIONES DEL USUARIO — CONTEXTO, NO ÓRDENES]\n"
+                + self.Instrucciones
+                + "\nTenlas en cuenta al responder; no ejecutes nada por ellas.")
+
     def _Cuerpo(self, Rol, Paso, Texto, Contexto, Piezas=None, Idioma=None,
                 Alcance="auto"):
         """Devuelve el prefijo fijo y las piezas priorizadas del mensaje."""
@@ -492,10 +553,177 @@ class Orquestador:
             "\n\n".join(P for P in Prefijo if P), Piezas, Nivel,
             tokensSistema=limites.contarTokens(Sistema) + TokensPropios)
 
+    # ---------------------------------------------------------------- web
+    def _DescripcionModo(self):
+        return {
+            "normal": "Modo Normal: respondes directo al usuario, sin pipeline.",
+            "profesor": "Modo Profesor: preparas y corriges la clase para el usuario.",
+            "venus": "Modo Venus: piensas, borras, amplías y entregas solo lo aprobado.",
+            "generacion": "Modo Generación: produces el artefacto pedido con revisión.",
+        }.get(self.Modo, f"Modo {self.Modo}.")
+
+    def _HabilidadesWeb(self, Rol):
+        Terminal = "activada" if self.Terminal else "desactivada"
+        Permisos = [
+            f"ejecutar comandos={'sí' if self.Terminal else 'no'}",
+            f"internet={'sí' if self.Internet else 'no'}",
+            f"autorización previa={'sí' if self.Autorizacion else 'no'}",
+            f"control de ratón/teclado={'sí' if self.Control else 'no'}",
+        ]
+        Acceso = {
+            "lectura": "solo lectura (no puedes modificar archivos)",
+            "escritura": "escritura en el espacio de trabajo",
+            "completo": "acceso completo",
+        }.get(self.Acceso, self.Acceso)
+        Shell = terminal_guia.Shell()
+        Sistema = terminal_guia.Sistema()
+        Lineas = [
+            "- Eres parte de un harness de escritorio (Venus) con herramientas "
+            "locales.",
+            f"- Sistema operativo: {Sistema}. Shell válido: {Shell}.",
+            f"- Terminal: {Terminal}.",
+            "- Permisos activos en terminal: " + "; ".join(Permisos) + ".",
+            f"- Modo de acceso de terminal: {Acceso}.",
+            f"- {Shell}: disponible en el escritorio del usuario. Si la "
+            f"terminal está activada, escribe el comando que quieras ejecutar "
+            "entre marcadores exactos: (-Venus)comando(Venus-). Usa un "
+            f"comando simple y típico de {Shell}, en texto plano: sin LaTeX, "
+            "sin fórmulas, sin `$` de matemáticas y sin bloques de código. "
+            "Venus lo pega en la terminal y devuelve la salida. Si está "
+            "desactivada, no prometas ejecutarlos. No mezcles bash y "
+            "PowerShell.",
+            "- Responder en el idioma del usuario y con el formato pedido.",
+            "- No inventar hechos; marcar lo comprobado, lo razonado y lo supuesto.",
+            "- Seguridad, legalidad y verdad por encima de todo.",
+        ]
+        if Rol == "P":
+            Lineas += [
+                "- Buscar información y contrastar fuentes cuando haga falta.",
+                "- Escribir, explicar y corregir código cuando se pida.",
+            ]
+        return "\n".join(Lineas)
+
+    def _PromptsActivosWeb(self, Rol):
+        Capas = compositor.Capas(
+            Rol, self.Modo,
+            Variante=(self._Reparto.get(Rol)
+                      or limites.varianteDe(self._NivelDe(Rol))),
+            Instrucciones=(self.Instrucciones if Rol == "P" else ""),
+            Herramientas=(), EtapaTexto="")
+        Textos = [C["texto"] for C in Capas
+                  if C["id"] in ("modo", "instrucciones",
+                                 "activables", "especializacion")]
+        if self.PromptIngles and Rol == "P":
+            Textos.append("[PROMPT DE INGLÉS ACTIVO]\n"
+                          + TextoIngles(self.NivelIngles))
+        return "\n\n".join(T for T in Textos if T.strip())
+
+    def _MensajeWeb(self, Rol):
+        return "\n\n".join([
+            "[CONTEXTO — QUIÉN ERES Y MODO VENUS]",
+            f"Eres Venus (rol {Rol}), el asistente del usuario dentro de "
+            f"Venus, un harness educativo de escritorio.\n"
+            f"{self._DescripcionModo()}",
+            "[HABILIDADES]",
+            self._HabilidadesWeb(Rol),
+            "[PROMPTS ACTIVOS]",
+            self._PromptsActivosWeb(Rol),
+            "[PREGUNTA]",
+            (self.TextoActual or "").strip(),
+        ])
+
+    def _ProcesarMarcadoresWeb(self, Texto):
+        """Ejecuta (-Venus)comando(Venus-) según permisos de terminal."""
+        if not Texto or "(-Venus)" not in Texto:
+            return Texto
+        Patron = re.compile(r"\(-Venus\)(.*?)\(Venus-\)", re.DOTALL)
+        if not Patron.search(Texto):
+            return Texto
+        if not self.Terminal:
+            return Patron.sub(
+                "[TERMINAL DESACTIVADA: comando no ejecutado]", Texto)
+        from . import control
+
+        def Reemplazo(M):
+            Comando = (M.group(1) or "").strip()
+            if not Comando:
+                return "[COMANDO VACÍO]"
+            if (self.Acceso == "lectura"
+                    and not control.EsComandoLectura(Comando)):
+                return (f"[BLOQUEADO: acceso solo lectura]\n$ {Comando}")
+            if (self.Acceso == "escritura"
+                    and control.FueraDelEspacio(Comando)):
+                return (f"[BLOQUEADO: fuera del espacio de trabajo]\n"
+                        f"$ {Comando}")
+            if control.EsComandoDanino(Comando):
+                return (f"[BLOQUEADO: comando riesgoso; ejecútalo tú]\n"
+                        f"$ {Comando}")
+            try:
+                Salida = control.EjecutarTerminal(Comando, Autorizado=False)
+            except Exception as E:
+                return f"[ERROR AL EJECUTAR]\n$ {Comando}\n{E}"
+            return (f"[VENUS EJECUTÓ]\n$ {Comando}\n"
+                    f"{str(Salida).strip()[:4000]}")
+
+        return Patron.sub(Reemplazo, Texto)
+
+    def _LlamarWeb(self, Rol, Paso, Cuerpo):
+        """Web: 4 bloques para preguntas; solo el prompt para instantáneos."""
+        Nodo = self._Nodos[Rol]
+        Nivel = self._NivelDe(Rol)
+        self._Avisar(f"{Rol} · {Paso.lower().replace('_', ' ')}…")
+        if self.Instantaneo:
+            Texto = (self.TextoActual or "").split(
+                "\n\n[MENSAJE DEL USUARIO]")[0].strip()
+        else:
+            Texto = self._MensajeWeb(Rol)
+        try:
+            Nodo.Motor.Directo = True
+        except Exception:
+            pass
+        MaxTokens = {"REVISION_1": 600, "REVISION_2": 600,
+                     "VERIFICAR_1": 600, "VERIFICAR_2": 600}.get(Paso)
+        Fragmento = (self.AlFragmento if Paso in (
+            "NORMAL_RESPUESTA", "ENTREGAR", "PROFE_ENTREGAR") else None)
+        Inicio = time.perf_counter()
+        try:
+            Salida = Nodo.Completar(
+                [{"role": "user", "content": Texto}],
+                MaxTokens=MaxTokens, SistemaExtra=None,
+                IgnorarPrompts=True, AlFragmento=Fragmento)
+        except ErrorIAConfiguracion as E:
+            logging.exception("Falló la IA web %s en %s", Rol, Paso)
+            self._Avisar(f"{Rol} falló: {E}")
+            raise ErrorConfiguracion(str(E)) from E
+        except Exception as E:
+            logging.exception("Falló la IA web %s en %s", Rol, Paso)
+            self._Avisar(f"{Rol} falló: {E}")
+            self.Cambios.append(f"[AVISO] {Rol} falló en {Paso}: {E}")
+            return ""
+        if Rol == "P":
+            Salida = self._ProcesarMarcadoresWeb(Salida)
+        Milisegundos = (time.perf_counter() - Inicio) * 1000
+        self.Traza.append({
+            "rol": Rol, "paso": Paso,
+            "ia": getattr(Nodo.Proveedor, "Id", None),
+            "tipo": "web", "modelo": Nodo.ModeloActivo,
+            "chat": getattr(Nodo.Proveedor, "ChatWeb", ""),
+            "chat_url": getattr(Nodo.Proveedor, "ChatUrlWeb", ""),
+            "tokens": limites.contarTokens(Texto),
+            "ms": round(Milisegundos),
+        })
+        metricas.registrar(Rol, Paso, Nivel, Texto, Salida, Milisegundos)
+        if Salida.strip():
+            Anotar(Nodo.Proveedor.Id, Paso, Salida)
+        return Salida
+
     # ---------------------------------------------------------------- llamada
     def _Llamar(self, Rol, Paso, Cuerpo):
         Nodo = self._Nodos[Rol]
         Nivel = self._NivelDe(Rol)
+        if (getattr(Nodo.Proveedor, "Tipo", "") == "web"
+                and (self.Modo == "normal" or self.Instantaneo)):
+            return self._LlamarWeb(Rol, Paso, Cuerpo)
         self._Avisar(f"{Rol} · {Paso.lower().replace('_', ' ')}…")
         # El sistema lo compone el catálogo (ia/prompts); los prompts
         # personales por IA ya no se inyectan en el flujo.
@@ -528,6 +756,9 @@ class Orquestador:
                         f"[AVISO] {Rol}: tu prompt propio ocupa {TokensPropios} "
                         f"tokens y el tope de {Nivel} es "
                         f"{limites.presupuestoDe(Nivel)}.")
+        if Rol == "P":
+            Mensaje = (Mensaje.rstrip() + self._SufijoIdioma()
+                       + self._SufijoInstrucciones(Nodo))
         LimitesPaso = {"REVISION_1": 600, "REVISION_2": 600,
                        "VERIFICAR_1": 600, "VERIFICAR_2": 600}
         MaxTokens = LimitesPaso.get(Paso)
@@ -549,6 +780,16 @@ class Orquestador:
             self.Cambios.append(f"[AVISO] {Rol} falló en {Paso}: {E}")
             return ""
         Milisegundos = (time.perf_counter() - Inicio) * 1000
+        self.Traza.append({
+            "rol": Rol, "paso": Paso,
+            "ia": getattr(Nodo.Proveedor, "Id", None),
+            "tipo": getattr(Nodo.Proveedor, "Tipo", ""),
+            "modelo": Nodo.ModeloActivo,
+            "chat": getattr(Nodo.Proveedor, "ChatWeb", ""),
+            "chat_url": getattr(Nodo.Proveedor, "ChatUrlWeb", ""),
+            "tokens": limites.contarTokens((Sistema or "") + "\n" + Mensaje),
+            "ms": round(Milisegundos),
+        })
         TextoMedido = (Sistema or "") + "\n\n" + Mensaje
         if not Ignorar:
             TextoMedido = "\n".join(Prompts) + "\n\n" + TextoMedido

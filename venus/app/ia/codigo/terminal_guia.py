@@ -5,6 +5,14 @@ from pathlib import Path
 _RUTA = Path(__file__).resolve().parent.parent / "prompts" / "terminal"
 
 
+def EsWindows():
+    return sys.platform.startswith("win")
+
+
+def Shell():
+    return "PowerShell" if EsWindows() else "bash"
+
+
 def Sistema():
     if sys.platform.startswith("win"):
         return "Windows PowerShell"

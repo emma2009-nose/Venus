@@ -1,15 +1,22 @@
 {
   "version": 1,
   "prioridades": {
-    "base": 100, "rol": 90, "modo": 80, "etapa": 70,
-    "herramientas": 60, "instrucciones": 50, "activables": 40,
+    "base": 100,
+    "rol": 90,
+    "modo": 80,
+    "etapa": 70,
+    "herramientas": 60,
+    "instrucciones": 50,
+    "activables": 40,
     "especializacion": 30
   },
   "modos": {
     "normal": {
       "base": "normal/reglas_base",
       "modo": "normal/normal",
-      "roles": {"P": "normal/P"},
+      "roles": {
+        "P": "normal/P"
+      },
       "herramientas": {
         "terminal": "normal/terminal",
         "buscarInfo": "normal/buscarInfo"
