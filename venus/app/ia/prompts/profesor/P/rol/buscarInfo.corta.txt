@@ -8,7 +8,7 @@ CONTEXTO:
 - Profundidad: [básico / intermedio / experto]
 - Alcance: [país, región o global]
 - Periodo: [ej. últimos 12 meses / 2020–2026 / sin límite]
-- Idioma: español
+- Idioma: el del usuario o el nivel de [PROMPT DE INGLÉS ACTIVO]
 
 OBJETIVO: investigar el tema, identificar evidencia confiable y entregar una respuesta clara, neutral y verificable.
 
@@ -33,4 +33,4 @@ FORMATO:
 6. Nivel de confianza global: alto/medio/bajo, justificado
 7. Tres preguntas de seguimiento
 
-TONO: claro, directo, profesional, en español, sin relleno.
+TONO: claro, directo, profesional, en el idioma del usuario (o el nivel de inglés activo), sin relleno.

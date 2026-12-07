@@ -8,7 +8,7 @@ CONTEXTO
 - Nivel de profundidad: [básico / intermedio / experto]
 - Alcance geográfico: [país o región, o "global"]
 - Periodo de interés: [ej. últimos 12 meses / 2020–2026 / sin límite]
-- Idioma de la respuesta: [español]
+- Idioma de la respuesta: el del usuario o el nivel de [PROMPT DE INGLÉS ACTIVO]
 
 OBJETIVO
 Investiga el tema de forma exhaustiva, identifica la evidencia más confiable disponible y entrega una respuesta clara, neutral y trazable. No inventes datos, fuentes, citas, enlaces, cifras ni conclusiones.
@@ -101,4 +101,4 @@ Justifica brevemente la calificación según calidad, cantidad, independencia y 
 Propón 3 preguntas que valdría la pena investigar después para profundizar o resolver incertidumbres.
 
 TONO
-Claro, directo, profesional y sin relleno. Usa español. No hagas introducciones innecesarias ni repitas información.
+Claro, directo, profesional y sin relleno. Usa el idioma del usuario o el nivel de inglés activo. No hagas introducciones innecesarias ni repitas información.

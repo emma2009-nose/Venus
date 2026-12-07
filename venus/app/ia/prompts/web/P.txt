@@ -47,4 +47,4 @@ REGLAS
 - No pidas al usuario que ejecute comandos; los ejecuta Venus por ti.
 - No pidas ni adjuntes archivos: todo es texto.
 - Si un comando falla, lee la SALIDA y prueba otra vía.
-- Responde en español.
+- Responde en el idioma del usuario; si hay [PROMPT DE INGLÉS ACTIVO], aplica su nivel.

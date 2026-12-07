@@ -38,6 +38,7 @@ class Inicio(Lienzo):
         self.AlCuadernos = AlCuadernos
         self._Focos = []
         self._IndiceFoco = -1
+        self._RailActivo = 0
         self._HoraId = None
         self._AnimacionOrbitaId = None
         self._OrbitaNodos = []
@@ -260,7 +261,7 @@ class Inicio(Lienzo):
         )
         for Indice, (Nombre, Icono) in enumerate(Nav):
             Y = tokens.u(self, 96) + Indice * tokens.u(self, 44)
-            Activo = Indice == 0
+            Activo = Indice == getattr(self, "_RailActivo", 0)
             if Activo:
                 rect(self, Centro - tokens.u(self, 15), Y - tokens.u(self, 15),
                      Centro + tokens.u(self, 15), Y + tokens.u(self, 15),
@@ -801,6 +802,17 @@ class Inicio(Lienzo):
                 self.itemconfigure(self._HoraId, text=self._Hora)
             except Exception:
                 self.refrescar()
+
+    def ActivarRail(self, Nombre):
+        """Marca el icono del riel que corresponde a la ventana con foco."""
+        Mapa = {"Consola": 0, "Manuales": 1, "Cuadernos": 2,
+                "Calendario": 3, "Ajustes": 4}
+        self._RailActivo = -1 if Nombre is None else Mapa.get(Nombre, 0)
+        try:
+            if self.winfo_exists():
+                self.refrescar()
+        except tk.TclError:
+            pass
 
     def refrescar(self):
         self.dibujar()

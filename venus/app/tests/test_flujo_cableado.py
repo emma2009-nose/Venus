@@ -248,3 +248,22 @@ def test_sufijo_idioma_respeta_nivel():
     assert "solo conectores" in O1._SufijoIdioma()
     O2 = F.Orquestador("normal", Ingles=True, PromptIngles=True, NivelIngles=2)
     assert "palabras cotidianas" in O2._SufijoIdioma()
+
+
+def test_prompt_ingles_sin_ordenes_contrarias():
+    O = F.Orquestador("normal", Ingles=True, PromptIngles=True, NivelIngles=2)
+    O._Niveles = {"P": "apiGratis"}
+    O._Reparto = {"P": "corta"}
+    Sistema = (O._SistemaExtra("P", Paso="NORMAL_RESPUESTA") or "").lower()
+    assert "usa español" not in Sistema
+    assert "responde en español" not in Sistema
+    assert "nivel 2" in Sistema
+
+
+def test_negritas_de_ingles_sobreviven_al_texto_plano():
+    from ia.codigo.prompt_especial import TextoEspecial
+    for Nombre in ("resumir", "explicar", "random"):
+        Texto = TextoEspecial(Nombre, "texto de prueba").lower()
+        assert "prompt de inglés activo" in Texto or "negrita" in Texto
+    O = F.Orquestador("normal", Ingles=True, PromptIngles=True, NivelIngles=2)
+    assert "si el usuario pide texto plano" in O._SufijoIdioma().lower()

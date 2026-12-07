@@ -484,7 +484,9 @@ class Orquestador:
         Regla = Reglas.get(self.NivelIngles, Reglas[1])
         return (f"\n\n[IDIOMA OBLIGATORIO: INGLÉS NIVEL {self.NivelIngles}"
                 f" — {Regla} en **negrita**; el resto en español. "
-                "No respondas todo en inglés.]")
+                "No respondas todo en inglés. Si una herramienta interna "
+                "pide texto plano, conserva las negritas del nivel; si el "
+                "usuario pide texto plano o sin marcado, respeta su formato.]")
 
     def _SufijoInstrucciones(self, Nodo):
         """En web, el system se diluye: se refuerzan al final del mensaje."""

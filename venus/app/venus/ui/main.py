@@ -59,6 +59,7 @@ class VentanaPrincipal(tk.Tk):
 
         self.Recordatorios = Recordatorios(self, self.BaseDatos)
         self._ConstruirUI()
+        self.bind_all("<Map>", self._AlMapearVentana, add="+")
         self.protocol("WM_DELETE_WINDOW", self.AlCerrar)
         self.Recordatorios.Iniciar()
         self._ActualizarHora()
@@ -95,15 +96,21 @@ class VentanaPrincipal(tk.Tk):
     def AbrirConsola(self):
         PrecalentarEnSegundoPlano()
         self.ModuloMemoriza.MostrarVentanaMemoriza()
+        self.Inicio.ActivarRail("Consola")
+        self._SeguirRail(self.ModuloMemoriza.VentanaMemoriza, "Consola")
         AlFrente(self.ModuloMemoriza.VentanaMemoriza,
                  getattr(self.ModuloMemoriza, "CampoEntrada", None))
 
     def AbrirManuales(self):
         self.ModuloManuales.MostrarVentanaManuales()
+        self.Inicio.ActivarRail("Manuales")
+        self._SeguirRail(self.ModuloManuales.VentanaManuales, "Manuales")
         AlFrente(self.ModuloManuales.VentanaManuales)
 
     def AbrirAjustes(self):
         self.ModuloAjustes.MostrarVentanaAjustes()
+        self.Inicio.ActivarRail("Ajustes")
+        self._SeguirRail(self.ModuloAjustes.VentanaAjustes, "Ajustes")
         AlFrente(self.ModuloAjustes.VentanaAjustes)
 
     def AbrirMenuIA(self):
@@ -114,6 +121,8 @@ class VentanaPrincipal(tk.Tk):
         """Solo la ventana de historial (sin abrir la consola detrás)."""
         self.Historial = VentanaHistorial(
             self, self.BaseDatos, AlAbrir=self.AbrirConversacion)
+        self.Inicio.ActivarRail("Consola")
+        self._SeguirRail(self.Historial.Ventana, "Consola")
         AlFrente(self.Historial.Ventana)
 
     def AbrirConversacion(self, IdConv):
@@ -136,34 +145,82 @@ class VentanaPrincipal(tk.Tk):
         if (self._Cuadernos is not None
                 and self._Cuadernos.Ventana.winfo_exists()):
             self._Cuadernos.Ventana.lift()
+            self.Inicio.ActivarRail("Cuadernos")
+            self._SeguirRail(self._Cuadernos.Ventana, "Cuadernos")
             return
         self._Cuadernos = VentanaNotasProfesor(self)
+        self.Inicio.ActivarRail("Cuadernos")
+        self._SeguirRail(self._Cuadernos.Ventana, "Cuadernos")
         AlFrente(self._Cuadernos.Ventana)
 
     def AbrirCalendario(self):
         if self._Calendario is not None and self._Calendario.Ventana.winfo_exists():
             self._Calendario.Ventana.lift()
+            self.Inicio.ActivarRail("Calendario")
+            self._SeguirRail(self._Calendario.Ventana, "Calendario")
             return
         self._Calendario = VentanaCalendario(self)
+        self.Inicio.ActivarRail("Calendario")
+        self._SeguirRail(self._Calendario.Ventana, "Calendario")
         AlFrente(self._Calendario.Ventana)
 
     def AbrirPerfiles(self):
         if self._Perfiles is not None and self._Perfiles.Ventana.winfo_exists():
             self._Perfiles.Ventana.lift()
+            self.Inicio.ActivarRail("Ajustes")
+            self._SeguirRail(self._Perfiles.Ventana, "Ajustes")
             return
         self._Perfiles = VentanaPerfiles(
             self, self.BaseDatos,
             AlCambiar=self._ConfigCambiada,
             AbrirConfig=self.AbrirConfigIA)
+        self.Inicio.ActivarRail("Ajustes")
+        self._SeguirRail(self._Perfiles.Ventana, "Ajustes")
         AlFrente(self._Perfiles.Ventana)
 
     def AbrirConfigIA(self):
         if self._ConfigIA is not None and self._ConfigIA.VentanaConfig.winfo_exists():
             self._ConfigIA.VentanaConfig.lift()
+            self.Inicio.ActivarRail("Ajustes")
+            self._SeguirRail(self._ConfigIA.VentanaConfig, "Ajustes")
             return
         self._ConfigIA = VentanaConfigIA(
             self, self.BaseDatos, AlGuardar=self._ConfigCambiada, Obligatoria=False)
+        self.Inicio.ActivarRail("Ajustes")
+        self._SeguirRail(self._ConfigIA.VentanaConfig, "Ajustes")
         AlFrente(self._ConfigIA.VentanaConfig)
+
+    def _AlMapearVentana(self, Evento):
+        """Cualquier Toplevel nuevo se trae al frente al mostrarse."""
+        W = Evento.widget
+        if not isinstance(W, tk.Toplevel) or W is self:
+            return
+        try:
+            W.after(40, lambda V=W: AlFrente(V))
+        except tk.TclError:
+            pass
+
+    def _SeguirRail(self, Ventana, Nombre):
+        """Marca el icono del riel al enfocar/cerrar una ventana."""
+        if Ventana is None or getattr(Ventana, "_VenusRail", False):
+            return
+        try:
+            Ventana._VenusRail = True
+            Ventana.bind(
+                "<FocusIn>",
+                lambda E, N=Nombre: self.Inicio.ActivarRail(N), add="+")
+            def AlCerrar(E, V=Ventana):
+                if E.widget is not V:
+                    return
+                Consola = getattr(self._ModuloMemoriza, "VentanaMemoriza", None)
+                if Consola is not None and Consola.winfo_exists():
+                    self.Inicio.ActivarRail("Consola")
+                else:
+                    self.Inicio.ActivarRail(None)
+
+            Ventana.bind("<Destroy>", AlCerrar, add="+")
+        except tk.TclError:
+            pass
 
     def _ConfigCambiada(self):
         PrecalentarEnSegundoPlano(Forzar=True)

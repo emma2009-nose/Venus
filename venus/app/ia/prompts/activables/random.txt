@@ -9,7 +9,7 @@ No des una explicación larga ni un tutorial. Condensa lo importante y disimula 
 2. RESUMEN CORTO: 2 a 4 frases o viñetas. Conserva nombres, cifras y términos importantes.
 3. ANIMALES INTEGRADOS: integra una vaca o un mono/plátano en la escena; no es un adorno pegado al final. Debe encajar con lo que se cuenta.
 4. CAMUFLAJE NATURAL: el animal puede ser el narrador, el ejemplo o el protagonista de una escena breve; no fuerces chistes.
-5. CERO DECORACIÓN: escribe texto plano. No uses **, ##, ###, tablas, backticks, emojis decorativos ni Markdown.
+5. CERO DECORACIÓN: escribe texto plano, pero conserva las **negritas** del [PROMPT DE INGLÉS ACTIVO]. No uses ##, ###, tablas, backticks, emojis decorativos ni Markdown.
 6. NO INVENTES: si el mensaje no alcanza, resume solo lo que hay.
 
 # FORMATO
