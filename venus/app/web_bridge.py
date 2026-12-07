@@ -11,6 +11,8 @@ Salida: una línea JSON  {"texto": "..."}  o  {"error": "..."}.
 """
 import argparse
 import json
+import logging
+import re
 import sys
 import time
 from pathlib import Path
@@ -23,6 +25,7 @@ from ia.codigo.web.motor_web import (
     SubirAdjuntos, ErrorWeb)
 from ia.codigo.web import navegadores, navegador_real
 from ia.codigo import vision
+from ia.codigo.web import chats as ChatsWeb
 
 
 def main():
@@ -43,6 +46,9 @@ def main():
     Ap.add_argument("--captcha-espera", type=int, default=-1,
                     help="segundos de espera de verificación humana "
                          "(-1 = vision.json)")
+    Ap.add_argument("--chat-nombre", default="")
+    Ap.add_argument("--chat-url", default="")
+    Ap.add_argument("--chat-nuevo", action="store_true")
     Args = Ap.parse_args()
 
     Sitio = (Args.sitio or SitioDeUrl(Args.url)).strip()
@@ -57,6 +63,19 @@ def main():
     Mensaje = ""
     if not Args.solo_abrir:
         Mensaje = sys.stdin.read()
+
+    NombreChat = (Args.chat_nombre or "").strip()
+    UrlChat = (Args.chat_url or "").strip()
+    if Args.chat_nuevo:
+        UrlChat = ""
+    if NombreChat and not UrlChat:
+        try:
+            Registro = ChatsWeb.Obtener(NombreChat, Sitio)
+            UrlChat = str((Registro or {}).get("url") or "")
+        except Exception:
+            UrlChat = ""
+    EsChatNuevo = bool(NombreChat) and not UrlChat
+    UrlDestino = UrlChat or Args.url
 
     Permitido, Motivo = vision.Permitido(Args.url)
     if not Permitido:
@@ -118,7 +137,7 @@ def main():
                              ensure_ascii=False))
             return 0
         try:
-            Pagina.goto(Args.url, wait_until="domcontentloaded")
+            Pagina.goto(UrlDestino, wait_until="domcontentloaded")
             try:
                 vision.Comprobar()
             except vision.Detenido as E:
@@ -241,6 +260,27 @@ def main():
                 raise
 
             vision.Auditar(Sitio, "enviar", Mensaje[:120], "ok")
+            UrlFinal = Pagina.url
+            if EsChatNuevo:
+                Patron = str((A.get("chats") or {}).get("url_re") or "")
+                FinUrl = time.monotonic() + 20
+                while time.monotonic() < FinUrl:
+                    UrlFinal = Pagina.url
+                    if Patron and re.search(Patron, UrlFinal):
+                        break
+                    Pagina.wait_for_timeout(250)
+                if NombreChat and UrlFinal and (
+                        not Patron or re.search(Patron, UrlFinal)):
+                    try:
+                        if not ChatsWeb.ActualizarUrl(NombreChat, UrlFinal, Sitio):
+                            ChatsWeb.Crear(NombreChat, Sitio, UrlFinal)
+                    except Exception:
+                        logging.exception("No se pudo guardar la URL del chat")
+            elif NombreChat:
+                try:
+                    ChatsWeb.MarcarUso(NombreChat, Sitio)
+                except Exception:
+                    logging.exception("No se pudo marcar el uso del chat")
             try:
                 vision.EsperarDesafio(Pagina, Sitio, EsperaReto)
             except vision.Detenido as E:
@@ -281,7 +321,8 @@ def main():
                     if time.monotonic() - Inicio > Args.timeout:
                         break
                     Pagina.wait_for_timeout(250)
-                print(json.dumps({"texto": Emitido}, ensure_ascii=False))
+                print(json.dumps({"texto": Emitido, "chat_url": Pagina.url},
+                                 ensure_ascii=False))
             except vision.Detenido as E:
                 ConservarPagina = True
                 vision.Auditar(Sitio, "cancelado", str(E))

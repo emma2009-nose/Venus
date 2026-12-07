@@ -8,5 +8,9 @@
   "subir": "",
   "sin_sesion": "button:has-text(\"Iniciar sesión\"), button:has-text(\"Log in\"), body:has-text(\"Into the Unknown\")",
   "sesion_obligatoria": true,
-  "estable_ms": 2000
+  "estable_ms": 2000,
+  "chats": {
+    "url_re": "/a/chat/s/[0-9a-zA-Z-]+",
+    "lista": "a[href*='/a/chat/s/']"
+  }
 }

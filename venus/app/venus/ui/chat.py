@@ -35,6 +35,7 @@ from .acciones import (ArrastreSeleccionCanvas, MenuContexto,
                        aceptar_archivos_en_ventana, instalar_arrastre_origen,
                        instalar_destino)
 from .consola_cabecera import CabeceraConsola, CompositorConsola, PipelineConsola
+from .cola import ColaPeticiones
 from .dialogs import PedirTextoDialogo
 from .selector_archivos import ElegirArchivos
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
@@ -117,6 +118,7 @@ class VentanaMemoriza:
         self._ManualesAuto = {}
         self._IdConversacion = None
         self._InstruccionesChat = ""
+        self._Cola = ColaPeticiones()
         # --- Voz y menú contextual de los mensajes ---
         self.Voz = None
         self.VozActiva = True
@@ -1382,9 +1384,8 @@ class VentanaMemoriza:
         return "break"
 
     def _EnviarConEnter(self, Evento=None):
-        """Enter: envia el mensaje (salvo que Venus este respondiendo)."""
-        if str(self.BotonEnviar["state"]) != "disabled":
-            self.Enviar()
+        """Enter: envía; si Venus está ocupada, el mensaje va a la cola."""
+        self.Enviar()
         return "break"
 
     def _AjustarAlturaEntrada(self, Evento=None):
@@ -1414,6 +1415,7 @@ class VentanaMemoriza:
         self._TextoMenu = ""
         self._CancelarPulsacionLarga()
         self._InstruccionesChat = ""
+        self._Cola.Vaciar()
         self._ActualizarBotonInstrucciones()
 
 
@@ -2212,8 +2214,6 @@ class VentanaMemoriza:
             self.AgregarTexto(Quien, Turno["content"])
 
     def Enviar(self, Texto=None, TextoIA=None, Visible=None):
-        if str(self.BotonEnviar["state"]) == "disabled":
-            return
         EsBoton = Texto is not None
         if not EsBoton and self._PlaceholderActivo:
             return
@@ -2227,6 +2227,10 @@ class VentanaMemoriza:
         Aviso = self._AvisoFaltanIAs()
         if Aviso:
             messagebox.showwarning("Venus", Aviso, parent=self.VentanaMemoriza)
+            return
+        if str(self.BotonEnviar["state"]) == "disabled":
+            self._EncolarPeticion(Pregunta, TextoIA, Visible,
+                                  Limpiar=not EsBoton)
             return
         # Si es un seguimiento de lo que hizo el agente, P recibe el resumen
         # de esa ejecución; si no, no tendría ni idea de qué responder.
@@ -2492,10 +2496,42 @@ class VentanaMemoriza:
             self._LeerRespuesta(Respuesta)
         self.BotonEnviar.config(state="normal")
         self.Compositor.habilitar(True)
+        if len(self._Cola):
+            try:
+                self.VentanaMemoriza.after(80, self._ProcesarCola)
+            except tk.TclError:
+                pass
         try:
             self.GuardarConversacionAutomatica()
         except Exception:
             logging.exception("No se pudo autoguardar la conversación")
+
+    def _EncolarPeticion(self, Texto, TextoIA=None, Visible=None, Limpiar=False):
+        self._Cola.Agregar(Texto, TextoIA, Visible)
+        if Limpiar:
+            self.CampoEntrada.delete("1.0", tk.END)
+            self._PlaceholderActivo = False
+            self._AjustarAlturaEntrada()
+            self._MostrarPlaceholder()
+        self._ActualizarCola()
+
+    def _ActualizarCola(self):
+        N = len(self._Cola)
+        if self.EtiquetaProgreso is not None and self.EtiquetaProgreso.winfo_exists():
+            self.EtiquetaProgreso.config(text=(f"En cola: {N}" if N else " "))
+
+    def _ProcesarCola(self):
+        if not len(self._Cola):
+            return
+        if str(self.BotonEnviar["state"]) == "disabled":
+            return
+        Item = self._Cola.Sacar()
+        if not Item:
+            return
+        self._ActualizarCola()
+        self.Enviar(Texto=Item.get("texto"),
+                    TextoIA=Item.get("texto_ia"),
+                    Visible=Item.get("visible"))
 
     def DetenerRespuesta(self):
         if str(self.BotonEnviar["state"]) != "disabled":
@@ -2503,6 +2539,7 @@ class VentanaMemoriza:
         self._Solicitud += 1
         self._Cancelar.set()
         self._PararVenus.set()
+        self._Cola.Vaciar()
         self._DetenerProgreso()
         try:
             while True:

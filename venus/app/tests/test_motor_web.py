@@ -108,3 +108,24 @@ def test_llamar_pasa_el_navegador_elegido(monkeypatch):
     Comando = Visto["comando"]
     assert "--navegador" in Comando
     assert Comando[Comando.index("--navegador") + 1] == "opera-gx"
+
+
+def test_llamar_pasa_chat_web(monkeypatch, tmp_path):
+    """El motor debe reenviar el chat web del slot al puente."""
+    from ia.codigo.web import chats
+    monkeypatch.setattr(chats, "RUTA", tmp_path / "web_chats.json")
+    Visto = {}
+
+    def FalsoRun(Comando, input=None, **Argumentos):
+        Visto["comando"] = Comando
+        return _Proceso('{"texto": "ok", "chat_url": "https://x/chat/1"}')
+
+    monkeypatch.setattr(motor_web.subprocess, "run", FalsoRun)
+    Proveedor = _proveedor_web(ChatWeb="tesis")
+    Motor = motor_web.MotorWeb(
+        Proveedor, {"sitio": "ejemplo", "url_nueva": "https://chat.ejemplo.com"})
+    Motor.Llamar([{"role": "user", "content": "hola"}])
+
+    Comando = Visto["comando"]
+    assert "--chat-nombre" in Comando
+    assert Comando[Comando.index("--chat-nombre") + 1] == "tesis"

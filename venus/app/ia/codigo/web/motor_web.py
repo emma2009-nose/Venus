@@ -591,6 +591,19 @@ class MotorWeb:
                             self.P)
         Puente = Path(__file__).resolve().parents[3] / "web_bridge.py"
         Sitio = (self.A.get("sitio") or SitioDeUrl(Url)).strip()
+        NombreChat = (getattr(self.P, "ChatWeb", "") or "").strip()
+        EsChatNuevo = False
+        if NombreChat:
+            try:
+                from .chats import Obtener as ObtenerChat
+                Registro = ObtenerChat(NombreChat, Sitio) or {}
+                EsChatNuevo = not str(Registro.get("url") or "").strip()
+            except Exception:
+                EsChatNuevo = False
+            if EsChatNuevo:
+                Encabezado = self._EncabezadoContexto(Conversacion)
+                if Encabezado:
+                    Texto = Encabezado + "\n\n" + Texto
         Rutas = ImagenesDe(Conversacion)
         try:
             Comando = [sys.executable, str(Puente), "--url", Url,
@@ -598,6 +611,8 @@ class MotorWeb:
                        "--sitio", Sitio, "--timeout", str(self.Timeout)]
             if self.NavegadorWeb:
                 Comando += ["--navegador", self.NavegadorWeb]
+            if NombreChat:
+                Comando += ["--chat-nombre", NombreChat]
             for Ruta in Rutas:
                 Comando += ["--imagen", str(Ruta)]
             Proc = subprocess.run(
@@ -623,7 +638,43 @@ class MotorWeb:
                 f"Salida inesperada del puente: {(Proc.stderr or Salida)[:300]}")
         if Datos.get("error"):
             raise ErrorWeb(Datos.get("tipo") or "adaptador", Datos["error"])
+        UrlChat = str(Datos.get("chat_url") or "").strip()
+        if NombreChat and UrlChat:
+            try:
+                from .chats import ActualizarUrl, Crear
+                if not ActualizarUrl(NombreChat, UrlChat, Sitio):
+                    Crear(NombreChat, Sitio, UrlChat)
+            except Exception:
+                logging.exception("No se pudo guardar la URL del chat web")
         return Datos.get("texto", ""), "stop"
+
+    def _EncabezadoContexto(self, Conversacion):
+        """Bloque para un chat nuevo: tarea, capacidades, últimos 3 y reglas."""
+        Utiles = [M for M in (Conversacion or [])
+                  if isinstance(M, dict)
+                  and M.get("role") in ("user", "assistant")
+                  and isinstance(M.get("content"), str)]
+        Tarea = (Utiles[-1]["content"][:500] if Utiles else "(sin tarea)")
+        Resumen = "\n".join(
+            f"{M['role']}: {M['content'][:220]}" for M in Utiles[-3:])
+        Sistema = "\n\n".join(
+            M["content"] for M in (Conversacion or [])
+            if isinstance(M, dict) and M.get("role") == "system"
+            and isinstance(M.get("content"), str))
+        Partes = [
+            "[QUÉ DEBES HACER]",
+            Tarea,
+            "",
+            "[QUÉ PUEDES HACER]",
+            f"Respondes como {getattr(self.P, 'Rol', 'P')} dentro de Venus, "
+            "en el chat web del usuario. Contesta solo la respuesta final.",
+            "",
+            "[RESUMEN DE LOS ÚLTIMOS 3 MENSAJES]",
+            Resumen or "(sin historial)",
+        ]
+        if Sistema:
+            Partes += ["", "[REGLAS ACTIVAS AHORA]", Sistema[:2000]]
+        return "\n".join(Partes)
 
     def _Pagina(self, Pw):
         Contexto = HiloNavegador.Obtener().Contexto(

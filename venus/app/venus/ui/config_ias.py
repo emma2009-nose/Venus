@@ -21,7 +21,7 @@ import certifi
 
 from ia.codigo.proveedores import (
     Ids, Roles, CargarTodas, Completa, CrearEstructura,
-    GuardarConfig, TextoFaltantes,
+    GuardarConfig, LeerConfig, TextoFaltantes,
     CarpetaBase, CambiarPerfil, LeerPerfilActivo, PerfilesDisponibles,
     BorrarIAsPerfil, CrearPerfil,
 )
@@ -152,6 +152,7 @@ class VentanaConfigIA:
         self._NavegadorWebVar = {}
         self._NavegadorWebMapa = {}
         self._MarcoNavegador = {}
+        self._ChatWebEtiqueta = {}
         self._Capacidades = {}
         self._Nivel = {}
         self._ModoAnterior = {}
@@ -510,6 +511,15 @@ class VentanaConfigIA:
                        highlightthickness=0, bd=0)
         MenuNav["menu"].config(font=(FuenteLectura, 9))
         MenuNav.pack(side=tk.LEFT)
+        self._Boton(
+            FilaNavegador, "Chats web…",
+            lambda: self._AbrirChatsWeb(IdIA), Compacto=True,
+        ).pack(side=tk.LEFT, padx=(8, 0))
+        EtiquetaChat = tk.Label(
+            FilaNavegador, text="", font=(FuenteLectura, 8),
+            fg=Apagado, bg=Panel)
+        EtiquetaChat.pack(side=tk.LEFT, padx=(8, 0))
+        self._ChatWebEtiqueta[IdIA] = EtiquetaChat
         self._NavegadorWebVar[IdIA] = VarNav
         self._NavegadorWebMapa[IdIA] = MapaNav
         self._MarcoNavegador[IdIA] = FilaNavegador
@@ -568,6 +578,7 @@ class VentanaConfigIA:
                 else "local")
             self._SitioWebVar[Proveedor.Id].set(Proveedor.SitioWeb)
             self._ActualizarCapacidades(Proveedor.Id)
+            self._ActualizarChatWeb(Proveedor.Id)
             MapaNav = self._NavegadorWebMapa.get(Proveedor.Id, {})
             ValorNav = getattr(Proveedor, "NavegadorWeb", "") or ""
             TextoNav = next((T for T, V in MapaNav.items() if V == ValorNav), None)
@@ -583,6 +594,22 @@ class VentanaConfigIA:
                 state="disabled" if EsLocal or Modo == "web" else "normal")
             self._AplicarModoVista(Proveedor.Id, Modo)
             self._PintarEstado(Proveedor.Id)
+
+    def _ActualizarChatWeb(self, IdIA):
+        Etiqueta = self._ChatWebEtiqueta.get(IdIA)
+        if Etiqueta is None:
+            return
+        try:
+            Nombre = (getattr(LeerConfig(IdIA), "ChatWeb", "") or "").strip()
+            Etiqueta.config(text=(f"chat: {Nombre}" if Nombre
+                                  else "chat: (nuevo)"))
+        except Exception:
+            pass
+
+    def _AbrirChatsWeb(self, IdIA):
+        from .chats_web import VentanaChatsWeb
+        VentanaChatsWeb(self.VentanaConfig, IdIA,
+                        AlCambiar=lambda: self._ActualizarChatWeb(IdIA))
 
     def _ActualizarCapacidades(self, IdIA):
         """Muestra contexto/visión/fortaleza del modelo de la tarjeta."""

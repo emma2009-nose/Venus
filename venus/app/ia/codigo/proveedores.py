@@ -212,6 +212,7 @@ class Proveedor:
     TimeoutWeb: int = 180
     SitioWeb: str = ""
     NavegadorWeb: str = ""
+    ChatWeb: str = ""
 
     def Lista(self):
         """True si tiene lo mínimo para llamar a la API o a la web."""
@@ -242,6 +243,7 @@ def _Defecto(IdIA):
         "timeout_web": 180,
         "sitio_web": "",
         "navegador_web": "",
+        "chat_web": "",
     }
 
 
@@ -334,7 +336,7 @@ def _ConfigVacia():
         "razonamiento": "auto", "tipo": "api",
         "habilitada": True, "max_tokens": 8000,
         "conductor": "local", "timeout_web": 180, "sitio_web": "",
-        "navegador_web": "",
+        "navegador_web": "", "chat_web": "",
     }
 
 
@@ -425,6 +427,7 @@ def _ProveedorDesdeDict(IdIA, Datos):
         TimeoutWeb=TimeoutWeb,
         SitioWeb=str(Datos.get("sitio_web", "")).strip(),
         NavegadorWeb=str(Datos.get("navegador_web", "")).strip(),
+        ChatWeb=str(Datos.get("chat_web", "")).strip(),
     )
 
 
@@ -623,7 +626,7 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
                   ModeloRespaldo=None, Habilitada=None, MaxTokens=None,
                   Razonamiento=None, Tipo=None, Modo=None, Nivel=None,
                   Temperatura=None, Conductor=None, TimeoutWeb=None,
-                  SitioWeb=None, NavegadorWeb=None):
+                  SitioWeb=None, NavegadorWeb=None, ChatWeb=None):
     """Guarda la config en el modo activo. api_key=None conserva la clave."""
     AsegurarPerfiles()
     Nombre = LeerPerfilActivo()
@@ -673,6 +676,8 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
                           else str(SitioWeb).strip())
     Datos["navegador_web"] = (Actual.NavegadorWeb if NavegadorWeb is None
                               else str(NavegadorWeb).strip())
+    Datos["chat_web"] = (Actual.ChatWeb if ChatWeb is None
+                         else str(ChatWeb).strip())
     if TimeoutWeb is None:
         Datos["timeout_web"] = Actual.TimeoutWeb
     else:
@@ -696,6 +701,7 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
         "timeout_web": Datos["timeout_web"],
         "sitio_web": Datos["sitio_web"],
         "navegador_web": Datos["navegador_web"],
+        "chat_web": Datos["chat_web"],
         "habilitada": Datos["habilitada"],
         "max_tokens": Datos["max_tokens"],
     }

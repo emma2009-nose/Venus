@@ -7,5 +7,9 @@
   "respuesta": ".font-claude-response",
   "subir": "input[type=\"file\"]",
   "adjunto_listo": "",
-  "estable_ms": 1500
+  "estable_ms": 1500,
+  "chats": {
+    "url_re": "/chat/[0-9a-zA-Z-]+",
+    "lista": "a[href*='/chat/']"
+  }
 }

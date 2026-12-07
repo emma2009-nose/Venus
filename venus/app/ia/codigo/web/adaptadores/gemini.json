@@ -12,5 +12,9 @@
   "adjunto_listo": "",
   "cargando": "mat-spinner[aria-label=\"Cargando imagen\"], mat-spinner[aria-label=\"Loading image\"]",
   "sin_sesion": "button:has-text(\"Iniciar sesión\"), button:has-text(\"Sign in\")",
-  "estable_ms": 1500
+  "estable_ms": 1500,
+  "chats": {
+    "url_re": "/app/[0-9a-zA-Z]{6,}",
+    "lista": "a[href*='/app/']"
+  }
 }
