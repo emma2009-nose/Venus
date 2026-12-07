@@ -20,6 +20,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from . import procesos
+
 EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
 REL_X, REL_Y = 0, 1
 ABS_X, ABS_Y = 0x00, 0x01
@@ -1430,6 +1432,7 @@ def EjecutarTerminal(Comando, Autorizado=False):
         Proceso = subprocess.Popen(Args, **Opciones)
     except Exception as Error:
         return f"ERROR: {Error}"
+    procesos.Registrar(Proceso, Grupo=(os.name != "nt"))
     try:
         Salida, Error = Proceso.communicate(timeout=180)
     except subprocess.TimeoutExpired:
@@ -1452,8 +1455,11 @@ def EjecutarTerminal(Comando, Autorizado=False):
             except subprocess.TimeoutExpired:
                 pass
         return "ERROR: el comando excedió 180 s y fue terminado."
-    Texto = (Salida or "") + (Error or "")
-    return Texto.strip()[:12000] or f"(sin salida, código {Proceso.returncode})"
+        Texto = (Salida or "") + (Error or "")
+        return Texto.strip()[:12000] or (
+            f"(sin salida, código {Proceso.returncode})")
+    finally:
+        procesos.Olvidar(Proceso)
 
 
 _UltimaPos = None

@@ -135,6 +135,36 @@ def _Contexto(NavegadorPlaywright):
     return NavegadorPlaywright.new_context()
 
 
+def CerrarTodos():
+    """Cierra los navegadores espejo lanzados por Venus (PID en el estado)."""
+    import signal
+    Cerrados = 0
+    Carpeta = BASE / ".estado"
+    if not Carpeta.is_dir():
+        return 0
+    for Ruta in Carpeta.glob("*.json"):
+        try:
+            with open(Ruta, "r", encoding="utf-8") as F:
+                Datos = json.load(F)
+            Pid = int(Datos.get("pid") or 0)
+            if not Pid:
+                continue
+            Cmd = Path(f"/proc/{Pid}/cmdline").read_bytes()
+            if b"--remote-debugging-port" not in Cmd:
+                continue
+            if os.name == "nt":
+                os.kill(Pid, signal.SIGTERM)
+            else:
+                try:
+                    os.killpg(Pid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError, OSError):
+                    os.kill(Pid, signal.SIGTERM)
+            Cerrados += 1
+        except (OSError, ValueError, TypeError):
+            continue
+    return Cerrados
+
+
 def Abrir(Pw, Navegador, Refrescar=False):
     """Devuelve un BrowserContext del navegador real (lo lanza si hace falta)."""
     if not Navegador.get("soportado"):
@@ -162,7 +192,7 @@ def Abrir(Pw, Navegador, Refrescar=False):
         "about:blank",
     ]
     try:
-        subprocess.Popen(
+        Proceso = subprocess.Popen(
             Comando, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL, start_new_session=True)
     except OSError as E:
@@ -177,6 +207,7 @@ def Abrir(Pw, Navegador, Refrescar=False):
         raise NavegadorRealError(
             f"{Navegador['titulo']} no abrió el puerto de depuración CDP.")
 
-    _EscribirEstado(Nombre, {"puerto": Puerto, "perfil": str(Perfil)})
+    _EscribirEstado(Nombre, {"puerto": Puerto, "perfil": str(Perfil),
+                             "pid": Proceso.pid})
     return _Contexto(Pw.chromium.connect_over_cdp(
         f"http://127.0.0.1:{Puerto}"))

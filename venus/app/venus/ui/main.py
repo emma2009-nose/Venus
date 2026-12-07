@@ -227,6 +227,26 @@ class VentanaPrincipal(tk.Tk):
                 pass
             self._TareaHora = None
         self.Recordatorios.Detener()
+        if self._ModuloMemoriza is not None:
+            for Nombre in ("_PararVenus", "_Cancelar"):
+                Evento = getattr(self._ModuloMemoriza, Nombre, None)
+                if Evento is not None:
+                    Evento.set()
+        try:
+            from ia.codigo.web.motor_web import HiloNavegador
+            HiloNavegador.CerrarTodo()
+        except Exception:
+            logging.exception("No se pudo cerrar el navegador web")
+        try:
+            from ia.codigo.web.navegador_real import CerrarTodos as CerrarNavegadores
+            CerrarNavegadores()
+        except Exception:
+            logging.exception("No se pudieron cerrar los navegadores espejo")
+        try:
+            from ia.codigo import procesos
+            procesos.CerrarTodos()
+        except Exception:
+            logging.exception("No se pudieron cerrar los procesos hijos")
         try:
             CerrarServicio()
         except Exception:

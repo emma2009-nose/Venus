@@ -45,7 +45,7 @@ def test_llamar_pega_las_reglas_de_modo_web(monkeypatch):
         Pegado["texto"] = input
         return _Proceso()
 
-    monkeypatch.setattr(motor_web.subprocess, "run", FalsoRun)
+    monkeypatch.setattr(motor_web.procesos, "Ejecutar", FalsoRun)
     Motor = _motor(_proveedor_web())
 
     Texto, Fin = Motor.Llamar([{"role": "system", "content": "SOS P"},
@@ -67,7 +67,7 @@ def test_llamar_sin_sistema_no_inventa_reglas(monkeypatch):
         Pegado["texto"] = input
         return _Proceso()
 
-    monkeypatch.setattr(motor_web.subprocess, "run", FalsoRun)
+    monkeypatch.setattr(motor_web.procesos, "Ejecutar", FalsoRun)
     Motor = _motor(_proveedor_web())
 
     Motor.Llamar([{"role": "user", "content": "solo usuario"}])
@@ -79,7 +79,7 @@ def test_llamar_propaga_el_error_del_puente(monkeypatch):
     def FalsoRun(Comando, input=None, **Argumentos):
         return _Proceso(Salida='{"error": "sin sesión", "tipo": "sesion"}')
 
-    monkeypatch.setattr(motor_web.subprocess, "run", FalsoRun)
+    monkeypatch.setattr(motor_web.procesos, "Ejecutar", FalsoRun)
     with pytest.raises(motor_web.ErrorWeb) as Fallo:
         _motor(_proveedor_web()).Llamar([{"role": "user", "content": "hola"}])
     assert Fallo.value.Tipo == "sesion"
@@ -99,7 +99,7 @@ def test_llamar_pasa_el_navegador_elegido(monkeypatch):
         Visto["comando"] = Comando
         return _Proceso()
 
-    monkeypatch.setattr(motor_web.subprocess, "run", FalsoRun)
+    monkeypatch.setattr(motor_web.procesos, "Ejecutar", FalsoRun)
     Proveedor = _proveedor_web(NavegadorWeb="opera-gx")
     Motor = motor_web.MotorWeb(
         Proveedor, {"sitio": "ejemplo", "url_nueva": "https://chat.ejemplo.com"})
@@ -120,7 +120,7 @@ def test_llamar_pasa_chat_web(monkeypatch, tmp_path):
         Visto["comando"] = Comando
         return _Proceso('{"texto": "ok", "chat_url": "https://x/chat/1"}')
 
-    monkeypatch.setattr(motor_web.subprocess, "run", FalsoRun)
+    monkeypatch.setattr(motor_web.procesos, "Ejecutar", FalsoRun)
     Proveedor = _proveedor_web(ChatWeb="tesis")
     Motor = motor_web.MotorWeb(
         Proveedor, {"sitio": "ejemplo", "url_nueva": "https://chat.ejemplo.com"})
@@ -141,7 +141,7 @@ def test_web_directo_no_envuelve_ni_duplica(monkeypatch, tmp_path):
         Visto["stdin"] = input
         return _Proceso('{"texto": "ok", "chat_url": ""}')
 
-    monkeypatch.setattr(motor_web.subprocess, "run", FalsoRun)
+    monkeypatch.setattr(motor_web.procesos, "Ejecutar", FalsoRun)
     P = _proveedor_web(ChatWeb="")
     M = motor_web.MotorWeb(
         P, {"sitio": "ejemplo", "url_nueva": "https://chat.ejemplo.com"})

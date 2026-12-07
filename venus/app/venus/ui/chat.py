@@ -310,6 +310,7 @@ class VentanaMemoriza:
         )
 
         MarcoChat = tk.Frame(self.VentanaMemoriza, bg=Fondo)
+        self.MarcoChat = MarcoChat
         MarcoChat.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=16, pady=(8, 6))
         self.Transcripcion = tk.Text(
             MarcoChat, wrap=tk.WORD, bd=0, highlightthickness=0,

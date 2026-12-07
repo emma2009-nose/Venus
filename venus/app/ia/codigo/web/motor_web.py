@@ -20,7 +20,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from urllib.parse import urlparse
 
-from .. import biblioteca, limites
+from .. import biblioteca, limites, procesos
 
 
 class ErrorWeb(Exception):
@@ -504,6 +504,25 @@ class HiloNavegador(threading.Thread):
             except Exception:
                 pass
 
+    @classmethod
+    def CerrarTodo(cls, Espera=3):
+        with cls._Cerrojo:
+            Instancia = cls._Instancia
+        if Instancia is not None and Instancia.is_alive():
+            Instancia.Cola.put((None, None))
+            Instancia.join(Espera)
+            with cls._Cerrojo:
+                if cls._Instancia is Instancia:
+                    cls._Instancia = None
+
+    def _CerrarContextos(self):
+        for Directorio, Contexto in list(self.Contextos.items()):
+            try:
+                Contexto.close()
+            except Exception:
+                logging.exception("motor_web: no se pudo cerrar %s", Directorio)
+        self.Contextos.clear()
+
     def run(self):
         try:
             from playwright.sync_api import sync_playwright
@@ -511,6 +530,8 @@ class HiloNavegador(threading.Thread):
             logging.error("motor_web: falta playwright (pip install playwright)")
             while True:
                 _Funcion, Futuro = self.Cola.get()
+                if _Funcion is None:
+                    break
                 Futuro.set_exception(ErrorWeb(
                     "navegador", "Falta Playwright. Ejecuta: pip install playwright"))
             return
@@ -518,6 +539,9 @@ class HiloNavegador(threading.Thread):
             with sync_playwright() as Pw:
                 while True:
                     Funcion, Futuro = self.Cola.get()
+                    if Funcion is None:
+                        self._CerrarContextos()
+                        break
                     try:
                         Futuro.set_result(Funcion(Pw))
                     except BaseException as E:
@@ -618,9 +642,8 @@ class MotorWeb:
                 Comando += ["--chat-nombre", NombreChat]
             for Ruta in Rutas:
                 Comando += ["--imagen", str(Ruta)]
-            Proc = subprocess.run(
-                Comando, input=Texto, capture_output=True, text=True,
-                timeout=self.Timeout + 180)
+            Proc = procesos.Ejecutar(
+                Comando, input=Texto, timeout=self.Timeout + 180)
         except subprocess.TimeoutExpired:
             raise ErrorWeb("timeout", "La web no respondió a tiempo.")
         except Exception as E:
@@ -771,9 +794,10 @@ class MotorWeb:
                       "--sitio", SitioDeUrl(Url), "--solo-abrir"]
         if self.NavegadorWeb:
             Argumentos += ["--navegador", self.NavegadorWeb]
-        subprocess.Popen(
-            Argumentos,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        Proceso = subprocess.Popen(
+            Argumentos, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        procesos.Registrar(Proceso, Grupo=True)
         return True
 
     def _AbrirTurno(self, Pw):

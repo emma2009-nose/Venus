@@ -262,9 +262,9 @@ class PipelineConsola(tk.Canvas):
             Color = (Pal["oro"] if (Activo or Hecho)
                      else Pal["medio"])
             if Activo:
-                self.create_oval(X - 9, 15, X + 38, 38,
-                                 fill=Pal["superficie"],
-                                 outline=Pal["oro"], width=1)
+                AnchoNombre = tokens.AnchoTexto(self, Nombre, "dato")
+                rect_redondeado(self, X - 6, 13, X + 14 + AnchoNombre, 33,
+                                10, Pal["superficie"], Pal["oro"], 1)
             self.create_oval(X, 22, X + 5, 27, fill=Color, outline="")
             texto(self, X + 10, 23, Nombre, "dato", Color, "w")
             X += 122
@@ -272,11 +272,15 @@ class PipelineConsola(tk.Canvas):
         Patron = re.compile(r"\b(R1|R2|P|C)\b")
         Estado = self.Estado if self.Activo else "listo"
         Estado = Patron.sub(lambda M: Nombres[M.group(1)], Estado)
-        texto(self, Ancho - 18, 23, Estado[:70], "dato",
+        if len(Estado) > 48:
+            Estado = Estado[:47].rstrip() + "…"
+        texto(self, Ancho - 18, 23, Estado, "dato",
               Pal["medio"] if self.Activo else Pal["bajo"], "e")
         if self.Reparto:
             Reparto = Patron.sub(lambda M: Nombres[M.group(1)], self.Reparto)
-            texto(self, Ancho - 18, 38, Reparto[:90], "dato",
+            if len(Reparto) > 64:
+                Reparto = Reparto[:63].rstrip() + "…"
+            texto(self, Ancho - 18, 38, Reparto, "dato",
                   Pal["oro"], "e")
 
 

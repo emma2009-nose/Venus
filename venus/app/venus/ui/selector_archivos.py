@@ -13,6 +13,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog
 
+from ia.codigo import procesos
+
 _Ultima = None
 
 
@@ -40,6 +42,7 @@ def _Ejecutar(Parent, Cmd):
     """Corre el selector externo sin congelar la ventana (GNOME avisaria 'no responde')."""
     Proc = subprocess.Popen(Cmd, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, text=True)
+    procesos.Registrar(Proc)
     Listo = tk.BooleanVar(master=Parent, value=False)
 
     def Revisar():
@@ -54,8 +57,11 @@ def _Ejecutar(Parent, Cmd):
     except tk.TclError:
         Proc.kill()
         raise
-    Salida, _ = Proc.communicate()
-    return Proc.returncode, Salida
+    try:
+        Salida, _ = Proc.communicate()
+        return Proc.returncode, Salida
+    finally:
+        procesos.Olvidar(Proc)
 
 
 def _Nativo(Parent, Titulo, Filtros, Carpeta):
