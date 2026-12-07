@@ -466,10 +466,25 @@ class Orquestador:
         return Partes
 
     # ---------------------------------------------------------------- cuerpo
+    def _IdiomaCuerpo(self):
+        if not self.Ingles:
+            return "ESPAÑOL"
+        return (f"INGLÉS NIVEL {self.NivelIngles} (Spanglish: usa inglés solo "
+                "en lo que indique el nivel y en **negrita**; el resto en "
+                "español)")
+
     def _SufijoIdioma(self):
         if not self.PromptIngles:
             return ""
-        return ("\n\n[IDIOMA OBLIGATORIO: INGLÉS — responde en inglés]")
+        Reglas = {
+            1: "solo conectores, preposiciones, artículos y conjunciones",
+            2: "conectores y palabras cotidianas",
+            3: "conectores, palabras y frases completas",
+        }
+        Regla = Reglas.get(self.NivelIngles, Reglas[1])
+        return (f"\n\n[IDIOMA OBLIGATORIO: INGLÉS NIVEL {self.NivelIngles}"
+                f" — {Regla} en **negrita**; el resto en español. "
+                "No respondas todo en inglés.]")
 
     def _SufijoInstrucciones(self, Nodo):
         """En web, el system se diluye: se refuerzan al final del mensaje."""
@@ -1018,7 +1033,7 @@ class Orquestador:
 
     def _ModoNormal(self, Texto, Contexto):
         """Normal: solo contesta P, en una sola llamada. Con Inglés, en inglés."""
-        Idioma = "INGLÉS" if self.Ingles else "ESPAÑOL"
+        Idioma = self._IdiomaCuerpo()
         self._Avisar("Venus · respondiendo…")
         Respuesta = self._Llamar(
             "P", "NORMAL_RESPUESTA",
@@ -1038,7 +1053,7 @@ class Orquestador:
 
     def _ModoProfesor(self, Texto, Contexto):
         """Profesor: P -> R1/R2 (R2 opcional) -> C -> P."""
-        Idioma = "INGLÉS" if self.Ingles else "ESPAÑOL"
+        Idioma = self._IdiomaCuerpo()
 
         self._Avisar("Venus · preparando la explicación…")
         Base = self._Llamar(

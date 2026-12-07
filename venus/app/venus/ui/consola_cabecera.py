@@ -136,12 +136,13 @@ class CabeceraConsola(tk.Canvas):
             except Exception:
                 pass
             return
-        Items = [("Español (normal)",
+        Items = [("Español (normal)", not self.Ingles,
                   lambda: self._ElegirIdioma(False, self.Nivel)), None]
         for Nivel, Detalle in ((1, " conectores"),
                                (2, " vocabulario diario"),
                                (3, " frases y slang")):
-            Items.append((f"Nivel {Nivel} · {Detalle}",
+            Activo = bool(self.Ingles and self.Nivel == Nivel)
+            Items.append((f"Nivel {Nivel} · {Detalle}", Activo,
                           lambda N=Nivel: self._ElegirIdioma(True, N)))
         try:
             X = self.winfo_rootx() + max(0, self.winfo_width() - 176)

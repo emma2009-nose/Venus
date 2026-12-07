@@ -476,15 +476,25 @@ class MenuContexto:
                       Pal["borde"])
                 Y0 += 9
                 continue
-            Etiqueta, Comando = Fila
+            if len(Fila) >= 3:
+                Etiqueta, Activo, Comando = Fila[0], bool(Fila[1]), Fila[2]
+            else:
+                Etiqueta, Comando = Fila
+                Activo = False
             Tag = f"menu:{Indice}"
             self.Canvas.create_rectangle(
-                4, Y0, self.Ancho - 4, Y0 + 28, fill=Pal["superficie"],
+                4, Y0, self.Ancho - 4, Y0 + 28,
+                fill=(Pal["borde"] if Activo else Pal["superficie"]),
                 outline="", tags=(Tag,))
             self.Canvas.create_text(
                 16, Y0 + 14, anchor="w", text=str(Etiqueta),
-                fill=Pal["texto"], font=tokens.Fuente("pequeno"),
-                tags=(Tag,))
+                fill=(Pal["oro"] if Activo else Pal["texto"]),
+                font=tokens.Fuente("pequeno"), tags=(Tag,))
+            if Activo:
+                self.Canvas.create_text(
+                    self.Ancho - 16, Y0 + 14, anchor="e", text="✓",
+                    fill=Pal["oro"], font=tokens.Fuente("pequeno"),
+                    tags=(Tag,))
             if callable(Comando):
                 self.Canvas.tag_bind(
                     Tag, "<Button-1>",

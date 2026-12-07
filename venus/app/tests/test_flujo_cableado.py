@@ -235,3 +235,16 @@ def test_habilidades_web_explican_el_marcador():
     H = O._HabilidadesWeb("P")
     assert "(-Venus)comando(Venus-)" in H
     assert "texto plano" in H
+
+
+def test_sufijo_idioma_respeta_nivel():
+    for Nivel in (1, 2, 3):
+        O = F.Orquestador("normal", Ingles=True, PromptIngles=True,
+                          NivelIngles=Nivel)
+        Texto = O._SufijoIdioma()
+        assert f"NIVEL {Nivel}" in Texto
+        assert "No respondas todo en inglés" in Texto
+    O1 = F.Orquestador("normal", Ingles=True, PromptIngles=True, NivelIngles=1)
+    assert "solo conectores" in O1._SufijoIdioma()
+    O2 = F.Orquestador("normal", Ingles=True, PromptIngles=True, NivelIngles=2)
+    assert "palabras cotidianas" in O2._SufijoIdioma()
