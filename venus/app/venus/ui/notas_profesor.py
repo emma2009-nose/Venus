@@ -13,7 +13,7 @@ from .dialogs import PedirTextoDialogo
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
 
-PROMPT = """Eres Venus (P), la revisora. Revisa el texto sin inventar nada.
+PROMPT_POR_DEFECTO = """Eres Venus (P), la revisora. Revisa el texto sin inventar nada.
 
 Aplica criterios reales de revisión:
 - De 4.txt: no afirmes sin verificar, no simules, valida cada hallazgo y no
@@ -31,6 +31,38 @@ Aplica criterios reales de revisión:
 Devuelve SOLO JSON:
 {"errores":[{"linea":1,"texto":"fragmento exacto","sugerencia":"cómo debería ser","explicacion":"qué está mal"}],"resumen":"..."}
 """
+
+#: Compatibilidad con quien importe el contrato de fábrica.
+PROMPT = PROMPT_POR_DEFECTO
+
+
+def RutaPromptRevision():
+    """Archivo editable con las reglas de revisión del modo Cuaderno."""
+    return Path(DirDatos) / "cuadernos_revisor.txt"
+
+
+def PromptRevision(Ruta=None):
+    """Reglas activas: el archivo del usuario o, si está vacío, las de fábrica."""
+    Ruta = Path(Ruta) if Ruta else RutaPromptRevision()
+    try:
+        Texto = Ruta.read_text(encoding="utf-8").strip()
+    except OSError:
+        return PROMPT_POR_DEFECTO
+    return Texto or PROMPT_POR_DEFECTO
+
+
+def GuardarPromptRevision(Texto, Ruta=None):
+    """Guarda las reglas. Con texto vacío se restauran las de fábrica."""
+    Ruta = Path(Ruta) if Ruta else RutaPromptRevision()
+    try:
+        if not (Texto or "").strip():
+            Ruta.unlink(missing_ok=True)
+            return True
+        Ruta.parent.mkdir(parents=True, exist_ok=True)
+        Ruta.write_text(Texto.strip() + "\n", encoding="utf-8")
+        return True
+    except OSError:
+        return False
 
 
 class VentanaNotasProfesor:
@@ -104,11 +136,13 @@ class VentanaNotasProfesor:
                     self.Revisar, Variante="primario")
         BotonCanvas(C, "Guardar", 230, 620, 110, 40,
                     self.Guardar, Variante="secundario")
+        BotonCanvas(C, "Reglas", 350, 620, 110, 40,
+                    self._EditarReglas, Variante="secundario")
         self.Estado = tk.Label(
             C, text="", fg=Pal["bajo"], bg=Pal["fondo"],
             font=(FuenteLectura, max(8, TamanoFuente - 5)),
         )
-        self.Estado.place(x=360, y=630)
+        self.Estado.place(x=480, y=630)
 
     def _DibujarSelectores(self):
         C = self.Lienzo
@@ -361,6 +395,50 @@ class VentanaNotasProfesor:
         self._GuardarBibliotecas()
         self.Estado.config(text="Guardado.")
 
+    def _EditarReglas(self):
+        """Espacio para que el usuario escriba sus reglas de revisión."""
+        V = tk.Toplevel(self.Ventana)
+        V.title("Reglas de revisión")
+        V.configure(bg=tokens.Paleta()["fondo"])
+        V.geometry("720x560")
+        try:
+            V.transient(self.Ventana)
+        except tk.TclError:
+            pass
+        C = Lienzo(V, width=720, height=560)
+        C.pack(fill=tk.BOTH, expand=True)
+        Pal = tokens.Paleta()
+        texto(C, 20, 18, "Reglas de revisión", "titulo", Pal["texto"])
+        texto(C, 20, 52,
+              "Venus las usa al pulsar «Revisar con Venus». Si lo dejas "
+              "vacío vuelven las de fábrica. Debe devolver SOLO JSON con "
+              'la forma {"errores": [...], "resumen": "..."}.',
+              "pequeno", Pal["medio"])
+        T = tk.Text(C, wrap="word", undo=True, bd=0, highlightthickness=0,
+                    bg=Pal["superficie"], fg=Pal["texto"],
+                    insertbackground=Pal["oro"],
+                    font=(FuenteLectura, TamanoFuente - 4), padx=10, pady=8)
+        C.create_window(20, 82, window=T, anchor="nw", width=680, height=400)
+        T.insert("1.0", PromptRevision())
+        instalar_texto(T, Editable=True)
+
+        def GuardarReglas():
+            GuardarPromptRevision(T.get("1.0", "end-1c"))
+            self.Estado.config(text="Reglas guardadas.")
+            V.destroy()
+
+        def ReglasDeFabrica():
+            GuardarPromptRevision("")
+            self.Estado.config(text="Reglas de fábrica restauradas.")
+            V.destroy()
+
+        BotonCanvas(C, "Guardar", 20, 496, 130, 40, GuardarReglas,
+                    Variante="primario")
+        BotonCanvas(C, "Usar de fábrica", 162, 496, 160, 40,
+                    ReglasDeFabrica, Variante="secundario")
+        BotonCanvas(C, "Cerrar", 334, 496, 110, 40, V.destroy,
+                    Variante="secundario")
+
     def Revisar(self):
         if self.Cuaderno is None:
             messagebox.showinfo("Cuaderno", "Primero crea o selecciona un cuaderno.",
@@ -386,7 +464,7 @@ class VentanaNotasProfesor:
             Nodo = NodoIA(Proveedor)
             Salida = Nodo.Completar([{
                 "role": "user",
-                "content": PROMPT + "\n\nTEXTO:\n" + Texto,
+                "content": PromptRevision() + "\n\nTEXTO:\n" + Texto,
             }])
         except (ErrorIA, Exception) as Error:
             self.Ventana.after(0, lambda E=Error: self._Error(E))

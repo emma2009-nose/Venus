@@ -63,6 +63,12 @@ def _SoloTerminal(Acciones):
 
 
 class VentanaMemoriza:
+    #: Pie de la consola. En modo web se recomienda la versión Pro: el modo
+    #: web usa la interfaz gratuita del sitio y rinde mejor con una cuenta Pro.
+    PIE_NORMAL = "Venus es una IA y puede cometer errores."
+    PIE_WEB = ("Cuando puedas, te recomendamos pagar la versión Pro de la IA "
+               "que estés usando: así aprovechas mucho mejor este modo.")
+
     def __init__(self, VentanaPadre, BaseDatos):
         self.VentanaPadre = VentanaPadre
         self.BaseDatos = BaseDatos
@@ -262,11 +268,14 @@ class VentanaMemoriza:
                            sticky="w")
         self.BotonVoz.bind("<Button-1>", lambda E: self._AlternarVoz())
         self._PintarBotonVoz()
-        tk.Label(
-            Pie, text="Venus es una IA y puede cometer errores.",
+        self.EtiquetaPie = tk.Label(
+            Pie, text=self.PIE_NORMAL,
             fg=Apagado, bg=Fondo, justify=tk.CENTER,
             font=(FuenteLectura, max(8, TamanoFuente - 14)),
-        ).grid(row=0, column=1, padx=(0, 110), pady=(0, 4), sticky="ew")
+        )
+        self.EtiquetaPie.grid(row=0, column=1, padx=(0, 110), pady=(0, 4),
+                              sticky="ew")
+        self._PintarPie()
 
         self.BotonEnviar = tk.Button(self.VentanaMemoriza, text="Enviar", command=self.Enviar)
         self.Compositor = CompositorConsola(
@@ -282,7 +291,7 @@ class VentanaMemoriza:
             RespaldoActivo=self.RespaldoActivo,
             RespaldoDisponible=self.RespaldoDisponible,
             EtiquetaIA=f"IA {self._NumeroIA(self.IAactiva)}",
-            AlResumir=self._UsarResumir,
+            AlResumir=self._AbrirMenuResumir,
             AlExplicar=self._UsarExplicar,
             AlNotas=self._AbrirNotasProfesor,
             MostrarNotas=(self.Modo in ("normal", "profesor")),
@@ -574,6 +583,12 @@ class VentanaMemoriza:
             "encuentra", "donde esta", "dónde está", "donde se guard",
             "dónde se guard", "comprueba", "verifica", "actualiza",
             "directorio", "puerto", "lanza ", ".py", ".sh", "/home/", "~/",
+            # Preguntas sobre el equipo que solo se contestan mirando el
+            # disco: antes P respondía "no tengo acceso" en vez de ejecutar.
+            "escritorio", "descargas", "documentos", "lista ", "lista los",
+            "lista las", "muestra los", "muestra las", "muéstrame",
+            "muestrame", "que hay", "qué hay", "hay en ", "contenido de",
+            "instalado", "instalada", "proceso", "disco", "permisos",
         )
         return any(C in Texto for C in Claves)
 
@@ -665,6 +680,28 @@ class VentanaMemoriza:
         except Exception:
             logging.exception("No se pudo leer el tipo de P")
             return False
+
+    @staticmethod
+    def _PWeb():
+        """True si P está configurada como IA web (interfaz del sitio)."""
+        try:
+            P = next((X for X in CargarTodas() if X.Rol == "P"), None)
+            return (P is not None
+                    and str(getattr(P, "Tipo", "")).strip().lower() == "web")
+        except Exception:
+            logging.exception("No se pudo leer el tipo de P")
+            return False
+
+    def _PintarPie(self):
+        """Pie de la consola: recomendación Pro solo cuando P es web."""
+        Etiqueta = getattr(self, "EtiquetaPie", None)
+        if Etiqueta is None:
+            return
+        try:
+            Etiqueta.config(
+                text=self.PIE_WEB if self._PWeb() else self.PIE_NORMAL)
+        except tk.TclError:
+            pass
 
     def _AlternarControl(self):
         self.ControlEquipo = not self.ControlEquipo
@@ -1060,8 +1097,19 @@ class VentanaMemoriza:
                    + f"\n\n[MENSAJE DEL USUARIO]\n{Visible}")
         self.Enviar(Visible, TextoIA=TextoIA, Visible=Visible, SoloP=True)
 
+    def _AbrirMenuResumir(self):
+        """«resumir ▾»: resumen corto (el de siempre) o detallado."""
+        self._AbrirMenuBoton("resumir", [
+            ("resumir", False, self._UsarResumir),
+            ("resumir detallado", False, self._UsarResumir2),
+        ], 190)
+
     def _UsarResumir(self, Texto=None):
         self._UsarBotonPrompt("resumir", Texto=Texto)
+
+    def _UsarResumir2(self, Texto=None):
+        self._UsarBotonPrompt("resumir2", Visible="resumir detallado",
+                              Texto=Texto)
 
     def _UsarExplicar(self, Texto=None, Visible="explicar"):
         Ultimo = (str(Texto).strip() if Texto else "") or self._UltimoMensajeIA()
@@ -1221,6 +1269,7 @@ class VentanaMemoriza:
                     self._ModosPermitidos(), self.NivelIngles)
         except tk.TclError:
             pass
+        self._PintarPie()
         Campo = getattr(self, "CampoEntrada", None)
         if getattr(self, "_PlaceholderActivo", False) and Campo is not None:
             try:

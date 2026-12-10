@@ -112,14 +112,22 @@ class Inicio(Lienzo):
             return False
 
     def _ModoConexion(self):
-        """«api», «local» o «api&local» según las IAs que usa Venus."""
+        """«web», «api», «local» o mezcla, según las IAs que usa Venus.
+
+        El modo web no es una API: si P usa la interfaz de un sitio, el chip
+        de Inicio debe decir «web» en vez de «api».
+        """
         try:
-            Perfiles = [P for P in CargarTodas()
-                        if P.Id in (1, 2, 3, 4) and (P.BaseUrl or "").strip()]
+            Todas = [P for P in CargarTodas() if P.Id in (1, 2, 3, 4)]
         except Exception:
-            Perfiles = []
+            Todas = []
+        Perfiles = [P for P in Todas if (P.BaseUrl or "").strip()]
         if not Perfiles:
             return "api"
+        Webs = [P for P in Todas
+                if str(getattr(P, "Tipo", "")).strip().lower() == "web"]
+        if Webs:
+            return "web" if len(Webs) == len(Perfiles) else "web&api"
         Locales = sum(1 for P in Perfiles if self._EsLocal(P))
         if Locales == 0:
             return "api"
@@ -549,7 +557,8 @@ class Inicio(Lienzo):
                       "s", Tags=(Tag,))
         elif Descriptor != "manual":
             if Placa:
-                self._PlacaTexto(X, Y, Nombre, DX, DY, Placa)
+                self._PlacaTexto(X, Y, Nombre, DX, DY, Placa,
+                                 Tags=(Tag,))
             if DY < 0:
                 self._T(X, Y - 10, Nombre, "datoFuerte", Color, "s",
                       Tags=(Tag,))
@@ -573,9 +582,13 @@ class Inicio(Lienzo):
             "CX": CX, "CY": CY, "X": X, "Y": Y, "V": Velocidad,
         })
 
-    def _PlacaTexto(self, X, Y, Nombre, DX, DY, Color):
+    def _PlacaTexto(self, X, Y, Nombre, DX, DY, Color, Tags=()):
         """Rectángulo del color del fondo detrás de la etiqueta: la línea del
-        anillo se interrumpe y el nombre se lee sin subir el contraste."""
+        anillo se interrumpe y el nombre se lee sin subir el contraste.
+
+        Lleva el tag del nodo: si no, la placa se queda clavada en la posición
+        inicial mientras la órbita gira, y tapa el texto que quede debajo.
+        """
         Ancho = tokens.AnchoTexto(self, Nombre, "datoFuerte")
         Alto = tokens.AltoTexto(self, "datoFuerte")
         if DY < 0:
@@ -590,7 +603,8 @@ class Inicio(Lienzo):
         else:
             X1, Y1 = X + 8, Y - Alto / 2 - 2
             X2, Y2 = X + 13 + Ancho, Y + Alto / 2 + 2
-        self.create_rectangle(X1, Y1, X2, Y2, fill=Color, outline="")
+        self.create_rectangle(X1, Y1, X2, Y2, fill=Color, outline="",
+                              tags=Tags)
 
     def _MostrarPlaneta(self, Tag, Nombre):
         self.delete(f"{Tag}:nombre")

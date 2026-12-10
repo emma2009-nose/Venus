@@ -1455,11 +1455,11 @@ def EjecutarTerminal(Comando, Autorizado=False):
             except subprocess.TimeoutExpired:
                 pass
         return "ERROR: el comando excedió 180 s y fue terminado."
-        Texto = (Salida or "") + (Error or "")
-        return Texto.strip()[:12000] or (
-            f"(sin salida, código {Proceso.returncode})")
     finally:
         procesos.Olvidar(Proceso)
+    Texto = (Salida or "") + (Error or "")
+    return Texto.strip()[:12000] or (
+        f"(sin salida, código {Proceso.returncode})")
 
 
 _UltimaPos = None
@@ -1500,8 +1500,8 @@ def EjecutarAccion(Accion, Captura, Autorizado=False):
             Dispositivo.Obtener().Tecla(Accion.get("tecla", "enter"))
             return f"OK: tecla {Accion.get('tecla')}"
         if Tipo == "terminal":
-            return "TERMINAL:\n" + EjecutarTerminal(
-                Accion.get("comando", ""), Autorizado=Autorizado)
+            return "TERMINAL:\n" + str(EjecutarTerminal(
+                Accion.get("comando", ""), Autorizado=Autorizado))
         if Tipo == "esperar":
             time.sleep(float(Accion.get("segundos", 1)))
             return "OK: espera"

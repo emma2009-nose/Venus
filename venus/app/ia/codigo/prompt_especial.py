@@ -1,9 +1,21 @@
+"""Prompts de botón (resumir, explicar, random, menú de Profesor).
+
+Los activables viven en `ia/prompts/activables`. Los botones del menú de
+Profesor ("crear clase", "iniciar clase") ya no son archivos sueltos: son los
+manuales del catálogo, así que se resuelven por `ia/prompts/catalogo.json`.
+"""
 from pathlib import Path
+
+from .promptos import catalogo
 
 _RUTA = Path(__file__).resolve().parent.parent / "prompts"
 _ACTIVABLES = _RUTA / "activables"
-_VALIDOS = {"resumir", "explicar", "random", "explicar2",
-            "crear_clase", "iniciar_clase"}
+
+#: Nombre del botón -> familia de manuales del catálogo.
+_MANUALES = {"crear_clase": "clase", "iniciar_clase": "tutoria"}
+
+_VALIDOS = {"resumir", "resumir2", "explicar", "random",
+            "explicar2"} | set(_MANUALES)
 
 
 def TextoRazonamiento2():
@@ -17,24 +29,47 @@ def TextoRazonamiento2():
         return ""
 
 
+def _RutaArchivo(Nombre):
+    """Archivo del prompt de botón, o None si no vive en activables/."""
+    Ruta = _ACTIVABLES / f"{Nombre}.txt"
+    if Ruta.is_file():
+        return Ruta
+    Ruta = _RUTA / f"{Nombre}.txt"
+    return Ruta if Ruta.is_file() else None
+
+
+def _ManualDe(Nombre):
+    """Texto del manual del catálogo para un botón del menú de Profesor."""
+    Familia = _MANUALES.get(Nombre)
+    if not Familia:
+        return ""
+    Manuales = catalogo.Modo("profesor").get("manuales") or {}
+    return catalogo.Leer(Manuales.get(Familia, ""))
+
+
+def _Plantilla(Nombre):
+    Ruta = _RutaArchivo(Nombre)
+    if Ruta is not None:
+        try:
+            return Ruta.read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+    return _ManualDe(Nombre)
+
+
 def ExisteEspecial(Nombre):
-    """True si existe el prompt <Nombre>.txt en ia/prompts/."""
-    return Nombre in _VALIDOS and (
-        (_ACTIVABLES / f"{Nombre}.txt").is_file()
-        or (_RUTA / f"{Nombre}.txt").is_file())
+    """True si el prompt del botón se puede resolver (archivo o manual)."""
+    Nombre = str(Nombre or "").lower()
+    return Nombre in _VALIDOS and bool(_Plantilla(Nombre))
 
 
 def TextoEspecial(Nombre, Texto):
-    """Carga resumir.txt/explicar.txt y coloca la entrada del usuario."""
+    """Texto del prompt del botón con la entrada del usuario dentro."""
     Nombre = str(Nombre or "").lower()
     if Nombre not in _VALIDOS:
         return Texto
-    Ruta = _ACTIVABLES / f"{Nombre}.txt"
-    if not Ruta.is_file():
-        Ruta = _RUTA / f"{Nombre}.txt"
-    try:
-        Plantilla = Ruta.read_text(encoding="utf-8").strip()
-    except OSError:
+    Plantilla = _Plantilla(Nombre)
+    if not Plantilla:
         return Texto
     Texto = (Texto or "").strip()
     if "{input_usuario}" in Plantilla:

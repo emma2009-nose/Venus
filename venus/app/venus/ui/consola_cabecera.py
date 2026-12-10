@@ -721,9 +721,7 @@ class CompositorConsola(tk.Canvas):
             font=tokens.Fuente("dato"), tags=("comp", "comp:respaldo"))
         for Nombre in ("resumir", "explicar"):
             Inicio, Fin = Cajas[Nombre]
-            Etiqueta = Nombre
-            if Nombre == "explicar":
-                Etiqueta += " ▾"
+            Etiqueta = Nombre + " ▾"
             rect_redondeado(
                 self, Inicio, 78, Fin, 100, 11,
                 Pal["superficie"], Pal["borde"], 1,
