@@ -4,6 +4,7 @@ import re
 import time
 
 from . import biblioteca, control, limites, metricas
+from .contratos import REGLAS_TERMINAL
 from .ai import ErrorIA, NodoIA
 from .proveedores import CargarTodas
 from .prompt_ingles import TextoIngles
@@ -269,6 +270,8 @@ class AgenteTerminal:
                         + Guia + ReglaIngles))
             if getattr(self.Nodo, "EsWeb", False):
                 Prefijo = (Prefijo or "") + CONTRATO_WEB
+            else:
+                Prefijo = (Prefijo or "") + "\n\n" + REGLAS_TERMINAL
             Ventana = limites.turnosHistorial(self.Nivel) * 2
             Piezas = [
                 ("OBJETIVO", Objetivo, 100),

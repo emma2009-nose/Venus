@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 from . import biblioteca, control, limites, metricas
 from .agente_terminal import CONTRATO_WEB, ComandoDeTexto
+from .contratos import CONTRATO_LOCAL, EntornoLocal, REGLAS_TERMINAL
 from .ai import ErrorIA, NodoIA
 from .proveedores import CargarTodas, Roles
 from .prompt_ingles import TextoIngles
@@ -45,6 +46,23 @@ Si ya terminaste, usa responder con el resultado.
 La terminal va primero; usa visión/ratón solo si hace falta.
 """
 
+#: Prompt corto para API/local. No usa el rol completo de Venus.
+PROMPT_LOCAL = """Eres Venus en modo local. Trabajas en un bucle:
+terminal -> verificar -> responder. No narres el razonamiento.
+
+[CAPACIDADES]
+Tienes acceso real a la terminal del equipo del usuario. Puedes listar,
+leer, crear, mover y verificar archivos. No respondas "no tengo acceso",
+"no puedo ver tu equipo" ni des comandos para que el usuario los ejecute:
+ejecuta tú el comando.
+
+No respondas en prosa. Una acción por turno.
+La terminal va primero; la visión/ratón es solo para lo que no se pueda
+hacer por terminal. Si necesitas ver la pantalla, pide permiso con
+{"accion":"pedir_vision"}.
+
+""" + REGLAS_TERMINAL + "\n\n" + EntornoLocal()
+
 ORDEN_HERRAMIENTAS = (
     "\n\n[ORDEN DE HERRAMIENTAS — OBLIGATORIO]\n"
     "1. TERMINAL PRIMERO: archivos, carpetas, mover, copiar, renombrar, "
@@ -80,6 +98,16 @@ _ANUNCIOS = ("abriendo", "voy a ", "ahora abro", "estoy abriendo", "procedo",
 
 #: Proveedores a los que ya se les rechazó/falló la pantalla en esta sesión.
 _VISION_RECHAZADA = set()
+
+
+_PIDE_TERMINAL = re.compile(
+    r"(escritorio|archivo|carpeta|descarga|mueve|copia|renombra|borra|"
+    r"elimina|lista|muestra|qu[eé] hay|encuentra|busca|instala|ejecuta|"
+    r"terminal|comando|/home/|\.zip\b)", re.IGNORECASE)
+
+
+def _PideTerminal(Texto):
+    return bool(_PIDE_TERMINAL.search(Texto or ""))
 
 
 def _PareceAnuncio(Texto):
@@ -124,6 +152,7 @@ class AgenteVenus:
             Adaptador = getattr(Motor, "A", {}) or {}
             self.AdmiteImagenes = bool(
                 Adaptador.get("subir") or Adaptador.get("pasos_subir"))
+        self.MaxPasos = 20 if self.EsWeb else 10
         self._ClaveVision = getattr(self.P, "Id", None)
         self.VisionCapaz = (bool(self.AdmiteImagenes)
                             and self._ClaveVision not in _VISION_RECHAZADA)
@@ -132,9 +161,7 @@ class AgenteVenus:
         if limites.esLocal(self.Nivel):
             limites.configurarOllama()
         self.InstruccionesPrompt = (
-            PROMPT_WEB if self.EsWeb
-            else (biblioteca.SistemaAgente(limites.varianteDe(self.Nivel))
-                  or PROMPT))
+            PROMPT_WEB if self.EsWeb else PROMPT_LOCAL)
         self.IgnorarPropio = False
         if self.NodoP is not None and self.NodoP.Prompts:
             self.IgnorarPropio = biblioteca.EsPromptBiblioteca(
@@ -404,6 +431,15 @@ class AgenteVenus:
         self.Pasos = 0
         self.Acciones = []
         self._NudgeHecho = False
+        self._OperacionHecha = False
+        self._Verificaciones = 0
+        self._UltimoResultado = ""
+        self._NudgeTerminal = False
+        self._IntentoTerminal = False
+        self._OperacionHecha = False
+        self._Verificaciones = 0
+        self._UltimoResultado = ""
+        self._CierrePedido = False
         self._UltimoComando = ""
         self._Repeticiones = 0
         for Indice in range(self.CapturasIniciales if not ModoTexto else 0):
@@ -421,6 +457,10 @@ class AgenteVenus:
             Pasos += 1
             self.Pasos = Pasos
             if Pasos > self.MaxPasos:
+                if self._UltimoResultado:
+                    return (f"Detenido: alcancé el límite de {self.MaxPasos} "
+                            "pasos, pero la última salida fue:\n"
+                            + self._UltimoResultado)
                 return (f"Detenido: alcancé el límite de {self.MaxPasos} pasos "
                         "sin terminar. Revisa la tarea y vuelve a intentarlo.")
             if self._Parado():
@@ -513,6 +553,8 @@ class AgenteVenus:
             Prefijo = (self.InstruccionesPrompt + ReglaIngles + "\n\n"
                        + ReglaTerminal + "\n" + ReglaInternet + "\n"
                        + ReglaVision + Orden + ReglaWeb)
+            if not self.EsWeb:
+                Prefijo += "\n\n" + CONTRATO_LOCAL
             if ModoTexto:
                 if self.VisionCapaz and not self.Vision:
                     Prefijo += (
@@ -601,6 +643,20 @@ class AgenteVenus:
                     logging.warning("Venus web: comando recuperado de prosa: %s",
                                     Salida[:300])
                     Datos = {"accion": "terminal", "comando": Comando}
+            if (Datos is None and not self.EsWeb
+                    and not self._NudgeTerminal
+                    and not self._IntentoTerminal
+                    and not self._VisionFalló
+                    and not self.Acciones and _PideTerminal(Objetivo)):
+                self._NudgeTerminal = True
+                logging.warning("Venus local negó/ignoró terminal: %s",
+                                Salida[:400])
+                Historial.append(
+                    "AVISO: tienes terminal real y todavía no la usaste. "
+                    "No respondas que no tienes acceso ni pidas al usuario "
+                    "que ejecute comandos: ejecuta tú un comando y usa su salida.")
+                self._Avisar("Venus · reclamando terminal…")
+                continue
             if Datos is None:
                 logging.warning("Venus no devolvió JSON: %s", Salida[:600])
                 self._Avisar("Venus · corrigiendo el formato…")
@@ -622,6 +678,8 @@ class AgenteVenus:
                     return (Salida.strip()
                             or "Venus no devolvió una respuesta.")
             Accion = str(Datos.get("accion", "")).lower()
+            if Accion in ("terminal", "capturar", "pedir_vision", "actuar"):
+                self._IntentoTerminal = True
             if Accion == "pedir_vision":
                 if not self.VisionCapaz:
                     Historial.append("VISIÓN NO DISPONIBLE: sigue con terminal.")
@@ -633,6 +691,27 @@ class AgenteVenus:
                 continue
             if Accion == "responder":
                 TextoRespuesta = str(Datos.get("texto", "")).strip()
+                if (not self.EsWeb and self.Acciones and not self._CierrePedido
+                        and ("no tengo acceso" in TextoRespuesta.lower()
+                             or "no puedo ver" in TextoRespuesta.lower())):
+                    self._CierrePedido = True
+                    Historial.append(
+                        "AVISO: ya ejecutaste terminal y tienes la salida real. "
+                        "No respondas que no tienes acceso. Usa esa salida y "
+                        'devuelve {"accion":"responder","texto":"..."}.')
+                    self._Avisar("Venus · exigiendo cierre con la salida…")
+                    continue
+                if (not self.EsWeb and not self._NudgeTerminal
+                        and not self._IntentoTerminal
+                        and not self._VisionFalló
+                        and not self.Acciones and _PideTerminal(Objetivo)):
+                    self._NudgeTerminal = True
+                    Historial.append(
+                        "AVISO: todavía no ejecutaste terminal. No respondas "
+                        "qué hay ni qué harías: ejecuta un comando y usa su "
+                        "salida real.")
+                    self._Avisar("Venus · reclamando el comando…")
+                    continue
                 if (not self._NudgeHecho and not self.Acciones
                         and _PareceAnuncio(TextoRespuesta)):
                     # Anunció algo pero no ejecutó nada: se le pide la acción.
@@ -717,6 +796,16 @@ class AgenteVenus:
                     Historial.append(
                         f"TERMINAL: comando no autorizado: {Comando}")
                     continue
+                if (not self.EsWeb and self._OperacionHecha
+                        and control.EsComandoLectura(Comando)):
+                    self._Verificaciones += 1
+                    if self._Verificaciones > 2:
+                        Historial.append(
+                            "CIERRE: ya verificaste la operación. No ejecutes "
+                            "más comandos de lectura; responde con responder "
+                            "y el resultado.")
+                        self._Avisar("Venus · ya verificado; pidiendo cierre…")
+                        continue
                 if Comando == self._UltimoComando:
                     self._Repeticiones += 1
                 else:
@@ -729,6 +818,10 @@ class AgenteVenus:
                 Resultado = control.EjecutarAccion(
                     {"tipo": "terminal", "comando": Comando}, None,
                     Autorizado=not control.EsComandoLectura(Comando))
+                self._UltimoResultado = str(Resultado)
+                if not control.EsComandoLectura(Comando):
+                    self._OperacionHecha = True
+                    self._Verificaciones = 0
                 logging.info("Acción terminal: %s", str(Resultado)[:400])
                 self.Acciones.append(f"terminal: {str(Resultado)[:60]}")
                 Historial.append(

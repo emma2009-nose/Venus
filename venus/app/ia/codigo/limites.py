@@ -183,11 +183,14 @@ def nivelDeProveedor(proveedor):
         return Mapa[Forzado.lower()]
     if getattr(proveedor, "Tipo", "") == "web":
         return "web"
-    Base = ((getattr(proveedor, "BaseUrl", "") or "") + " "
-            + (getattr(proveedor, "Tipo", "") or "")).lower()
-    EsLocal = (getattr(proveedor, "Tipo", "") == "local"
-               or "localhost" in Base or "127.0.0.1" in Base
-               or "11434" in Base or "0.0.0.0" in Base)
+    BaseUrl = (getattr(proveedor, "BaseUrl", "") or "").strip().lower()
+    Base = BaseUrl + " " + (getattr(proveedor, "Tipo", "") or "").lower()
+    # "local" se decide por la URL real, no solo por la etiqueta Tipo: un
+    # proveedor mal marcado como local pero con URL de Groq no debe recibir
+    # keep_alive ni presupuesto local.
+    EsLocal = ("localhost" in BaseUrl or "127.0.0.1" in BaseUrl
+               or "11434" in BaseUrl or "0.0.0.0" in BaseUrl
+               or (getattr(proveedor, "Tipo", "") == "local" and not BaseUrl))
     if EsLocal:
         Preferido = (os.environ.get("VENUS_NIVEL_LOCAL") or "").strip()
         if Preferido in ("local8", "local16"):
