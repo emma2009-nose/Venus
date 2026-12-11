@@ -1,9 +1,12 @@
 """Migración de carpetas que versiones anteriores dejaban en la carpeta personal.
 
-Antes, la terminal trabajaba en `~/Venus/trabajo` y los perfiles del navegador
-real vivían en `~/venus-navegadores`. Ahora todo está dentro de la carpeta de
-datos (`~/.venus`). La migración mueve lo que exista, nunca borra ni
-sobrescribe nada: si el destino ya tiene ese nombre, se deja como está.
+Antes, la terminal trabajaba en `~/Venus/trabajo`. Ahora la carpeta de
+trabajo vive dentro de la carpeta de datos (`~/.venus`). La migración mueve lo
+que exista, nunca borra ni sobrescribe nada: si el destino ya tiene ese nombre,
+se deja como está.
+
+`~/venus-navegadores` no se migra: es la carpeta visible que necesitan los
+navegadores snap (no pueden escribir en carpetas ocultas del home).
 """
 from __future__ import annotations
 
@@ -43,7 +46,7 @@ def MoverContenido(Origen, Destino):
 
 
 def MigrarCarpetasAntiguas(Casa=None, Datos=None):
-    """Migra `~/Venus/trabajo` y `~/venus-navegadores` a la carpeta de datos.
+    """Migra `~/Venus/trabajo` a la carpeta de datos.
 
     Devuelve la lista de movimientos hechos (para el log y las pruebas).
     """
@@ -51,7 +54,6 @@ def MigrarCarpetasAntiguas(Casa=None, Datos=None):
     Datos = Path(Datos) if Datos else Path(DirDatos)
     Pares = [
         (Casa / "Venus" / "trabajo", Datos / "trabajo"),
-        (Casa / "venus-navegadores", Datos / "navegadores"),
     ]
     Cambios = []
     for Origen, Destino in Pares:

@@ -24,6 +24,12 @@ from pathlib import Path
 
 BASE = Path.home() / ".venus" / "navegadores"
 
+#: Carpeta visible para los perfiles espejo de navegadores snap. Un snap no
+#: puede escribir en carpetas ocultas del home (SingletonLock: Permission
+#: denied) y aborta sin abrir el puerto CDP; por eso Opera GX necesita el
+#: espejo en una ruta visible.
+BASE_SNAP = Path.home() / "venus-navegadores"
+
 #: Nombres que no aportan sesión y pesan mucho.
 _PATRONES = shutil.ignore_patterns(
     "Cache", "Code Cache", "GPUCache", "DawnCache", "ShaderCache",
@@ -92,17 +98,45 @@ def _EscribirEstado(Nombre, Datos):
         json.dump(Datos, F)
 
 
-def _BorrarEspejo(Nombre):
-    Ruta = BASE / f"{Nombre}-espejo"
+def _EsSnap(Navegador):
+    """True si el navegador se ejecuta desde un paquete snap."""
+    return str(Navegador.get("ejecutable") or "").lstrip().startswith("/snap/")
+
+
+def CarpetaEspejo(Navegador):
+    """Carpeta donde vive el perfil espejo de este navegador.
+
+    Los snap van a ~/venus-navegadores (visible); el resto a la carpeta de
+    datos. Si el espejo está en la otra carpeta, se mueve sin copiarlo.
+    """
+    Nombre = Navegador["nombre"]
+    if _EsSnap(Navegador):
+        Preferida, Alterna = BASE_SNAP, BASE
+    else:
+        Preferida, Alterna = BASE, BASE_SNAP
+    Destino = Preferida / f"{Nombre}-espejo"
+    Antiguo = Alterna / f"{Nombre}-espejo"
+    if not Destino.exists() and Antiguo.is_dir():
+        try:
+            Preferida.mkdir(parents=True, exist_ok=True)
+            os.replace(Antiguo, Destino)
+        except OSError:
+            pass
+    return Preferida
+
+
+def _BorrarEspejo(Navegador):
+    Ruta = CarpetaEspejo(Navegador) / f"{Navegador['nombre']}-espejo"
     if Ruta.is_dir():
         shutil.rmtree(Ruta, ignore_errors=True)
 
 
 def PrepararPerfil(Navegador, Refrescar=False):
-    """Copia el perfil del navegador a un espejo visible para el snap."""
-    Destino = BASE / f"{Navegador['nombre']}-espejo"
+    """Copia el perfil del navegador a un espejo que el navegador pueda usar."""
+    Base = CarpetaEspejo(Navegador)
+    Destino = Base / f"{Navegador['nombre']}-espejo"
     if Refrescar:
-        _BorrarEspejo(Navegador["nombre"])
+        _BorrarEspejo(Navegador)
     Valido = Destino.is_dir()
     if Valido and Navegador.get("familia") == "chromium":
         Valido = (Destino / "Default").is_dir()
@@ -110,7 +144,7 @@ def PrepararPerfil(Navegador, Refrescar=False):
         if Destino.exists():
             shutil.rmtree(Destino, ignore_errors=True)
         Origen = Path(Navegador["perfil"])
-        Temporal = BASE / f".{Navegador['nombre']}-espejo-tmp"
+        Temporal = Base / f".{Navegador['nombre']}-espejo-tmp"
         if Temporal.exists():
             shutil.rmtree(Temporal, ignore_errors=True)
         Destino.parent.mkdir(parents=True, exist_ok=True)

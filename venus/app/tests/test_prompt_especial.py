@@ -28,6 +28,13 @@ def test_activables_siguen_funcionando():
     assert "texto largo" in prompt_especial.TextoEspecial("resumir", "texto largo")
 
 
+def test_manual_sin_mensaje_previo_no_deja_entrada_vacia():
+    for Nombre in ("crear_clase", "iniciar_clase"):
+        Texto = prompt_especial.TextoEspecial(Nombre, "")
+        assert Texto.strip()
+        assert "[ENTRADA DEL USUARIO]" not in Texto
+
+
 def test_resumir2_es_el_resumen_detallado():
     assert prompt_especial.ExisteEspecial("resumir2")
     Texto = prompt_especial.TextoEspecial("resumir2", "texto de prueba")

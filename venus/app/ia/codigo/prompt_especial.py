@@ -74,4 +74,8 @@ def TextoEspecial(Nombre, Texto):
     Texto = (Texto or "").strip()
     if "{input_usuario}" in Plantilla:
         return Plantilla.replace("{input_usuario}", Texto)
+    if not Texto:
+        # Botón pulsado sin mensaje previo (p. ej. «crear clase»): la IA
+        # recibe el manual y a partir de ahí pregunta al usuario qué quiere.
+        return Plantilla
     return Plantilla + "\n\n[ENTRADA DEL USUARIO]\n" + Texto

@@ -16,6 +16,24 @@ def test_chat_normal_no_va_a_terminal():
     assert not VentanaMemoriza._PareceTareaDeTerminal("escríbeme un poema")
 
 
+def test_boton_crear_clase_sin_mensaje_previo_envia_prompt():
+    Inst = VentanaMemoriza.__new__(VentanaMemoriza)
+    Inst._UltimoMensajeIA = lambda: ""
+    Capturado = {}
+
+    def Enviar(Texto=None, TextoIA=None, Visible=None, SoloP=False):
+        Capturado.update(Texto=Texto, TextoIA=TextoIA, Visible=Visible,
+                         SoloP=SoloP)
+
+    Inst.Enviar = Enviar
+    Inst._UsarBotonPrompt("crear_clase", Visible="Quiero crear una clase",
+                          SinMensaje=True)
+    assert Capturado["Texto"] == "Quiero crear una clase"
+    assert "CLASE PERSONALIZADA" in Capturado["TextoIA"]
+    assert "[MENSAJE DEL USUARIO]" in Capturado["TextoIA"]
+    assert Capturado["SoloP"] is True
+
+
 def test_pie_web_recomienda_pro(monkeypatch):
     P = types.SimpleNamespace(Rol="P", Tipo="web")
     monkeypatch.setattr(chat_mod, "CargarTodas", lambda: [P])

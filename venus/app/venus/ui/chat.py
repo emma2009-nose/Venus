@@ -993,9 +993,11 @@ class VentanaMemoriza:
         """«profe ▾» (solo Profesor)."""
         self._AbrirMenuBoton("profe", [
             ("crear clase", False,
-             lambda: self._UsarPromptProfesor("crear_clase", "crear clase")),
+             lambda: self._UsarPromptProfesor(
+                 "crear_clase", "Quiero crear una clase", SinMensaje=True)),
             ("iniciar clase", False,
-             lambda: self._UsarPromptProfesor("iniciar_clase", "iniciar clase")),
+             lambda: self._UsarPromptProfesor(
+                 "iniciar_clase", "Quiero iniciar una clase", SinMensaje=True)),
         ], 190)
 
     def _MostrarMenuIA(self, Filas, Ancho, X, Y):
@@ -1117,9 +1119,10 @@ class VentanaMemoriza:
                 return Texto.strip()
         return ""
 
-    def _UsarBotonPrompt(self, Nombre, Visible=None, Extra="", Texto=None):
+    def _UsarBotonPrompt(self, Nombre, Visible=None, Extra="", Texto=None,
+                         SinMensaje=False):
         Ultimo = (str(Texto).strip() if Texto else "") or self._UltimoMensajeIA()
-        if not Ultimo:
+        if not Ultimo and not SinMensaje:
             messagebox.showinfo(
                 "Venus", "Todavía no hay un mensaje de la IA para procesar.",
                 parent=self.VentanaMemoriza)
@@ -1171,16 +1174,17 @@ class VentanaMemoriza:
     def _UsarExplicar2(self):
         self._UsarPromptProfesor("explicar2", "explicar2")
 
-    def _UsarPromptProfesor(self, Nombre, Visible):
+    def _UsarPromptProfesor(self, Nombre, Visible, SinMensaje=False):
         """Opciones de los menús de Profesor: como resumir/explicar, escriben
-        `Visible` en el chat y a la IA le llega el prompt ia/prompts/<Nombre>.txt
-        aplicado al último mensaje de la IA."""
+        `Visible` en el chat y a la IA le llega el prompt del botón aplicado
+        al último mensaje de la IA (o sin mensaje, si `SinMensaje`)."""
         if not ExisteEspecial(Nombre):
             messagebox.showwarning(
-                "Venus", f"Falta el prompt «{Nombre}.txt» en ia/prompts/.",
+                "Venus", f"Falta el prompt «{Nombre}» en ia/prompts/.",
                 parent=self.VentanaMemoriza)
             return
-        self._UsarBotonPrompt(Nombre, Visible=Visible)
+        self._UsarBotonPrompt(Nombre, Visible=Visible,
+                              SinMensaje=SinMensaje)
 
     def _AlternarGeneracion(self):
         """Botón «generar» (solo Profesor): interruptor que no cambia de modo;
