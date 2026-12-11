@@ -186,8 +186,8 @@ class AgenteTerminal:
                     "crear y modificar dentro de la carpeta de trabajo; "
                     "fuera de ella y para comandos dañinos se pide permiso "
                     "al usuario.\n")
-        return ("\nPERMISOS: ACCESO COMPLETO. Los comandos dañinos siguen "
-                "pidiendo permiso al usuario.\n")
+        return ("\nPERMISOS: ACCESO COMPLETO. Ejecuta sin pedir confirmación. "
+                "sudo sigue bloqueado porque necesita contraseña.\n")
 
     def _Parado(self):
         return callable(self.Parar) and self.Parar()
@@ -344,7 +344,9 @@ class AgenteTerminal:
                     # sudo no puede pedir contraseña aquí; pkexec sí.
                     Comando = "pkexec " + Comando[5:].lstrip()
                 Autorizado = False
-                if self.SoloPeligrosos and self.Permisos == "lectura":
+                if self.SoloPeligrosos and self.Permisos == "completo":
+                    Autorizado = True
+                elif self.SoloPeligrosos and self.Permisos == "lectura":
                     if not control.EsComandoLectura(Comando):
                         self._Avisar("Venus · bloqueado (solo lectura)")
                         Historial.append(

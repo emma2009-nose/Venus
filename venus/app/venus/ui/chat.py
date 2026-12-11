@@ -62,6 +62,9 @@ def _SoloTerminal(Acciones):
     return Tipos == {"terminal"}
 
 
+_VISION_WEB_FALLÓ = set()
+
+
 class VentanaMemoriza:
     #: Pie de la consola. En modo web se recomienda la versión Pro: el modo
     #: web usa la interfaz gratuita del sitio y rinde mejor con una cuenta Pro.
@@ -682,6 +685,29 @@ class VentanaMemoriza:
             return Navegador in ("", "propio", "venus")
         except Exception:
             logging.exception("No se pudo leer el tipo de P")
+            return False
+
+    @staticmethod
+    def _VisionDisponible():
+        """True si el proveedor de P puede recibir imágenes.
+
+        API/local siempre puede. Web solo si el adaptador del sitio tiene
+        forma de subir archivos (subir/pasos_subir).
+        """
+        try:
+            P = next((X for X in CargarTodas() if X.Rol == "P"), None)
+            if P is None or getattr(P, "Tipo", "") != "web":
+                return True
+            if getattr(P, "Id", None) in _VISION_WEB_FALLÓ:
+                return False
+            from ia.codigo.web.motor_web import CargarAdaptador, SitioDeUrl
+            Url = (getattr(P, "SitioWeb", "")
+                   or getattr(P, "BaseUrl", "") or "").strip()
+            Adaptador = CargarAdaptador(SitioDeUrl(Url)) or {}
+            return bool(Adaptador.get("subir")
+                        or Adaptador.get("pasos_subir"))
+        except Exception:
+            logging.exception("No se pudo comprobar la visión de P")
             return False
 
     @staticmethod
@@ -2283,34 +2309,15 @@ class VentanaMemoriza:
                 and self._ContinuaTareaTerminal(PreguntaIA))))
         EsVisual = (not Especial and self._PareceTareaVisual(PreguntaIA))
         UsarTerminal = (not Especial and self.TerminalActiva and EsTerminal
-                        and (self.Modo in ("normal", "profesor")
-                             or (self.Modo == "venus" and not EsVisual)))
-        UsarAgente = (not Especial and self.Modo == "venus" and not UsarTerminal
-                      and self._PareceTareaDeEquipo(PreguntaIA))
-        # El permiso de pantalla va pegado al Enviar. La terminal no necesita
-        # ver la pantalla: en modo Venus no se pide permiso para tareas que se
-        # resuelven solo con comandos (normal y profesor ejecutan sin preguntar
-        # y solo piden autorización para los comandos dañinos).
-        PedirPantalla = (not Especial and self.Modo == "venus"
-                         and not UsarTerminal
-                         and not self._CapturaAutorizada)
-        if PedirPantalla and not self.ControlEquipo:
-            Permitir = messagebox.askyesno(
-                "Venus · permiso de pantalla",
-                "El modo Venus necesita ver la pantalla (y controlar el ratón y "
-                "el teclado cuando haga falta).\n\n"
-                "Al enviar, el sistema te pedirá compartir la pantalla una vez. "
-                "Este permiso es exclusivo del modo Venus.\n\n"
-                "¿Continuar?",
-                parent=self.VentanaMemoriza)
-            if not Permitir:
-                return
-            self.ControlEquipo = True
-            try:
-                self.BaseDatos.GuardarAjuste("venus_control", "1")
-            except Exception:
-                logging.exception("No se pudo guardar el permiso de control")
-
+                        and self.Modo in ("normal", "profesor"))
+        # En Venus no decide el clasificador: el agente recibe visión y
+        # terminal y la IA elige. Las tareas de acción pasan al agente.
+        UsarAgente = (not Especial and self.Modo == "venus"
+                      and not UsarTerminal
+                      and (EsTerminal or EsVisual
+                           or self._PareceTareaDeEquipo(PreguntaIA)))
+        # Permiso de pantalla perezoso: el agente pide visión solo si la IA
+        # responde {"accion":"pedir_vision"} o intenta usar el ratón.
         if not EsBoton:
             self.CampoEntrada.delete("1.0", tk.END)
             self._AjustarAlturaEntrada()
@@ -2349,25 +2356,7 @@ class VentanaMemoriza:
             EsAviso = False
             Respuesta = ""
             Razonamiento = ""
-            Autorizado = not PedirPantalla
-            if PedirPantalla:
-                # Primer Enviar en modo Venus: el aviso de pantalla del sistema
-                # sale ahora, antes de llamar a ninguna IA.
-                self._Progreso("Venus · pidiendo permiso para ver la pantalla…")
-                try:
-                    Controlador.AutorizarCaptura(PadreId)
-                    self._CapturaAutorizada = True
-                    Autorizado = True
-                    if getattr(self, "Compositor", None) is not None:
-                        self.Compositor.control(True)
-                except Exception as Error:
-                    logging.warning("No se autorizó la captura de pantalla: %s", Error)
-                    Respuesta = (
-                        "No se autorizó la captura de pantalla.\n\n"
-                        "El modo Venus necesita ver la pantalla. Vuelve a enviar "
-                        "y elige «Compartir» o «Permitir» en el aviso del sistema. "
-                        "Si prefieres no compartirla, cambia a otro modo.")
-                    EsAviso = True
+            Autorizado = True
             if self._Cancelar.is_set() or Solicitud != self._Solicitud:
                 return
             if Autorizado and not HayInternet():
@@ -2407,8 +2396,12 @@ class VentanaMemoriza:
                             CapturasIniciales=CapturasIniciales,
                             Ingles=Ingles, NivelIngles=NivelIngles,
                             HistorialChat=list(self._HistorialIA[-8:]),
+                            Acceso=self.PermisoTerminal,
                         )
                         Respuesta = Agente.Ejecutar(PreguntaIA)
+                        if getattr(Agente, "_VisionFalló", False):
+                            _VISION_WEB_FALLÓ.add(
+                                getattr(getattr(Agente, "P", None), "Id", None))
                         self._UltimoAgente = (Agente.Resumen or
                                               self._UltimoAgente)
                         self._HistorialIA.append({"role": "user", "content": PreguntaUsuario})

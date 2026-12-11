@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 from . import biblioteca, control, limites, metricas
+from .agente_terminal import CONTRATO_WEB, ComandoDeTexto
 from .ai import ErrorIA, NodoIA
 from .proveedores import CargarTodas, Roles
 from .prompt_ingles import TextoIngles
@@ -17,8 +18,10 @@ PROMPT_RESPALDO = """Eres Venus (P) con visión y control del equipo.
 Trabajas en un bucle: observar (captura) → actuar → verificar. Nada de
 narrar el razonamiento. Respondes SIEMPRE con un único JSON:
 {"accion":"responder","texto":"..."}
+{"accion":"terminal","comando":"comando de shell"}
 {"accion":"navegador","url":"...","motivo":"..."}
 {"accion":"capturar","cantidad":3,"esperar":0.4}
+{"accion":"pedir_vision"}
 {"accion":"actuar","resumen":"...","acciones":[{"tipo":"click","x":10,"y":10,"boton":"izq"}]}
 {"accion":"pedir_ayuda","pregunta":"...","motivo":"..."}
 {"accion":"esperar_ayuda"}
@@ -31,8 +34,52 @@ compartir pantalla. Pide confirmación antes de borrar, instalar o enviar.
 
 PROMPT = biblioteca.SistemaAgente() or PROMPT_RESPALDO
 
+#: Prompt corto para el agente cuando P es una IA web. El rol completo de
+#: Venus confunde a la web y la hace responder en prosa.
+PROMPT_WEB = """Eres Venus en modo web. Trabajas en un bucle:
+observar -> actuar -> verificar. No narres el razonamiento.
+
+Responde SIEMPRE con un único JSON de acción. Una acción por turno.
+No expliques, no pidas confirmación, no repitas las reglas.
+Si ya terminaste, usa responder con el resultado.
+La terminal va primero; usa visión/ratón solo si hace falta.
+"""
+
+ORDEN_HERRAMIENTAS = (
+    "\n\n[ORDEN DE HERRAMIENTAS — OBLIGATORIO]\n"
+    "1. TERMINAL PRIMERO: archivos, carpetas, mover, copiar, renombrar, "
+    "listar, procesos, instalar, texto, git y rutas se hacen por terminal.\n"
+    "2. VISIÓN/RATÓN solo si la terminal está desactivada, no existe comando, "
+    "el comando falló sin alternativa, o hay que usar una app/diálogo gráfico. "
+    'Si la visión no está autorizada, responde {"accion":"pedir_vision"}.\n'
+    "3. No uses ratón para mover archivos si la terminal puede.\n"
+    "4. Si la terminal falla, lee la salida, no repitas el mismo comando y "
+    "decide: otro comando, visión o explicar.\n"
+    "5. Si una herramienta no está disponible, no la intentes: usa la otra "
+    "o explica.\n"
+    "6. Si no puedes usar ninguna, dilo claro."
+)
+
+CONTRATO_WEB_VENUS = (
+    "\n\n[MODO WEB — RESPONDE SOLO JSON]\n"
+    "El chat de la web no admite mensajes de sistema: obedece esta regla. "
+    "Devuelve ÚNICAMENTE un objeto JSON, sin markdown ni texto extra:\n"
+    '{"accion":"responder","texto":"respuesta final"}\n'
+    '{"accion":"terminal","comando":"comando de shell"}\n'
+    '{"accion":"actuar","resumen":"...","acciones":['
+    '{"tipo":"mover","x":100,"y":200},'
+    '{"tipo":"click","x":100,"y":200}]}\n'
+    '{"accion":"capturar","cantidad":1}\n'
+    '{"accion":"pedir_vision"}\n'
+    "Para ratón usa píxeles reales de la pantalla; el ESTADO indica el "
+    "tamaño real. Elige tú entre terminal y visión/ratón."
+)
+
 _ANUNCIOS = ("abriendo", "voy a ", "ahora abro", "estoy abriendo", "procedo",
              "déjame", "dejame", "intentando", "abriré", "abrire")
+
+#: Proveedores a los que ya se les rechazó/falló la pantalla en esta sesión.
+_VISION_RECHAZADA = set()
 
 
 def _PareceAnuncio(Texto):
@@ -47,9 +94,15 @@ class AgenteVenus:
 
     def __init__(self, AlProgreso=None, Confirmar=None, Parar=None, Padre=None,
                  Terminal=False, Internet=True, CapturasIniciales=0,
-                 Ingles=False, NivelIngles=1, HistorialChat=None):
+                 Ingles=False, NivelIngles=1, HistorialChat=None, Vision=False,
+                 Acceso="escritura"):
         self.Padre = Padre
         self.Terminal = bool(Terminal)
+        self.Acceso = (Acceso if Acceso in control.NIVELES_PERMISO
+                       else "escritura")
+        self.Vision = bool(Vision)
+        self._VisionFalló = False
+        self._VisionRechazada = False
         self.Internet = bool(Internet)
         self.HistorialChat = list(HistorialChat or [])
         self.Capturas = []
@@ -64,25 +117,38 @@ class AgenteVenus:
         Proveedores = [P for P in CargarTodas(ParaUso=True) if P.Lista()]
         self.P = next((P for P in Proveedores if P.Rol == "P"), None)
         self.NodoP = NodoIA(self.P) if self.P is not None else None
+        self.EsWeb = bool(getattr(self.NodoP, "EsWeb", False))
+        self.AdmiteImagenes = True
+        if self.EsWeb:
+            Motor = getattr(self.NodoP, "Motor", None)
+            Adaptador = getattr(Motor, "A", {}) or {}
+            self.AdmiteImagenes = bool(
+                Adaptador.get("subir") or Adaptador.get("pasos_subir"))
+        self._ClaveVision = getattr(self.P, "Id", None)
+        self.VisionCapaz = (bool(self.AdmiteImagenes)
+                            and self._ClaveVision not in _VISION_RECHAZADA)
         self.Nivel = (limites.nivelDeProveedor(self.P) if self.P is not None
                       else "apiGratis")
         if limites.esLocal(self.Nivel):
             limites.configurarOllama()
         self.InstruccionesPrompt = (
-            biblioteca.SistemaAgente(limites.varianteDe(self.Nivel))
-            or PROMPT)
+            PROMPT_WEB if self.EsWeb
+            else (biblioteca.SistemaAgente(limites.varianteDe(self.Nivel))
+                  or PROMPT))
         self.IgnorarPropio = False
         if self.NodoP is not None and self.NodoP.Prompts:
             self.IgnorarPropio = biblioteca.EsPromptBiblioteca(
                 self.NodoP.Prompts[0], "P")
         self.Ayuda = []
         self.NodosAyuda = {}
-        for Proveedor in Proveedores:
-            if Proveedor.Rol in ("C", "R1", "R2"):
-                try:
-                    self.NodosAyuda[Proveedor.Rol] = NodoIA(Proveedor)
-                except Exception:
-                    logging.exception("No se pudo cargar el asesor %s", Proveedor.Rol)
+        if not self.EsWeb:
+            for Proveedor in Proveedores:
+                if Proveedor.Rol in ("C", "R1", "R2"):
+                    try:
+                        self.NodosAyuda[Proveedor.Rol] = NodoIA(Proveedor)
+                    except Exception:
+                        logging.exception("No se pudo cargar el asesor %s",
+                                         Proveedor.Rol)
         self.Nombres = {V["clave"]: V["nombre"] for V in Roles.values()}
         self.Resumen = ""
         self.Pasos = 0
@@ -99,21 +165,55 @@ class AgenteVenus:
                 logging.exception("No se pudo avisar del progreso")
 
     def _PermitirTerminal(self, Comando):
-        """La terminal activa ya es consentimiento; solo se confirma lo dañino.
-
-        Un mkdir, un cat > archivo o un python script son writes normales y
-        se ejecutan. Solo se pregunta si el comando es destructivo o toca
-        fuera del espacio de trabajo.
-        """
-        if (control.EsComandoLectura(Comando)
-                or (not control.EsComandoDanino(Comando)
-                    and not control.TocaRutaProtegida(Comando))):
+        """Aplica el nivel elegido: lectura, escritura o completo."""
+        if self.Acceso == "lectura":
+            if control.EsComandoLectura(Comando):
+                return True
+            self._Avisar("Venus · bloqueado (solo lectura)")
+            return False
+        if self.Acceso == "completo":
+            return True
+        # Escritura en el espacio de trabajo: lo normal se ejecuta; fuera,
+        # rutas protegidas o comandos destructivos piden confirmación.
+        if control.EsComandoLectura(Comando):
+            return True
+        if (not control.EsComandoDestructivo(Comando)
+                and not control.TocaRutaProtegida(Comando)
+                and not control.FueraDelEspacio(Comando)):
             return True
         if not callable(self.Confirmar):
             return False
         return bool(self.Confirmar(
             "Venus quiere ejecutar en la terminal:",
             [{"tipo": "terminal", "comando": Comando, "peligroso": True}]))
+
+    def _PedirVision(self):
+        """Permiso de pantalla bajo demanda; False = seguir en terminal."""
+        if self.Vision:
+            return True
+        if not self.VisionCapaz:
+            return False
+        self._Avisar("Venus · pidiendo permiso para ver la pantalla…")
+        try:
+            Autorizado = control.AutorizarCaptura(self.Padre, Espera=10)
+        except Exception:
+            logging.exception("Falló el permiso de pantalla")
+            Autorizado = False
+        if not Autorizado:
+            self.Vision = False
+            self.VisionCapaz = False
+            self.AdmiteImagenes = False
+            self._VisionRechazada = True
+            _VISION_RECHAZADA.add(self._ClaveVision)
+            self._Avisar("Venus · sin pantalla; sigo con terminal…")
+            return False
+        self.Vision = True
+        self._VisionRechazada = False
+        _VISION_RECHAZADA.discard(self._ClaveVision)
+        self.Capturas = []
+        self.CacheValida = False
+        self._Avisar("Venus · pantalla autorizada…")
+        return True
 
     def _Parado(self):
         return callable(self.Parar) and self.Parar()
@@ -243,14 +343,20 @@ class AgenteVenus:
 
     @staticmethod
     def _Json(Texto):
-        Coincidencia = re.search(r"\{.*\}", Texto or "", re.DOTALL)
-        if not Coincidencia:
-            return None
-        try:
-            Datos = json.loads(Coincidencia.group(0))
-            return Datos if isinstance(Datos, dict) else None
-        except ValueError:
-            return None
+        """Extrae el primer objeto JSON de acción, aunque haya razonamiento."""
+        for Base in (Texto or "", (Texto or "").replace("\\'", "'")):
+            for Indice, Caracter in enumerate(Base):
+                if Caracter != "{":
+                    continue
+                for Decoder in (json.JSONDecoder(),
+                                json.JSONDecoder(strict=False)):
+                    try:
+                        Datos, _ = Decoder.raw_decode(Base[Indice:])
+                    except ValueError:
+                        continue
+                    if isinstance(Datos, dict) and "accion" in Datos:
+                        return Datos
+        return None
 
     def Ejecutar(self, Objetivo):
         try:
@@ -292,17 +398,15 @@ class AgenteVenus:
     def _Bucle(self, Objetivo):
         if self.NodoP is None:
             return "Falta Venus (P) para usar el modo Venus."
-        if self.Terminal:
-            self._Avisar(
-                "Venus · la terminal no se puede usar en el modo Venus; "
-                "cambia a Normal o Profesor.")
-            self.Terminal = False
-        ModoTexto = bool(getattr(self.NodoP, "EsWeb", False))
+        ModoTexto = (not self.Vision
+                     or (self.EsWeb and not self.AdmiteImagenes))
         Historial = []
         self.Pasos = 0
         self.Acciones = []
         self._NudgeHecho = False
-        for Indice in range(self.CapturasIniciales):
+        self._UltimoComando = ""
+        self._Repeticiones = 0
+        for Indice in range(self.CapturasIniciales if not ModoTexto else 0):
             if self._Parado():
                 return "Detenido por el usuario."
             self._Avisar(f"Venus · captura inicial {Indice + 1}/{self.CapturasIniciales}…")
@@ -326,9 +430,9 @@ class AgenteVenus:
                 self._Avisar("Venus · esperando a R y C…")
                 self._RecogerAyuda(Historial, Esperar=True)
             ReglaTerminal = (
-                "TERMINAL ACTIVADA: puedes elegir terminal para archivos, comandos, "
-                "git, instalaciones y tareas de texto; usa pantalla/ratón para "
-                "diálogos, apps gráficas y verificación visual."
+                "TERMINAL ACTIVADA: terminal primero para archivos, comandos, "
+                "git, instalaciones y texto; si no se puede, usa pantalla/ratón "
+                "para diálogos, apps gráficas y verificación visual."
                 if self.Terminal else
                 "TERMINAL DESACTIVADA: no uses acciones tipo terminal. Haz TODO "
                 "con pantalla, ratón y teclado. Si de verdad necesitas terminal, "
@@ -339,6 +443,41 @@ class AgenteVenus:
                 # reserva para el agente de terminal. Aquí ocuparía la mitad
                 # del prompt y dejaría sin contexto a la tarea.
                 ReglaTerminal += f"\n[SISTEMA OPERATIVO: {Sistema()}]"
+                ReglaTerminal += f"\n[ACCESO A TERMINAL: {self.Acceso}]"
+                if self.Acceso == "lectura":
+                    ReglaTerminal += ("\nSolo lectura: no intentes escribir, "
+                                      "mover ni borrar; usa comandos de lectura.")
+                elif self.Acceso == "completo":
+                    ReglaTerminal += ("\nAcceso completo: puedes ejecutar "
+                                      "comandos normales y destructivos sin "
+                                      "pedir confirmación (sudo sigue bloqueado).")
+            if not self.AdmiteImagenes:
+                ReglaVision = ("VISIÓN NO DISPONIBLE: no intentes capturas ni "
+                               "ratón; usa terminal o explica.")
+            elif self.Vision:
+                ReglaVision = ("VISIÓN ACTIVADA: puedes capturar y usar ratón/"
+                               "teclado cuando haga falta.")
+            elif self.VisionCapaz:
+                ReglaVision = (
+                    "VISIÓN BAJO DEMANDA: no hay captura todavía. Si necesitas "
+                    'ver la pantalla, responde {"accion":"pedir_vision"} y '
+                    "Venus pedirá permiso; hasta entonces no emitas acciones "
+                    "de ratón. Terminal primero.")
+            else:
+                ReglaVision = ("VISIÓN NO DISPONIBLE: no hay permiso de pantalla; "
+                               "sigue con terminal o explica.")
+            ReglaWeb = ""
+            if self.EsWeb:
+                ReglaWeb = ORDEN_HERRAMIENTAS
+                if not self.NodosAyuda:
+                    ReglaWeb += (
+                        "\n\n[SIN ASESORES] No hay C, R1 ni R2 en modo web. "
+                        "Trabaja solo con la información de la web y las "
+                        "herramientas de Venus.")
+                # El contrato va al final: es lo último que lee la web.
+                ReglaWeb += "\n\n" + (
+                    CONTRATO_WEB_VENUS if self.AdmiteImagenes
+                    else CONTRATO_WEB)
             ReglaInternet = (
                 "INTERNET ACTIVADA."
                 if self.Internet else
@@ -346,7 +485,10 @@ class AgenteVenus:
                 "no uses curl/wget/apt/pip/git remoto/ssh/nmap. Usa solo archivos "
                 "y aplicaciones locales."
             )
-            if self.Capturas:
+            if ModoTexto:
+                Captura = None
+                Capturas = []
+            elif self.Capturas:
                 Capturas = self.Capturas[-4:]
                 self.Capturas = []
                 Captura = Capturas[-1]
@@ -367,23 +509,43 @@ class AgenteVenus:
             ReglaIngles = ("\n\n[PROMPT DE INGLÉS ACTIVO]\n"
                            + TextoIngles(self.NivelIngles)
                            if self.Ingles else "")
+            Orden = "" if self.EsWeb else ORDEN_HERRAMIENTAS
             Prefijo = (self.InstruccionesPrompt + ReglaIngles + "\n\n"
-                       + ReglaTerminal + "\n" + ReglaInternet)
+                       + ReglaTerminal + "\n" + ReglaInternet + "\n"
+                       + ReglaVision + Orden + ReglaWeb)
             if ModoTexto:
-                Prefijo += ("\n\n[MODO TEXTO] No hay capturas de pantalla. "
-                            "No emitas acciones de ratón ni teclado; responde "
-                            "solo con texto y, si hace falta, navegador.")
+                if self.VisionCapaz and not self.Vision:
+                    Prefijo += (
+                        "\n\n[MODO TEXTO — VISIÓN BAJO DEMANDA] No hay captura "
+                        "todavía. Si necesitas ver la pantalla, responde "
+                        '{"accion":"pedir_vision"}; Venus pedirá permiso. No '
+                        "emitas acciones de ratón hasta que se autorice. La "
+                        "terminal está disponible.")
+                else:
+                    Prefijo += ("\n\n[MODO TEXTO] No hay capturas de pantalla. "
+                                "No emitas acciones de ratón ni teclado; sí puedes "
+                                "usar la terminal si está activada. Responde con "
+                                "texto o con una acción de terminal.")
             Ventana = limites.turnosHistorial(self.Nivel) * 2
             if ModoTexto:
                 Estado = ("MODO TEXTO: no se envían capturas de pantalla. "
                           "Trabaja solo con el OBJETIVO y el HISTORIAL.")
-                HistorialPieza = self._HistorialChatTexto(4) or "(inicio)"
             else:
                 Estado = (f"CAPTURAS: {len(Capturas)} imagen(es) en orden; la "
                           f"última es {Captura['ancho']}x{Captura['alto']} "
                           f"(pantalla real {Captura['pantalla_ancho']}x"
                           f"{Captura['pantalla_alto']})")
-                HistorialPieza = "\n".join(Historial[-Ventana:]) or "(inicio)"
+            # El historial interno (comandos y salidas) es imprescindible en
+            # los dos modos: sin él la IA repite la misma acción en bucle.
+            PartesHistorial = []
+            Chat = self._HistorialChatTexto(3)
+            if Chat:
+                PartesHistorial.append(Chat)
+            if Historial:
+                # Solo las últimas acciones: evita prompts gigantes y que la
+                # web se pierda en salidas largas.
+                PartesHistorial.append("\n".join(Historial[-4:]))
+            HistorialPieza = "\n\n".join(PartesHistorial) or "(inicio)"
             Piezas = [
                 ("OBJETIVO", Objetivo, 100),
                 ("ESTADO", Estado, 80),
@@ -417,26 +579,58 @@ class AgenteVenus:
                     "P", "AGENTE", self.Nivel,
                     (Extra or "") + "\n\n" + Texto, Salida,
                     (time.perf_counter() - InicioLlamada) * 1000)
-            except ErrorIA as Error:
+            except Exception as Error:
+                if not ModoTexto and self.Vision:
+                    self.Vision = False
+                    self.AdmiteImagenes = False
+                    self._VisionFalló = True
+                    _VISION_RECHAZADA.add(self._ClaveVision)
+                    self.Capturas = []
+                    self.CacheValida = False
+                    ModoTexto = True
+                    Historial.append(
+                        "[VISIÓN NO DISPONIBLE] La web no aceptó la foto. "
+                        "Continúa solo con terminal.")
+                    self._Avisar("Venus · la web no aceptó la foto; sigo con terminal…")
+                    continue
                 return f"Venus no pudo analizar la captura: {Error}"
             Datos = self._Json(Salida)
+            if Datos is None and self.EsWeb:
+                Comando = ComandoDeTexto(Salida)
+                if Comando:
+                    logging.warning("Venus web: comando recuperado de prosa: %s",
+                                    Salida[:300])
+                    Datos = {"accion": "terminal", "comando": Comando}
             if Datos is None:
                 logging.warning("Venus no devolvió JSON: %s", Salida[:600])
                 self._Avisar("Venus · corrigiendo el formato…")
                 Reparacion = self.NodoP.Completar([{
                     "role": "user",
                     "content": (
-                        Texto + "\n\nTu respuesta anterior no fue JSON válido. "
-                        "No escribas razonamiento. Devuelve SOLO un objeto JSON "
-                        "con una de las acciones permitidas."
+                        "[REPARACIÓN] No respondas en prosa ni razones. "
+                        "Devuelve SOLO un objeto JSON de acción.\n"
+                        "OBJETIVO: " + str(Objetivo or "")[:500] + "\n"
+                        "Si ya terminaste, usa {\"accion\":\"responder\","
+                        "\"texto\":\"resultado\"}."
                     ),
                 }], SistemaExtra=Extra, IgnorarPrompts=self.IgnorarPropio)
                 Datos = self._Json(Reparacion)
                 if Datos is None:
                     logging.warning("Venus no devolvió JSON: %s", Salida[:800])
-                    return ("Venus no devolvió una acción válida. "
-                            "Reintenta con una instrucción más concreta.")
+                    # Mejor devolver la prosa que dejar al usuario con un
+                    # "acción inválida" sin información.
+                    return (Salida.strip()
+                            or "Venus no devolvió una respuesta.")
             Accion = str(Datos.get("accion", "")).lower()
+            if Accion == "pedir_vision":
+                if not self.VisionCapaz:
+                    Historial.append("VISIÓN NO DISPONIBLE: sigue con terminal.")
+                elif self._PedirVision():
+                    ModoTexto = False
+                    Historial.append("VISIÓN AUTORIZADA: ya puedes capturar.")
+                else:
+                    Historial.append("VISIÓN NO DISPONIBLE: sigue con terminal.")
+                continue
             if Accion == "responder":
                 TextoRespuesta = str(Datos.get("texto", "")).strip()
                 if (not self._NudgeHecho and not self.Acciones
@@ -510,10 +704,56 @@ class AgenteVenus:
                         time.sleep(Espera)
                 Historial.append(f"CAPTURAS: {Cantidad} tomadas para leerlas juntas.")
                 continue
+            if Accion == "terminal":
+                Comando = str(Datos.get("comando", "")).strip()
+                if not Comando:
+                    Historial.append("TERMINAL: falta el comando.")
+                    continue
+                if not self.Terminal:
+                    Historial.append(
+                        "TERMINAL DESACTIVADA: no se ejecutó el comando.")
+                    continue
+                if not self._PermitirTerminal(Comando):
+                    Historial.append(
+                        f"TERMINAL: comando no autorizado: {Comando}")
+                    continue
+                if Comando == self._UltimoComando:
+                    self._Repeticiones += 1
+                else:
+                    self._UltimoComando = Comando
+                    self._Repeticiones = 1
+                if self._Repeticiones > 2:
+                    return ("Venus detuvo el bucle: el mismo comando de terminal "
+                            "se repitió sin avanzar. Revisa el resultado anterior "
+                            "o pide otra vía.")
+                Resultado = control.EjecutarAccion(
+                    {"tipo": "terminal", "comando": Comando}, None,
+                    Autorizado=not control.EsComandoLectura(Comando))
+                logging.info("Acción terminal: %s", str(Resultado)[:400])
+                self.Acciones.append(f"terminal: {str(Resultado)[:60]}")
+                Historial.append(
+                    "ACCIÓN terminal: "
+                    + limites.recortarATokens(str(Resultado), 160, "final"))
+                self.CacheValida = False
+                continue
             if Accion == "actuar":
                 Acciones = Datos.get("acciones")
                 if not isinstance(Acciones, list) or not Acciones:
                     return "Venus no propuso acciones válidas."
+                if not self.Vision:
+                    SoloTerminal = all(
+                        str(E.get("tipo", "")).lower() in ("terminal", "esperar")
+                        for E in Acciones if isinstance(E, dict))
+                    if not SoloTerminal:
+                        if self._PedirVision():
+                            ModoTexto = False
+                            Historial.append(
+                                "VISIÓN AUTORIZADA: vuelve a emitir la acción "
+                                "de ratón con la captura disponible.")
+                        else:
+                            Historial.append(
+                                "VISIÓN NO DISPONIBLE: usa terminal o explica.")
+                        continue
                 Resumen = str(Datos.get("resumen", "")).strip()
                 self._Avisar("Venus · " + (Resumen or "ejecutando…"))
                 for Elemento in Acciones:

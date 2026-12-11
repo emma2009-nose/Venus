@@ -9,7 +9,7 @@ from venus import rag
 from venus import text as texto_util
 
 from . import biblioteca, clasificador, documento_web, limites, metricas
-from . import terminal_guia
+from . import control, terminal_guia
 from .ai import ErrorIAConfiguracion, NodoIA
 from .proveedores import (
     Anotar, CargarTodas, Completa, ContextoCuadernos, TextoFaltantes,
@@ -579,6 +579,13 @@ class Orquestador:
         if self.PromptIngles and Rol == "P":
             Texto = ((Texto or "") + "\n\n[PROMPT DE INGLÉS ACTIVO]\n"
                      + TextoIngles(self.NivelIngles)).strip()
+        if self._VenusWeb and Rol == "P":
+            Texto = ((Texto or "") + "\n\n[FOTO DE PANTALLA]\n"
+                     "Si necesitas ver la pantalla del usuario, responde SOLO "
+                     "con JSON: {\"foto\": true, \"accion\":\"responder\", "
+                     "\"texto\":\"...\"}. Venus adjuntará una captura y "
+                     "continuará. Si no la necesitas, responde normal o con "
+                     "\"foto\": false.").strip()
         return Texto or None
 
     @staticmethod
@@ -672,6 +679,79 @@ class Orquestador:
             (self.TextoActual or "").strip(),
         ])
 
+    @staticmethod
+    def _JsonWeb(Texto):
+        """Devuelve el dict JSON de una respuesta web, sin bloques de código."""
+        Texto = (Texto or "").strip()
+        if Texto.startswith("```"):
+            Texto = re.sub(r"^```(?:json)?\s*", "", Texto, flags=re.I)
+            Texto = re.sub(r"\s*```$", "", Texto)
+        try:
+            Datos = json.loads(Texto)
+            return Datos if isinstance(Datos, dict) else None
+        except (TypeError, ValueError):
+            Coincidencia = re.search(r"\{.*\}", Texto, re.S)
+            if not Coincidencia:
+                return None
+            try:
+                Datos = json.loads(Coincidencia.group(0))
+                return Datos if isinstance(Datos, dict) else None
+            except (TypeError, ValueError):
+                return None
+
+    def _AtenderFotoWeb(self, Nodo, Sistema, Mensaje, Salida, MaxTokens,
+                        Fragmento):
+        """Si la IA web pide foto, captura la pantalla y continúa una vez."""
+        Datos = self._JsonWeb(Salida)
+        if not isinstance(Datos, dict):
+            return Salida
+        Texto = Datos.get("texto")
+        if not Datos.get("foto"):
+            return str(Texto).strip() if Texto else Salida
+        try:
+            Captura = control.CapturarPantalla(Completa=True)
+            Url = "data:image/png;base64," + Captura["b64"]
+        except Exception as E:
+            logging.exception("No se pudo capturar la pantalla para la web")
+            self.Cambios.append(f"[AVISO] No se pudo enviar la foto: {E}")
+            return str(Texto).strip() if Texto else Salida
+        PAncho = int(Captura.get("pantalla_ancho") or Captura.get("ancho") or 0)
+        PAlto = int(Captura.get("pantalla_alto") or Captura.get("alto") or 0)
+        IAncho = int(Captura.get("ancho") or 0)
+        IAlto = int(Captura.get("alto") or 0)
+        Coordenadas = (
+            f"[FOTO DE PANTALLA ADJUNTA]\n"
+            f"Resolución real de la pantalla: {PAncho}x{PAlto} px.\n"
+            f"Tamaño de la imagen adjunta: {IAncho}x{IAlto} px.\n"
+            "Si la imagen está escalada, convierte: "
+            f"x_real = x_imagen * {PAncho}/{IAncho or PAncho}; "
+            f"y_real = y_imagen * {PAlto}/{IAlto or PAlto}.\n"
+            "Para mover el ratón o hacer clic, da coordenadas en píxeles "
+            f"reales (0..{max(0, PAncho - 1)}, 0..{max(0, PAlto - 1)}) o "
+            "normalizadas (0.0-1.0), e indica cuál de las dos usas. "
+            "No inventes coordenadas.\n"
+            "Continúa con la tarea original usando lo que se ve en la foto. "
+            "No pidas otra foto en esta misma respuesta.\n\n"
+            "[SOLICITUD ORIGINAL]\n" + (Mensaje or ""))
+        Instruccion = Coordenadas
+        Contenido = [
+            {"type": "text", "text": Instruccion},
+            {"type": "image_url", "image_url": {"url": Url}},
+        ]
+        try:
+            Segunda = Nodo.Completar(
+                [{"role": "user", "content": Contenido}],
+                MaxTokens=MaxTokens, SistemaExtra=Sistema,
+                IgnorarPrompts=True, AlFragmento=Fragmento)
+        except Exception as E:
+            logging.exception("No se pudo continuar tras enviar la foto")
+            self.Cambios.append(f"[AVISO] La web no aceptó la foto: {E}")
+            return str(Texto).strip() if Texto else Salida
+        Datos2 = self._JsonWeb(Segunda)
+        if isinstance(Datos2, dict) and Datos2.get("texto"):
+            return str(Datos2["texto"]).strip()
+        return Segunda or (str(Texto).strip() if Texto else Salida)
+
     def _ProcesarMarcadoresWeb(self, Texto):
         """Ejecuta (-Venus)comando(Venus-) según permisos de terminal."""
         if not Texto or "(-Venus)" not in Texto:
@@ -742,6 +822,9 @@ class Orquestador:
             return ""
         if Rol == "P":
             Salida = self._ProcesarMarcadoresWeb(Salida)
+        if self._VenusWeb and Rol == "P":
+            Salida = self._AtenderFotoWeb(
+                Nodo, Sistema, Mensaje, Salida, MaxTokens, Fragmento)
         Milisegundos = (time.perf_counter() - Inicio) * 1000
         self.Traza.append({
             "rol": Rol, "paso": Paso,

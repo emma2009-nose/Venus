@@ -18,6 +18,11 @@ import time
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent
+
+#: DeepSeek mete el razonamiento dentro de .ds-markdown. Al leer la respuesta
+#: hay que quitar ese bloque o el agente recibe el "Thought" en vez del JSON.
+EXCLUIR_TEXTO = (".ds-think-content, [class*=\"think-content\"], "
+                 "[class*=\"reasoning-content\"]")
 sys.path.insert(0, str(RAIZ))
 
 from ia.codigo.web.motor_web import (
@@ -27,6 +32,23 @@ from ia.codigo.web import navegadores, navegador_real
 from ia.codigo import vision
 from ia.codigo.web import captura
 from ia.codigo.web import chats as ChatsWeb
+
+
+def TextoDe(Nodo, Excluir=""):
+    """Texto de un nodo sin los bloques de razonamiento de DeepSeek."""
+    try:
+        if Excluir:
+            Texto = Nodo.evaluate(
+                "(el, sel) => { const copia = el.cloneNode(true); "
+                "copia.querySelectorAll(sel).forEach(n => n.remove()); "
+                "return copia.innerText || ''; }", Excluir)
+            return (Texto or "").strip()
+        return (Nodo.inner_text() or "").strip()
+    except Exception:
+        try:
+            return (Nodo.inner_text() or "").strip()
+        except Exception:
+            return ""
 
 
 def main():
@@ -214,11 +236,12 @@ def main():
 
             # El historial del chat puede pintarse tarde: se espera un poco
             # y se guarda el último texto como referencia.
+            Excluir = (A.get("excluir_texto") or EXCLUIR_TEXTO)
             Pagina.wait_for_timeout(1200)
             try:
                 NodosAntes = Pagina.locator(A["respuesta"])
                 Antes = NodosAntes.count()
-                AntesTexto = ((NodosAntes.last.inner_text() or "").strip()
+                AntesTexto = (TextoDe(NodosAntes.last, Excluir)
                               if Antes else "")
             except Exception:
                 Antes, AntesTexto = 0, ""
@@ -323,7 +346,7 @@ def main():
                             "Cancelado por el usuario (kill switch de visión).")
                     Nodos = Pagina.locator(A["respuesta"])
                     Cuenta = Nodos.count()
-                    Actual = ((Nodos.last.inner_text() or "").strip()
+                    Actual = (TextoDe(Nodos.last, Excluir)
                               if Cuenta else "")
                     # No basta con que aumente el número de nodos: algunos
                     # sitios reutilizan el nodo o cargan historial tarde.

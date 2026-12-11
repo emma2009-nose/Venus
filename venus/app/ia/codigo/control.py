@@ -11,6 +11,7 @@ import shutil
 import signal
 import threading
 import io
+import logging
 import os
 import re
 import struct
@@ -553,7 +554,7 @@ class ServicioCaptura:
             start_new_session=True,
         )
         self.Lock = threading.Lock()
-        Linea = self._Leer(180)
+        Linea = self._Leer(15)
         if not Linea.startswith("NODE "):
             self.Cerrar()
             raise RuntimeError(f"ScreenCast no arrancó: {Linea[:300]}")
@@ -644,19 +645,32 @@ def CerrarServicio():
     _CerrarServicio()
 
 
-def AutorizarCaptura(Padre=None):
-    """Pide el permiso de pantalla haciendo una captura descartable.
+def AutorizarCaptura(Padre=None, Espera=10):
+    """Pide el permiso de pantalla con límite de tiempo.
 
-    El modo Venus la llama en el primer Enviar para que el aviso del sistema
-    (GNOME pide compartir la pantalla; macOS lo pide al capturar) aparezca
-    pegado a esa acción y no interrumpa al agente a mitad de la tarea. Lanza
-    RuntimeError si el usuario cancela o el sistema no responde.
+    El portal/ScreenCast puede no responder. En ese caso devuelve ``False``
+    para que el agente siga por terminal en vez de dejar la app colgada.
     """
-    CapturarPantalla(Padre)
-    return True
+    Resultado = [False]
+
+    def Trabajo():
+        try:
+            CapturarPantalla(Padre)
+            Resultado[0] = True
+        except Exception:
+            logging.exception("No se autorizó la captura de pantalla")
+
+    Hilo = threading.Thread(target=Trabajo, daemon=True,
+                            name="venus-permiso-pantalla")
+    Hilo.start()
+    Hilo.join(max(1, float(Espera)))
+    if Hilo.is_alive():
+        logging.warning("La captura de pantalla no respondió en %ss", Espera)
+        return False
+    return Resultado[0]
 
 
-def CapturarPantalla(Padre=None):
+def CapturarPantalla(Padre=None, Completa=False):
     Imagen, ImageGrab = _Pil()
     Ruta = Path(tempfile.gettempdir()) / f"venus_captura_{os.getpid()}.png"
     try:
@@ -678,7 +692,8 @@ def CapturarPantalla(Padre=None):
     with Imagen.open(Ruta) as Foto:
         Ancho, Alto = Foto.size
         Copia = Foto.convert("RGB")
-        Copia.thumbnail((1400, 900))
+        if not Completa:
+            Copia.thumbnail((1400, 900))
         Buffer = io.BytesIO()
         Copia.save(Buffer, format="PNG")
         return {
@@ -1406,6 +1421,13 @@ def EsComandoDanino(Comando):
                 or _RIESGO.search(Comando or ""))
 
 
+def EsComandoDestructivo(Comando):
+    """Riesgo grave: no incluye operaciones normales como mv o cp."""
+    Comando = (Comando or "").strip()
+    return bool(_PELIGROSOS.search(Comando or "")
+                or _DANINOS.search(Comando or ""))
+
+
 def EjecutarTerminal(Comando, Autorizado=False):
     """Ejecuta un comando. Autorizado=True: el usuario ya aprobó, en un
     diálogo, este comando dañino (Normal y Profesor); sin eso se bloquea."""
@@ -1467,6 +1489,8 @@ _UltimaPos = None
 
 def EjecutarAccion(Accion, Captura, Autorizado=False):
     Tipo = str(Accion.get("tipo", "")).lower()
+    if not isinstance(Captura, dict):
+        Captura = {}
     Ancho = Captura.get("pantalla_ancho") or Captura.get("ancho") or 1
     Alto = Captura.get("pantalla_alto") or Captura.get("alto") or 1
     EscalaX = Ancho / max(1, Captura.get("ancho") or Ancho)

@@ -44,3 +44,9 @@ def test_ejecutar_accion_terminal_incluye_salida():
     Salida = control.EjecutarAccion(
         {"tipo": "terminal", "comando": "echo accion"}, {})
     assert Salida == "TERMINAL:\naccion"
+
+
+def test_ejecutar_accion_terminal_sin_captura():
+    Salida = control.EjecutarAccion(
+        {"tipo": "terminal", "comando": "echo sin-foto"}, None)
+    assert Salida == "TERMINAL:\nsin-foto"

@@ -1,0 +1,364 @@
+"""Separación web (solo P) vs API/local (P + C/R1/R2)."""
+from types import SimpleNamespace
+
+import pytest
+
+import ia.codigo.agente_venus as AV
+import venus.ui.chat as Chat
+
+
+@pytest.fixture(autouse=True)
+def _LimpiarVision():
+    AV._VISION_RECHAZADA.clear()
+    yield
+    AV._VISION_RECHAZADA.clear()
+
+
+class NodoFalso:
+    EsWeb = False
+    Prompts = []
+    Motor = None
+    Proveedor = None
+
+    def __init__(self, P=None, EsWeb=False, Motor=None):
+        self.EsWeb = EsWeb
+        self.Motor = Motor
+        self.Respuesta = '{"accion":"responder","texto":"ok"}'
+        self.Mensajes = []
+
+    def Completar(self, Mensajes, **K):
+        self.Mensajes.extend(Mensajes)
+        return self.Respuesta
+
+
+def _Proveedor(Rol, Tipo, Id):
+    return SimpleNamespace(
+        Rol=Rol, Tipo=Tipo, Id=Id, Lista=lambda: True,
+        SitioWeb="https://chat.deepseek.com" if Tipo == "web" else "",
+        BaseUrl="", Nivel="apiGratis")
+
+
+def _Instalar(monkeypatch, P, Otros=()):
+    monkeypatch.setattr(AV, "CargarTodas", lambda **K: [P, *Otros])
+    monkeypatch.setattr(AV, "NodoIA", lambda Proveedor: NodoFalso(
+        Proveedor, EsWeb=getattr(Proveedor, "Tipo", "") == "web",
+        Motor=SimpleNamespace(A={"subir": ""})))
+    monkeypatch.setattr(AV.control, "CapturarPantalla", lambda *A, **K: {
+        "b64": "QUJD", "ancho": 100, "alto": 100,
+        "pantalla_ancho": 1920, "pantalla_alto": 1080})
+
+
+def test_web_no_carga_asesores_y_conserva_terminal(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "web", 1),
+              [_Proveedor("C", "api", 2)])
+    Agente = AV.AgenteVenus(Terminal=True)
+    assert Agente.EsWeb is True
+    assert Agente.NodosAyuda == {}
+    assert Agente.Terminal is True
+    assert Agente._Bucle("mueve app.zip") == "ok"
+    assert Agente.Terminal is True
+
+
+def test_api_local_carga_asesores(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "api", 1),
+              [_Proveedor("C", "api", 2), _Proveedor("R1", "local", 3)])
+    Agente = AV.AgenteVenus(Terminal=True)
+    assert Agente.EsWeb is False
+    assert set(Agente.NodosAyuda) == {"C", "R1"}
+
+
+def test_vision_web_depende_del_adaptador(monkeypatch):
+    monkeypatch.setattr(Chat, "CargarTodas",
+                        lambda: [_Proveedor("P", "web", 1)])
+    monkeypatch.setattr(
+        "ia.codigo.web.motor_web.CargarAdaptador", lambda Url: {})
+    assert Chat.VentanaMemoriza._VisionDisponible() is False
+    monkeypatch.setattr(
+        "ia.codigo.web.motor_web.CargarAdaptador",
+        lambda Url: {"subir": "input[type=file]"})
+    assert Chat.VentanaMemoriza._VisionDisponible() is True
+
+
+def test_vision_api_local_siempre_disponible(monkeypatch):
+    monkeypatch.setattr(Chat, "CargarTodas",
+                        lambda: [_Proveedor("P", "api", 1)])
+    assert Chat.VentanaMemoriza._VisionDisponible() is True
+
+
+def test_web_sin_imagen_no_captura_y_conserva_terminal(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "web", 1))
+    monkeypatch.setattr(AV.control, "CapturarPantalla",
+                        lambda *A, **K: (_ for _ in ()).throw(
+                            AssertionError("no debe capturar")))
+    Agente = AV.AgenteVenus(Terminal=True)
+    assert Agente.AdmiteImagenes is False
+    assert Agente._Bucle("lista archivos") == "ok"
+    assert Agente.Terminal is True
+
+
+def test_web_con_imagen_incluye_contrato_de_vision(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "web", 1))
+    Nodos = []
+    def NodoConImagen(Proveedor):
+        N = NodoFalso(Proveedor, EsWeb=True,
+                      Motor=SimpleNamespace(A={"subir": "input[type=file]"}))
+        Nodos.append(N)
+        return N
+    monkeypatch.setattr(AV, "NodoIA", NodoConImagen)
+    Agente = AV.AgenteVenus(Terminal=True)
+    assert Agente.AdmiteImagenes is True
+    assert Agente._Bucle("mueve app.zip") == "ok"
+    Texto = Nodos[0].Mensajes[0]["content"][0]["text"]
+    assert "actuar" in Texto
+    assert "terminal" in Texto
+    assert "píxeles reales" in Texto
+
+
+def test_json_robusto_con_razonamiento():
+    Texto = ('Thought: el usuario quiere mover un archivo.\n'
+             '```json\n{"accion":"terminal","comando":"mv a b"}\n```')
+    Datos = AV.AgenteVenus._Json(Texto)
+    assert Datos["accion"] == "terminal"
+    assert Datos["comando"] == "mv a b"
+
+
+def test_json_con_salto_de_linea_crudo():
+    Texto = '{"accion":"terminal","comando":"mv a\nb"}'
+    Datos = AV.AgenteVenus._Json(Texto)
+    assert Datos["accion"] == "terminal"
+
+
+def test_prompt_incluye_orden_terminal_primero(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "api", 1))
+    Nodos = []
+    def NodoCaptura(Proveedor):
+        N = NodoFalso(Proveedor, EsWeb=False)
+        Nodos.append(N)
+        return N
+    monkeypatch.setattr(AV, "NodoIA", NodoCaptura)
+    Agente = AV.AgenteVenus(Terminal=True, Vision=True)
+    assert Agente._Bucle("mueve app.zip") == "ok"
+    Texto = Nodos[0].Mensajes[0]["content"][0]["text"]
+    assert "TERMINAL PRIMERO" in Texto
+
+
+def test_fallback_si_falla_la_vision(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "api", 1))
+    Nodos = []
+    class NodoQueFalla(NodoFalso):
+        def __init__(self, P):
+            super().__init__(P, EsWeb=False)
+            self.Veces = 0
+        def Completar(self, Mensajes, **K):
+            self.Veces += 1
+            self.Mensajes.extend(Mensajes)
+            if self.Veces == 1:
+                raise AV.ErrorIA("la API no acepta imágenes")
+            return '{"accion":"responder","texto":"ok"}'
+    def Nodo(P):
+        N = NodoQueFalla(P)
+        Nodos.append(N)
+        return N
+    monkeypatch.setattr(AV, "NodoIA", Nodo)
+    Agente = AV.AgenteVenus(Terminal=True, Vision=True)
+    assert Agente._Bucle("mueve app.zip") == "ok"
+    assert Agente.Vision is False
+    assert Agente.AdmiteImagenes is False
+    assert Nodos[0].Veces == 2
+
+
+def test_autorizar_captura_con_timeout(monkeypatch):
+    import time
+    from ia.codigo import control
+    monkeypatch.setattr(control, "CapturarPantalla",
+                        lambda *A, **K: time.sleep(2))
+    Inicio = time.perf_counter()
+    assert control.AutorizarCaptura(Espera=0.2) is False
+    assert time.perf_counter() - Inicio < 1.5
+
+
+def test_api_sin_vision_no_captura(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "api", 1))
+    monkeypatch.setattr(AV.control, "CapturarPantalla",
+                        lambda *A, **K: (_ for _ in ()).throw(
+                            AssertionError("no debe capturar")))
+    Agente = AV.AgenteVenus(Terminal=True, Vision=False)
+    assert Agente._Bucle("lista archivos") == "ok"
+    assert Agente.Vision is False
+
+
+def _AgenteLazy(monkeypatch, Respuestas, Autoriza):
+    _Instalar(monkeypatch, _Proveedor("P", "api", 1))
+    Nodos = []
+    class NodoSecuencia(NodoFalso):
+        def __init__(self, P):
+            super().__init__(P, EsWeb=False)
+            self.Secuencia = list(Respuestas)
+        def Completar(self, Mensajes, **K):
+            self.Mensajes.extend(Mensajes)
+            return self.Secuencia.pop(0) if self.Secuencia else '{"accion":"responder","texto":"fin"}'
+    def Nodo(P):
+        N = NodoSecuencia(P)
+        Nodos.append(N)
+        return N
+    monkeypatch.setattr(AV, "NodoIA", Nodo)
+    Llamadas = {"Autorizar": 0, "Capturar": 0}
+    def Autorizar(*A, **K):
+        Llamadas["Autorizar"] += 1
+        return Autoriza
+    def Capturar(*A, **K):
+        Llamadas["Capturar"] += 1
+        return {"b64": "QUJD", "ancho": 100, "alto": 100,
+                "pantalla_ancho": 1920, "pantalla_alto": 1080}
+    monkeypatch.setattr(AV.control, "AutorizarCaptura", Autorizar)
+    monkeypatch.setattr(AV.control, "CapturarPantalla", Capturar)
+    return AV.AgenteVenus(Terminal=True), Nodos, Llamadas
+
+
+def test_permiso_perezoso_solo_cuando_la_ia_lo_pide(monkeypatch):
+    Agente, Nodos, Llamadas = _AgenteLazy(
+        monkeypatch,
+        ['{"accion":"pedir_vision"}',
+         '{"accion":"responder","texto":"ok"}'],
+        True)
+    assert Agente.Vision is False
+    assert Agente._Bucle("abre Ajustes") == "ok"
+    assert Llamadas == {"Autorizar": 1, "Capturar": 1}
+    assert Agente.Vision is True
+    Segunda = Nodos[0].Mensajes[-1]["content"]
+    assert isinstance(Segunda, list)
+    assert any(P.get("type") == "image_url" for P in Segunda)
+
+
+def test_si_rechaza_pantalla_sigue_sin_pedir(monkeypatch):
+    Agente, Nodos, Llamadas = _AgenteLazy(
+        monkeypatch,
+        ['{"accion":"pedir_vision"}',
+         '{"accion":"responder","texto":"termine por terminal"}'],
+        False)
+    assert Agente._Bucle("lista archivos") == "termine por terminal"
+    assert Llamadas["Autorizar"] == 1
+    assert Llamadas["Capturar"] == 0
+    assert Agente.Vision is False
+    assert Agente.VisionCapaz is False
+
+
+def test_accion_terminal_directa_se_ejecuta(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "api", 1))
+    Nodos = []
+    class NodoTerminal(NodoFalso):
+        def __init__(self, P):
+            super().__init__(P, EsWeb=False)
+            self.Secuencia = [
+                '{"accion":"terminal","comando":"ls -la"}',
+                '{"accion":"responder","texto":"ok"}',
+            ]
+        def Completar(self, Mensajes, **K):
+            self.Mensajes.extend(Mensajes)
+            return self.Secuencia.pop(0)
+    def Nodo(P):
+        N = NodoTerminal(P)
+        Nodos.append(N)
+        return N
+    monkeypatch.setattr(AV, "NodoIA", Nodo)
+    Ejecutados = []
+    def Ejecutar(Elemento, Captura, Autorizado=False):
+        Ejecutados.append((Elemento, Autorizado))
+        return "contenido"
+    monkeypatch.setattr(AV.control, "EjecutarAccion", Ejecutar)
+    Agente = AV.AgenteVenus(Terminal=True)
+    assert Agente._Bucle("lista archivos") == "ok"
+    assert Ejecutados
+    assert Ejecutados[0][0]["tipo"] == "terminal"
+    assert Ejecutados[0][0]["comando"] == "ls -la"
+    TextoSegundo = Nodos[0].Mensajes[-1]["content"][0]["text"]
+    assert "ACCIÓN terminal" in TextoSegundo
+    assert "contenido" in TextoSegundo
+
+
+def test_rechazo_vision_persiste_entre_agentes(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "api", 1))
+    monkeypatch.setattr(AV.control, "AutorizarCaptura",
+                        lambda *A, **K: False)
+    Llamadas = []
+    def Nodo(P):
+        N = NodoFalso(P, EsWeb=False)
+        N.Secuencia = ['{"accion":"pedir_vision"}',
+                       '{"accion":"responder","texto":"ok"}']
+        def Completar(Mensajes, **K):
+            Llamadas.append(Mensajes)
+            return N.Secuencia.pop(0)
+        N.Completar = Completar
+        return N
+    monkeypatch.setattr(AV, "NodoIA", Nodo)
+    Primero = AV.AgenteVenus(Terminal=True)
+    assert Primero._Bucle("abre Ajustes") == "ok"
+    assert Primero.VisionCapaz is False
+    Segundo = AV.AgenteVenus(Terminal=True)
+    assert Segundo.VisionCapaz is False
+    assert Segundo._PedirVision() is False
+
+
+def test_corta_bucle_de_comando_repetido(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "api", 1))
+    class NodoRepite(NodoFalso):
+        def __init__(self, P):
+            super().__init__(P, EsWeb=False)
+        def Completar(self, Mensajes, **K):
+            self.Mensajes.extend(Mensajes)
+            return '{"accion":"terminal","comando":"ls -la"}'
+    monkeypatch.setattr(AV, "NodoIA", lambda P: NodoRepite(P))
+    monkeypatch.setattr(AV.control, "EjecutarAccion",
+                        lambda *A, **K: "contenido")
+    Agente = AV.AgenteVenus(Terminal=True)
+    Salida = Agente._Bucle("lista archivos")
+    assert "detuvo el bucle" in Salida
+
+
+def _AgenteConComando(monkeypatch, Acceso):
+    _Instalar(monkeypatch, _Proveedor("P", "api", 1))
+    class NodoComando(NodoFalso):
+        def __init__(self, P):
+            super().__init__(P, EsWeb=False)
+            self.Secuencia = [
+                '{"accion":"terminal","comando":"mv /tmp/a /tmp/b"}',
+                '{"accion":"responder","texto":"ok"}',
+            ]
+        def Completar(self, Mensajes, **K):
+            self.Mensajes.extend(Mensajes)
+            return self.Secuencia.pop(0)
+    monkeypatch.setattr(AV, "NodoIA", lambda P: NodoComando(P))
+    Ejecutados = []
+    monkeypatch.setattr(AV.control, "EjecutarAccion",
+                        lambda E, C, Autorizado=False: (
+                            Ejecutados.append((E, Autorizado)) or "hecho"))
+    Agente = AV.AgenteVenus(Terminal=True, Acceso=Acceso)
+    return Agente, Ejecutados
+
+
+def test_acceso_completo_ejecuta_sin_confirmar(monkeypatch):
+    Agente, Ejecutados = _AgenteConComando(monkeypatch, "completo")
+    assert Agente._Bucle("mueve archivo") == "ok"
+    assert Ejecutados
+    assert Ejecutados[0][0]["comando"] == "mv /tmp/a /tmp/b"
+
+
+def test_solo_lectura_bloquea_escritura(monkeypatch):
+    Agente, Ejecutados = _AgenteConComando(monkeypatch, "lectura")
+    assert Agente._Bucle("mueve archivo") == "ok"
+    assert Ejecutados == []
+
+
+def test_escomandodestructivo_no_marca_mv():
+    from ia.codigo import control
+    assert control.EsComandoDestructivo("mv /tmp/a /tmp/b") is False
+    assert control.EsComandoDestructivo("rm -rf /tmp/a") is True
+
+
+def test_prompt_web_no_incluye_rol_completo(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "web", 1))
+    Agente = AV.AgenteVenus()
+    assert Agente.EsWeb is True
+    assert "REGLAS DE P" not in Agente.InstruccionesPrompt
+    assert "VENUS — ROL PRINCIPAL" not in Agente.InstruccionesPrompt
+    assert "modo web" in Agente.InstruccionesPrompt.lower()
