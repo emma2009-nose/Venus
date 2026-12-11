@@ -326,6 +326,7 @@ class VentanaMemoriza:
         self.CampoEntrada.bind("<Return>", self._EnviarConEnter)
         self.CampoEntrada.bind("<Shift-Return>", self._SaltoDeLinea)
         self.CampoEntrada.bind("<KeyRelease>", self._AjustarAlturaEntrada)
+        self.CampoEntrada.bind("<KeyPress>", self._OcultarPlaceholderTecla, add="+")
         self.CampoEntrada.bind("<FocusIn>", self._QuitarPlaceholder)
         self.CampoEntrada.bind("<FocusOut>", self._AlSalirEntrada)
         self._PrepararMenuEntrada()
@@ -1362,19 +1363,46 @@ class VentanaMemoriza:
         except tk.TclError:
             return
         self.CampoEntrada.delete("1.0", tk.END)
-        self.CampoEntrada.insert("1.0", self._TextoModo())
-        self.CampoEntrada.config(fg=Apagado)
+        self.CampoEntrada.config(fg=self._ColorEntrada)
         self.CampoEntrada.configure(height=1)
+        if getattr(self, "Compositor", None) is not None:
+            self.Compositor.MostrarPlaceholder(self._TextoModo())
         self._PlaceholderActivo = True
 
     def _QuitarPlaceholder(self, Evento=None):
         if self._PlaceholderActivo:
-            self.CampoEntrada.delete("1.0", tk.END)
             self.CampoEntrada.config(fg=self._ColorEntrada)
+            if getattr(self, "Compositor", None) is not None:
+                self.Compositor.OcultarPlaceholder()
             self._PlaceholderActivo = False
 
     def _AlSalirEntrada(self, Evento=None):
         if not self.CampoEntrada.get("1.0", "end-1c").strip():
+            self._MostrarPlaceholder()
+        else:
+            self._PlaceholderActivo = False
+            if getattr(self, "Compositor", None) is not None:
+                self.Compositor.OcultarPlaceholder()
+
+    def _OcultarPlaceholderTecla(self, Evento=None):
+        if self._PlaceholderActivo:
+            self._PlaceholderActivo = False
+            if getattr(self, "Compositor", None) is not None:
+                self.Compositor.OcultarPlaceholder()
+
+    def _SincronizarPlaceholder(self):
+        if self.CampoEntrada is None:
+            return
+        try:
+            Texto = self.CampoEntrada.get("1.0", "end-1c").strip()
+        except tk.TclError:
+            return
+        if Texto:
+            if self._PlaceholderActivo:
+                self._PlaceholderActivo = False
+                if getattr(self, "Compositor", None) is not None:
+                    self.Compositor.OcultarPlaceholder()
+        elif not self._PlaceholderActivo:
             self._MostrarPlaceholder()
 
 
@@ -1458,6 +1486,7 @@ class VentanaMemoriza:
             self.CampoEntrada.configure(height=Lineas)
         if getattr(self, "Compositor", None) is not None:
             self.Compositor.ajustar_alto(Lineas)
+        self._SincronizarPlaceholder()
 
     def _LimpiarChat(self):
         if self.Transcripcion is not None:

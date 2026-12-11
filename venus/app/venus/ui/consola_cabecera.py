@@ -367,6 +367,14 @@ class CompositorConsola(tk.Canvas):
         )
         self._Ventana = self.create_window(20, 16, window=self.Campo,
                                             anchor="nw", width=600, height=54)
+        # Placeholder real: etiqueta encima del Text, no texto editable.
+        self.Placeholder = tk.Label(
+            self, text="", anchor="nw", bd=0, padx=4, pady=0,
+            bg=self.paleta["superficie"], fg=self.paleta["medio"],
+            font=tokens.Fuente("cuerpo"),
+        )
+        self.Placeholder.bind(
+            "<Button-1>", lambda E: (self.Campo.focus_set(), "break")[1])
         for Secuencia, Evento in (("<Control-z>", "<<Undo>>"),
                                   ("<Control-Z>", "<<Undo>>"),
                                   ("<Control-y>", "<<Redo>>"),
@@ -420,6 +428,22 @@ class CompositorConsola(tk.Canvas):
             self.tag_bind(f"comp:nivel:{Nivel}", "<Leave>",
                           lambda E: self.configure(cursor=""))
         self.redibujar()
+
+    def MostrarPlaceholder(self, Texto):
+        try:
+            self.Placeholder.configure(
+                text=Texto or "", bg=self.paleta["superficie"],
+                fg=self.paleta["medio"])
+            self.Placeholder.place(x=24, y=20)
+            self.Placeholder.lift()
+        except tk.TclError:
+            pass
+
+    def OcultarPlaceholder(self):
+        try:
+            self.Placeholder.place_forget()
+        except tk.TclError:
+            pass
 
     def ajustar_alto(self, Lineas):
         """Crece con el texto hasta 6 líneas; luego el campo hace scroll."""
