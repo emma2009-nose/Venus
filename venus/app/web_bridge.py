@@ -118,7 +118,9 @@ def main():
             if Navegador is not None:
                 Contexto = navegador_real.Abrir(
                     Pw, Navegador, Args.refrescar_perfil)
-                Pagina = Contexto.new_page()
+                Pagina = navegador_real.PaginaParaChat(Contexto, UrlDestino)
+                if Pagina is None:
+                    Pagina = Contexto.new_page()
             else:
                 Contexto = Pw.chromium.launch_persistent_context(
                     str(Directorio), headless=Args.headless,
@@ -139,6 +141,12 @@ def main():
             return 0
         try:
             Pagina.goto(UrlDestino, wait_until="domcontentloaded")
+            try:
+                # El navegador real restaura muchas pestañas: la del chat se
+                # trae al frente para que el usuario vea dónde trabaja Venus.
+                Pagina.bring_to_front()
+            except Exception:
+                pass
             try:
                 vision.Comprobar()
             except vision.Detenido as E:
@@ -371,10 +379,9 @@ def main():
             if ConservarPagina:
                 pass  # el usuario tiene que resolver el reto: no se cierra
             elif Navegador is not None:
-                try:
-                    Pagina.close()
-                except Exception:
-                    pass
+                # Navegador real: la pestaña del chat se queda visible para
+                # que el usuario la vea. El próximo envío la reutiliza.
+                pass
             else:
                 try:
                     Contexto.close()

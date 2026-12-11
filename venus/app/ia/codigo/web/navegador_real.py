@@ -245,3 +245,33 @@ def Abrir(Pw, Navegador, Refrescar=False):
                              "pid": Proceso.pid})
     return _Contexto(Pw.chromium.connect_over_cdp(
         f"http://127.0.0.1:{Puerto}"))
+
+
+def _UrlNormalizada(Url):
+    return str(Url or "").split("#")[0].rstrip("/")
+
+
+def PaginaParaChat(Contexto, Url):
+    """Pestaña del navegador real que ya apunta al chat pedido, o None.
+
+    Con el perfil espejo se restauran pestañas de la sesión anterior. Si una
+    ya es este chat se reutiliza y se trae al frente, en vez de abrir otra
+    pestaña que quedaría en segundo plano.
+    """
+    Objetivo = _UrlNormalizada(Url)
+    if not Objetivo:
+        return None
+    try:
+        Paginas = list(getattr(Contexto, "pages", []) or [])
+    except Exception:
+        return None
+    for Pagina in Paginas:
+        try:
+            if Pagina.is_closed():
+                continue
+            Actual = _UrlNormalizada(Pagina.url)
+        except Exception:
+            continue
+        if Actual and Actual == Objetivo:
+            return Pagina
+    return None

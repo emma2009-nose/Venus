@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import time
 
@@ -39,6 +40,57 @@ Responde SOLO JSON, sin texto extra:
 {"accion":"responder","texto":"respuesta final"}
 {"accion":"terminal","comando":"comando de shell"}
 """
+
+#: Instrucción extra cuando P es una IA web. El chat de la web no respeta los
+#: mensajes de sistema y contesta en prosa: el contrato se repite al final.
+CONTRATO_WEB = (
+    "\n\n[MODO WEB — RESPONDE SOLO JSON]\n"
+    "El chat de la web no admite mensajes de sistema: obedece esta regla al "
+    "pie de la letra. Devuelve ÚNICAMENTE un objeto JSON, sin markdown, sin "
+    "explicaciones y sin texto antes ni después:\n"
+    '{"accion":"terminal","comando":"comando de shell"}\n'
+    '{"accion":"responder","texto":"respuesta final"}\n'
+    "Si la respuesta no es JSON válido, Venus no puede ejecutarla."
+)
+
+_MARCADOR = re.compile(r"\(-Venus\)(.*?)\(Venus-\)", re.DOTALL)
+_BLOQUE = re.compile("\x60{3}[ \t]*[A-Za-z0-9_+-]*[ \t]*\n(.*?)\x60{3}",
+                     re.DOTALL)
+_LINEA = re.compile(r"^[ \t]*(?:\$|>|comando[ \t]*:)[ \t]*(.+)$",
+                    re.IGNORECASE | re.MULTILINE)
+_COMANDO_JSON = re.compile(r'"comando"\s*:\s*"((?:[^"\\]|\\.)*)"')
+
+
+def _DecodificarCadena(Texto):
+    try:
+        return json.loads('"' + Texto + '"')
+    except ValueError:
+        return Texto
+
+
+def ComandoDeTexto(Texto):
+    """Comando que quería ejecutar una respuesta en prosa (IA web).
+
+    El chat web no siempre obedece el contrato JSON: contesta en prosa y deja
+    el comando dentro. Se aceptan el marcador de Venus, un bloque de código,
+    una línea tipo «$ comando» o el trozo JSON «"comando": "..."».
+    """
+    Texto = (Texto or "").strip()
+    if not Texto:
+        return ""
+    Coincidencia = _MARCADOR.search(Texto)
+    if Coincidencia:
+        return Coincidencia.group(1).strip()
+    Coincidencia = _COMANDO_JSON.search(Texto)
+    if Coincidencia:
+        return _DecodificarCadena(Coincidencia.group(1)).strip()
+    Coincidencia = _BLOQUE.search(Texto)
+    if Coincidencia:
+        return Coincidencia.group(1).strip()
+    Coincidencia = _LINEA.search(Texto)
+    if Coincidencia:
+        return Coincidencia.group(1).strip()
+    return ""
 
 
 _AFIRMA = re.compile(
@@ -102,6 +154,7 @@ class AgenteTerminal:
         self._Nudges = 0
         self.Comandos = 0
         self.Registro = []
+        self._Correcciones = 0
         self.IgnorarPropio = False
         if self.Nodo is not None and self.Nodo.Prompts:
             self.IgnorarPropio = biblioteca.EsPromptBiblioteca(
@@ -154,6 +207,22 @@ class AgenteTerminal:
                     return Datos
         return None
 
+    def _AccionDeRespaldo(self, Salida):
+        """Acción deducida de una respuesta en prosa (típico de IA web).
+
+        Solo se aplica a P web: el chat de la web contesta en prosa y deja el
+        comando dentro del texto. Se registra el texto crudo para diagnosticar.
+        """
+        if not getattr(self.Nodo, "EsWeb", False):
+            return None
+        logging.warning("AgenteTerminal web: respuesta sin JSON: %s",
+                        (Salida or "")[:600])
+        Comando = ComandoDeTexto(Salida)
+        if Comando:
+            self._Avisar("Venus · usando el comando que respondió la web…")
+            return {"accion": "terminal", "comando": Comando}
+        return None
+
     def Ejecutar(self, Objetivo, Contexto=""):
         if self.Nodo is None:
             return "Falta Venus (P) para usar la terminal."
@@ -161,6 +230,7 @@ class AgenteTerminal:
         Pasos = 0
         self._NudgeHecho = False
         self._Nudges = 0
+        self._Correcciones = 0
         self.Comandos = 0
         self.Registro = []
         while True:
@@ -197,6 +267,8 @@ class AgenteTerminal:
             Prefijo = ("" if self.InstruccionesChat else
                        (self.Instrucciones + self._LineaPermisos()
                         + Guia + ReglaIngles))
+            if getattr(self.Nodo, "EsWeb", False):
+                Prefijo = (Prefijo or "") + CONTRATO_WEB
             Ventana = limites.turnosHistorial(self.Nivel) * 2
             Piezas = [
                 ("OBJETIVO", Objetivo, 100),
@@ -223,8 +295,21 @@ class AgenteTerminal:
                     Salida, (time.perf_counter() - InicioLlamada) * 1000)
             except ErrorIA as Error:
                 return f"Venus no pudo responder: {Error}"
+            Salida = Salida if isinstance(Salida, str) else str(Salida or "")
             Datos = self._Json(Salida)
             if Datos is None:
+                Datos = self._AccionDeRespaldo(Salida)
+            if Datos is None:
+                if (getattr(self.Nodo, "EsWeb", False)
+                        and self._Correcciones < 2):
+                    # La IA web contestó en prosa: se le pide el JSON otra vez.
+                    self._Correcciones += 1
+                    Historial.append(
+                        "FORMATO: tu respuesta anterior no fue JSON válido. "
+                        "Responde SOLO con un objeto JSON de acción, por "
+                        'ejemplo {"accion":"terminal","comando":"ls -la"}. '
+                        "Nada de prosa ni markdown.")
+                    continue
                 return Salida.strip() or "Venus no devolvió una acción válida."
             Accion = str(Datos.get("accion", "")).lower()
             if Accion == "responder":
