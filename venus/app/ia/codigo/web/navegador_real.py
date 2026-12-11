@@ -22,7 +22,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-BASE = Path.home() / "venus-navegadores"
+BASE = Path.home() / ".venus" / "navegadores"
 
 #: Nombres que no aportan sesión y pesan mucho.
 _PATRONES = shutil.ignore_patterns(

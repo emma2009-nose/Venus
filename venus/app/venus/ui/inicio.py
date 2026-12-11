@@ -546,7 +546,8 @@ class Inicio(Lienzo):
                          Hover=False, Velocidad=0.05):
         X, Y = self._PuntoElipse(CX, CY, RX, RY, Angulo, T)
         self.create_oval(X - Radio, Y - Radio, X + Radio, Y + Radio,
-                         fill=Color, outline=Color, tags=(Tag,))
+                         fill=Color, outline=Color,
+                         tags=(Tag, f"{Tag}:punto"))
         if EtiquetaPequena:
             Etiqueta = Nombre[:14]
             if Y >= CY:
@@ -608,14 +609,14 @@ class Inicio(Lienzo):
 
     def _MostrarPlaneta(self, Tag, Nombre):
         self.delete(f"{Tag}:nombre")
-        Coords = self.coords(Tag)
+        Coords = self.coords(f"{Tag}:punto")
         if len(Coords) < 4:
             return
         CX = (Coords[0] + Coords[2]) / 2
         CY = (Coords[1] + Coords[3]) / 2
         self.create_text(CX, CY - 11, text=Nombre[:24], anchor="s",
                          fill=self.paleta["texto"], font=tokens.Fuente("dato"),
-                         tags=(f"{Tag}:nombre",))
+                         tags=(Tag, f"{Tag}:nombre"))
 
     def _IniciarAnimacionOrbita(self):
         self._DetenerAnimacionOrbita()

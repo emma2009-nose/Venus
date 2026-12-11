@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from venus import config
 from venus import rag
+from venus import text as texto_util
 
 from . import biblioteca, clasificador, documento_web, limites, metricas
 from . import terminal_guia
@@ -94,7 +95,8 @@ class Orquestador:
                  Ingles=False, PromptIngles=False, NivelIngles=1,
                  AlFragmento=None, Instrucciones=None, Sesion=None,
                  Instantaneo=False, Terminal=False, Autorizacion=True,
-                 Internet=True, Control=False, Acceso="escritura"):
+                 Internet=True, Control=False, Acceso="escritura",
+                 CompartirCuadernos=False):
         if Modo == "ingles":
             Modo = "profesor"
             Ingles = True
@@ -116,6 +118,10 @@ class Orquestador:
         self.Control = bool(Control)
         self.Acceso = (Acceso if Acceso in ("lectura", "escritura", "completo")
                        else "escritura")
+        # Memoria entre chats: solo si el botón «memoria» está activado (o el
+        # entorno lo fuerza con VENUS_COMPARTIR_CUADERNOS=1).
+        self.CompartirCuadernos = bool(CompartirCuadernos
+                                       or config.CompartirCuadernos)
         self.TextoActual = ""
         self.ModoEfectivo = self.Modo
         self.MotivoEfectivo = ""
@@ -191,7 +197,7 @@ class Orquestador:
         except Exception as E:
             logging.exception("Falló el flujo multiagente")
             Final = f"El flujo multiagente falló: {E}"
-        Final = (Final or "").strip()
+        Final = self._LimpiarRespuesta(Final)
         if not Final:
             Final = ("Las IAs no devolvieron texto. Revisa la configuración de "
                      "«APIs y modelos» y la conexión.")
@@ -536,7 +542,7 @@ class Orquestador:
             if Contenido and Contenido.strip():
                 Lista.append((Titulo, Contenido, _Prioridad(Titulo)))
 
-        if Alcance == "completo" and config.CompartirCuadernos:
+        if Alcance == "completo" and self.CompartirCuadernos:
             try:
                 Cuadernos = ContextoCuadernos(self._Nodos[Rol].Proveedor.Id)
             except Exception:
@@ -1064,11 +1070,17 @@ class Orquestador:
     @staticmethod
     def _LimpiarRespuesta(Texto):
         """Quita marcas internas que no debe ver el usuario."""
-        Texto = (Texto or "").strip()
+        Original = (Texto or "").strip()
+        Texto = texto_util.QuitarAccionesJSON(Original)
         Texto = re.sub(r"\s*\[SIN REVISI[ÓO]N\]\s*", "", Texto, flags=re.I)
         Texto = re.sub(r"^\s*-{3,}\s*\n\s*(?:P|Venus)\s*\n+", "", Texto,
                        flags=re.I)
-        return Texto.strip()
+        Resultado = Texto.strip()
+        if not Resultado and texto_util.TieneAccionJSON(Original):
+            return ("Venus intentó ejecutar una acción del agente que este "
+                    "modo no ejecuta. Prueba en modo Normal con la terminal "
+                    "activada o vuelve a pedirlo con más detalle.")
+        return Resultado
 
     def _ModoProfesor(self, Texto, Contexto):
         """Profesor: P -> R1/R2 (R2 opcional) -> C -> P."""

@@ -851,7 +851,7 @@ def EspacioTrabajo():
     """Carpeta dedicada de trabajo de la terminal."""
     Definida = os.environ.get("VENUS_ESPACIO_TRABAJO", "").strip()
     Base = (Path(os.path.expanduser(Definida)).resolve() if Definida
-            else (Path.home() / "Venus" / "trabajo"))
+            else (Path.home() / ".venus" / "trabajo"))
     try:
         Base.mkdir(parents=True, exist_ok=True)
     except OSError:

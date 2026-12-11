@@ -123,6 +123,7 @@ class VentanaMemoriza:
         self._ManualesAuto = {}
         self._IdConversacion = None
         self._InstruccionesChat = ""
+        self.CompartirMemoria = False
         self._Cola = ColaPeticiones()
         # --- Voz y menú contextual de los mensajes ---
         self.Voz = None
@@ -155,6 +156,7 @@ class VentanaMemoriza:
         self._Registro = []
         self._IdConversacion = None
         self._InstruccionesChat = ""
+        self.CompartirMemoria = False
         self.CampoEntrada = None
         self._PlaceholderActivo = False
         self._ManualesAuto = {}
@@ -238,7 +240,7 @@ class VentanaMemoriza:
             AlIngles=self.AlternarIngles, AlMenu=self._AbrirMenuCabecera,
             AlPerfil=self._AbrirPerfilCabecera, AlCerrar=self._CerrarChat,
             Permitidos=self._ModosPermitidos(), Nivel=self.NivelIngles,
-            AlIdioma=self.CambiarIdioma,
+            AlIdioma=self.CambiarIdioma, AlMemoria=self._AlternarMemoria,
         )
         self.CabeceraConsola.pack(side=tk.TOP, fill=tk.X)
         self.PipelineConsola = PipelineConsola(self.VentanaMemoriza)
@@ -437,7 +439,8 @@ class VentanaMemoriza:
             if Cabecera is not None and Cabecera.winfo_exists():
                 Cabecera.Actualizar(
                     self.Modo, self.ProfeIngles, EtiquetaPerfilActivo(),
-                    self._ModosPermitidos(), self.NivelIngles)
+                    self._ModosPermitidos(), self.NivelIngles,
+                    Memoria=self.CompartirMemoria)
         except tk.TclError:
             pass
 
@@ -778,6 +781,35 @@ class VentanaMemoriza:
             logging.exception("No se pudo guardar el permiso de terminal")
         if getattr(self, "Compositor", None) is not None:
             self.Compositor.terminal(self.TerminalActiva)
+
+    def _AlternarMemoria(self):
+        """Botón «memoria»: compartir (o no) la memoria de otros chats.
+
+        Apagado (por defecto) Venus solo ve el historial de este chat. Al
+        activarlo recibe además los cuadernos que la app anota en cada chat.
+        """
+        self.CompartirMemoria = not self.CompartirMemoria
+        self._PersistirMemoria()
+        self._PintarBotonModo()
+        if self.CompartirMemoria:
+            self.AgregarTexto(
+                "Sistema",
+                "Memoria compartida activada: Venus tendrá en cuenta los "
+                "cuadernos de otros chats.")
+        else:
+            self.AgregarTexto(
+                "Sistema",
+                "Memoria compartida desactivada: Venus solo usará este chat.")
+
+    def _PersistirMemoria(self):
+        if self.BaseDatos is None or self._IdConversacion is None:
+            return
+        try:
+            self.BaseDatos.GuardarAjuste(
+                f"memoria_chat:{self._IdConversacion}",
+                "1" if self.CompartirMemoria else "0")
+        except Exception:
+            logging.exception("No se guardó la memoria del chat")
 
     def _ElegirPermiso(self, Nivel):
         """Permisos de la terminal en Normal y Profesor."""
@@ -1266,7 +1298,8 @@ class VentanaMemoriza:
             if Cabecera is not None and Cabecera.winfo_exists():
                 Cabecera.Actualizar(
                     self.Modo, self.ProfeIngles, EtiquetaPerfilActivo(),
-                    self._ModosPermitidos(), self.NivelIngles)
+                    self._ModosPermitidos(), self.NivelIngles,
+                    Memoria=self.CompartirMemoria)
         except tk.TclError:
             pass
         self._PintarPie()
@@ -1767,6 +1800,7 @@ class VentanaMemoriza:
                 self._InstruccionesChat or "")
         except Exception:
             logging.exception("No se guardaron las instrucciones del chat")
+        self._PersistirMemoria()
 
     def _ActualizarBotonInstrucciones(self):
         Barra = getattr(self, "BarraVoz", None)
@@ -2393,7 +2427,8 @@ class VentanaMemoriza:
                             Autorizacion=self.AutorizacionTerminal,
                             Internet=self.InternetActiva,
                             Control=self.ControlEquipo,
-                            Acceso=self.PermisoTerminal)
+                            Acceso=self.PermisoTerminal,
+                            CompartirCuadernos=self.CompartirMemoria)
                         Respuesta = OrquestadorObj.Preguntar(PreguntaIA)
                         self._HistorialIA = OrquestadorObj.Historial
                         if Especial and self._HistorialIA:
@@ -2817,7 +2852,14 @@ class VentanaMemoriza:
                     f"instrucciones_chat:{IdConv}") or "")
         except Exception:
             self._InstruccionesChat = ""
+        try:
+            self.CompartirMemoria = (
+                self.BaseDatos.LeerAjuste(
+                    f"memoria_chat:{IdConv}") == "1")
+        except Exception:
+            self.CompartirMemoria = False
         self._ActualizarBotonInstrucciones()
+        self._PintarBotonModo()
         self._DesplazarAlFinal()
         Aviso = None
         try:

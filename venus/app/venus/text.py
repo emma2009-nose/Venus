@@ -68,12 +68,68 @@ def LimpiarDecorado(Texto):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(Salida)).strip()
 
 
+_AccionJSON = re.compile(r'\{\s*"accion"\s*:', re.DOTALL)
+
+
+def _FinDelObjeto(Texto, Inicio):
+    """Índice (exclusivo) donde cierra la llave que abre en Inicio, o None."""
+    Profundidad = 0
+    EnCadena = False
+    Escape = False
+    for Indice in range(Inicio, len(Texto)):
+        Caracter = Texto[Indice]
+        if EnCadena:
+            if Escape:
+                Escape = False
+            elif Caracter == "\\":
+                Escape = True
+            elif Caracter == '"':
+                EnCadena = False
+            continue
+        if Caracter == '"':
+            EnCadena = True
+        elif Caracter == "{":
+            Profundidad += 1
+        elif Caracter == "}":
+            Profundidad -= 1
+            if Profundidad == 0:
+                return Indice + 1
+    return None
+
+
+def TieneAccionJSON(Texto):
+    """True si el texto contiene un objeto de acción del agente."""
+    return bool(_AccionJSON.search(Texto or ""))
+
+
+def QuitarAccionesJSON(Texto):
+    """Quita los objetos JSON de acción del agente que se filtran al chat.
+
+    En algunos modos el modelo devuelve {"accion": ...} como texto. Eso es
+    una orden interna, no una respuesta: el usuario nunca debe verla.
+    """
+    if not Texto:
+        return Texto
+    while True:
+        Coincidencia = _AccionJSON.search(Texto)
+        if Coincidencia is None:
+            break
+        Inicio = Coincidencia.start()
+        Fin = _FinDelObjeto(Texto, Inicio)
+        if Fin is None:
+            Texto = Texto[:Inicio].rstrip()
+            break
+        Texto = (Texto[:Inicio] + Texto[Fin:]).strip()
+    return Texto
+
+
 def LimpiarEtiquetas(Texto):
     """Quita lineas tipo 'Método: ...' o 'Seguridad: ...' de un mensaje."""
     if not Texto:
         return Texto
     Lineas = [Linea for Linea in Texto.splitlines() if not EtiquetaRespuesta.match(Linea)]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(Lineas)).strip()
+    Texto = re.sub(r"\n{3,}", "\n\n", "\n".join(Lineas)).strip()
+    return QuitarAccionesJSON(Texto)
 
 
 def SepararClasificacion(Texto):

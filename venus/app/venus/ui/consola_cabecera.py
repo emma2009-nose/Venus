@@ -10,7 +10,7 @@ from .kit.lienzo import linea, punto, rect_redondeado, texto
 class CabeceraConsola(tk.Canvas):
     def __init__(self, Master, Modo, Ingles, Perfil, AlModo=None,
                  AlIngles=None, AlMenu=None, AlPerfil=None, AlCerrar=None,
-                 Permitidos=None, Nivel=1, AlIdioma=None):
+                 Permitidos=None, Nivel=1, AlIdioma=None, AlMemoria=None):
         self.paleta = tokens.Paleta()
         Fondo = self._Fondo()
         super().__init__(Master, height=64, bg=Fondo, highlightthickness=0, bd=0)
@@ -24,6 +24,8 @@ class CabeceraConsola(tk.Canvas):
         self.AlMenu = AlMenu
         self.AlPerfil = AlPerfil
         self.AlCerrar = AlCerrar
+        self.AlMemoria = AlMemoria
+        self.Memoria = False
         self.Permitidos = Permitidos or {"normal": True, "generacion": True, "profesor": True}
         self._UltimoMenu = 0.0
         self.BotonMenu = tk.Label(
@@ -41,10 +43,13 @@ class CabeceraConsola(tk.Canvas):
     def _Fondo(self):
         return self.paleta["superficie"] if self.paleta.get("tema") == "blueberry" else self.paleta["fondo"]
 
-    def Actualizar(self, Modo, Ingles, Perfil, Permitidos=None, Nivel=None):
+    def Actualizar(self, Modo, Ingles, Perfil, Permitidos=None, Nivel=None,
+                   Memoria=None):
         self.Modo = Modo
         self.Ingles = Ingles
         self.Perfil = Perfil
+        if Memoria is not None:
+            self.Memoria = bool(Memoria)
         if Nivel is not None:
             self.Nivel = max(1, min(3, int(Nivel or 1)))
         if Permitidos is not None:
@@ -88,6 +93,7 @@ class CabeceraConsola(tk.Canvas):
         AnchoPerfil = min(tokens.AnchoTexto(self, Perfil, "pequeno") + 24, 142)
         DerechaPerfil = Ancho - 186
         IzquierdaPerfil = DerechaPerfil - AnchoPerfil
+        self._DibujarMemoria(Pal, X, IzquierdaPerfil)
         rect_redondeado(
             self, IzquierdaPerfil, 18, DerechaPerfil, 46, 9,
             Pal["superficie"], Pal["borde"], 1, Tags=("cab:perfil",))
@@ -127,6 +133,29 @@ class CabeceraConsola(tk.Canvas):
             self.tag_bind("cab:idioma", "<Leave>",
                           lambda E: self.configure(cursor=""))
         self._Enlazar("cab:perfil", self.AlPerfil)
+
+    def _DibujarMemoria(self, Pal, Desde, Hasta):
+        """Chip «memoria»: recuerda otros chats solo si está activo."""
+        if not callable(self.AlMemoria):
+            return
+        Ancho = 104
+        X1 = Desde + 12
+        X2 = min(X1 + Ancho, Hasta - 10)
+        if X2 - X1 < Ancho - 8:
+            return  # ventana estrecha: el chip se omite, no se solapa
+        Activa = bool(self.Memoria)
+        Color = Pal["oro"] if Activa else Pal["medio"]
+        rect_redondeado(self, X1, 18, X2, 46, 8, Pal["superficie"],
+                        Pal["oro"] if Activa else Pal["borde"], 1,
+                        ("cab:memoria",))
+        self.create_oval(X1 + 10, 28, X1 + 16, 34, outline="", fill=Color,
+                         tags=("cab:memoria",))
+        texto(self, X1 + 22, 24, "memoria", "dato", Color, "w",
+              Tags=("cab:memoria",))
+        if Activa:
+            texto(self, X2 - 10, 24, "✓", "dato", Pal["oro"], "e",
+                  Tags=("cab:memoria",))
+        self._Enlazar("cab:memoria", self.AlMemoria)
 
     def _AbrirMenuIdioma(self):
         Activo = MenuContexto._Activo

@@ -48,6 +48,12 @@ def Main():
         return
 
     try:
+        from .migracion import MigrarCarpetasAntiguas
+        MigrarCarpetasAntiguas()
+    except Exception:
+        logging.exception("No se pudieron migrar las carpetas antiguas")
+
+    try:
         from .instrucciones import ImportarPromptsAntiguos
         Importados = ImportarPromptsAntiguos()
         if Importados:

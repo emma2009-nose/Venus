@@ -153,7 +153,10 @@ GuardarManualesAuto = os.environ.get("VENUS_GUARDAR_MANUALES_AUTO", "1").strip()
 MensajeSinInternet = "No hay conexión a internet. Revisa tu Wi-Fi e inténtalo de nuevo."
 
 
-CompartirCuadernos = os.environ.get("VENUS_COMPARTIR_CUADERNOS", "1").strip() != "0"
+# Memoria entre chats: apagada por defecto (cada chat usa solo su historial).
+# El botón «memoria» de la consola la activa por chat; VENUS_COMPARTIR_CUADERNOS=1
+# la fuerza en todas las conversaciones.
+CompartirCuadernos = os.environ.get("VENUS_COMPARTIR_CUADERNOS", "0").strip() != "0"
 
 Espera429 = float(os.environ.get("VENUS_ESPERA_429", "15"))
 
