@@ -21,6 +21,45 @@ class ColaPeticiones:
     def Vaciar(self):
         self._Items.clear()
 
+    def Eliminar(self, Indice):
+        try:
+            self._Items.pop(int(Indice))
+            return True
+        except (IndexError, TypeError, ValueError):
+            return False
+
+    def Mover(self, Indice, Destino):
+        try:
+            Indice, Destino = int(Indice), int(Destino)
+            if not (0 <= Indice < len(self._Items)):
+                return False
+            Destino = max(0, min(Destino, len(self._Items) - 1))
+            if Indice == Destino:
+                return False
+            self._Items.insert(Destino, self._Items.pop(Indice))
+            return True
+        except (TypeError, ValueError):
+            return False
+
+    def Actualizar(self, Indice, Texto):
+        try:
+            Indice = int(Indice)
+            if not (0 <= Indice < len(self._Items)):
+                return False
+            Texto = str(Texto or "").strip()
+            if not Texto:
+                return False
+            self._Items[Indice]["texto"] = Texto
+            # El texto visible y el preparado para la IA ya no coinciden.
+            self._Items[Indice]["texto_ia"] = None
+            self._Items[Indice]["visible"] = None
+            return True
+        except (IndexError, TypeError, ValueError):
+            return False
+
+    def Subir(self, Indice):
+        return self.Mover(Indice, int(Indice) - 1)
+
     def Elementos(self):
         return list(self._Items)
 

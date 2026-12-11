@@ -34,6 +34,8 @@ from ..voz import MENSAJE_SIN_VOZ, Voz
 from .acciones import (ArrastreSeleccionCanvas, MenuContexto,
                        aceptar_archivos_en_ventana, instalar_arrastre_origen,
                        instalar_destino)
+from .barra_cadena import BarraCadena
+from .barra_cola import BarraCola
 from .consola_cabecera import CabeceraConsola, CompositorConsola, PipelineConsola
 from .cola import ColaPeticiones
 from .dialogs import PedirTextoDialogo
@@ -155,6 +157,9 @@ class VentanaMemoriza:
         self.Compositor = None
         self.CabeceraConsola = None
         self.PipelineConsola = None
+        self.BarraCadena = None
+        self.BarraCola = None
+        self._MensajesEnCurso = 0
         self.Transcripcion = None
         self._Registro = []
         self._IdConversacion = None
@@ -307,6 +312,13 @@ class VentanaMemoriza:
             GeneracionActiva=(self.Modo == "profesor"
                               and self.GenerarProfesor))
         self.Compositor.pack(side=tk.BOTTOM, fill=tk.X, padx=24, pady=(4, 6))
+        self.BarraCadena = BarraCadena(self.VentanaMemoriza)
+        self.BarraCadena.pack(side=tk.BOTTOM, fill=tk.X, padx=24, pady=(0, 2))
+        self.BarraCola = BarraCola(
+            self.VentanaMemoriza, AlEditar=self._EditarCola,
+            AlBorrar=self._BorrarCola, AlSubir=self._SubirCola,
+            AlPrimera=self._EnviarPrimeraCola)
+        self.BarraCola.pack(side=tk.BOTTOM, fill=tk.X, padx=24)
         self.CampoEntrada = self.Compositor.Campo
         self._ColorEntrada = self.CampoEntrada.cget("fg")
         self.PlaceholderTexto = "Escribe un mensaje..."
@@ -1458,6 +1470,8 @@ class VentanaMemoriza:
         self._CancelarPulsacionLarga()
         self._InstruccionesChat = ""
         self._Cola.Vaciar()
+        self._MensajesEnCurso = 0
+        self._ActualizarCola()
         self._ActualizarBotonInstrucciones()
 
 
@@ -2324,13 +2338,18 @@ class VentanaMemoriza:
             if self.VentanaMemoriza.focus_get() is not self.CampoEntrada:
                 self._MostrarPlaceholder()
         self.AgregarTexto("User", PreguntaUsuario)
+        self._MensajesEnCurso = 1
+        self._ActualizarCadena()
         try:
             self.GuardarConversacionAutomatica()
         except Exception:
             logging.exception("No se pudo guardar la conversación al enviar")
         self._Solicitud += 1
         Solicitud = self._Solicitud
-        self._Cancelar.clear()
+        # Evento propio de esta tarea: al redirigir, la tarea vieja conserva
+        # su evento cancelado y la nueva no se ve afectada.
+        self._Cancelar = threading.Event()
+        Cancelar = self._Cancelar
         self.BotonEnviar.config(state="disabled")
         self.Compositor.habilitar(False)
         self.Compositor.generando(True)
@@ -2357,7 +2376,7 @@ class VentanaMemoriza:
             Respuesta = ""
             Razonamiento = ""
             Autorizado = True
-            if self._Cancelar.is_set() or Solicitud != self._Solicitud:
+            if Cancelar.is_set() or Solicitud != self._Solicitud:
                 return
             if Autorizado and not HayInternet():
                 Respuesta, EsAviso = MensajeSinInternet, True
@@ -2368,7 +2387,7 @@ class VentanaMemoriza:
                         AgenteT = AgenteTerminal(
                             AlProgreso=self._Progreso,
                             Confirmar=self._Confirmar,
-                            Parar=self._Cancelar.is_set,
+                            Parar=Cancelar.is_set,
                             Ingles=False, NivelIngles=NivelIngles,
                             SoloPeligrosos=Modo in ("normal", "profesor"),
                             Permisos=self.PermisoTerminal,
@@ -2376,6 +2395,8 @@ class VentanaMemoriza:
                         )
                         Respuesta = AgenteT.Ejecutar(
                             PreguntaIA, Contexto=self._ContextoTerminal())
+                        if Cancelar.is_set() or Solicitud != self._Solicitud:
+                            return
                         self._RegistroTerminal.extend(AgenteT.Registro)
                         del self._RegistroTerminal[:-20]
                         self._UltimoAgente = (
@@ -2389,7 +2410,7 @@ class VentanaMemoriza:
                         Agente = AgenteVenus(
                             AlProgreso=self._Progreso,
                             Confirmar=self._Confirmar,
-                            Parar=self._Cancelar.is_set,
+                            Parar=Cancelar.is_set,
                             Padre=PadreId,
                             Terminal=self.TerminalActiva,
                             Internet=self.InternetActiva,
@@ -2399,6 +2420,8 @@ class VentanaMemoriza:
                             Acceso=self.PermisoTerminal,
                         )
                         Respuesta = Agente.Ejecutar(PreguntaIA)
+                        if Cancelar.is_set() or Solicitud != self._Solicitud:
+                            return
                         if getattr(Agente, "_VisionFalló", False):
                             _VISION_WEB_FALLÓ.add(
                                 getattr(getattr(Agente, "P", None), "Id", None))
@@ -2427,6 +2450,8 @@ class VentanaMemoriza:
                             Acceso=self.PermisoTerminal,
                             CompartirCuadernos=self.CompartirMemoria)
                         Respuesta = OrquestadorObj.Preguntar(PreguntaIA)
+                        if Cancelar.is_set() or Solicitud != self._Solicitud:
+                            return
                         self._HistorialIA = OrquestadorObj.Historial
                         if Especial and self._HistorialIA:
                             for Mensaje in reversed(self._HistorialIA):
@@ -2438,7 +2463,7 @@ class VentanaMemoriza:
                 except Exception as E:
                     logging.exception("Falló el flujo multiagente")
                     Respuesta, EsAviso = f"Error inesperado: {E}", True
-            if self._Cancelar.is_set() or Solicitud != self._Solicitud:
+            if Cancelar.is_set() or Solicitud != self._Solicitud:
                 return
             if (self.MostrarRazonamiento and not EsAviso
                     and (Respuesta or "").strip()):
@@ -2517,6 +2542,8 @@ class VentanaMemoriza:
             self._LeerRespuesta(Respuesta)
         self.BotonEnviar.config(state="normal")
         self.Compositor.habilitar(True)
+        self._MensajesEnCurso = 0
+        self._ActualizarCadena()
         if len(self._Cola):
             try:
                 self.VentanaMemoriza.after(80, self._ProcesarCola)
@@ -2541,6 +2568,71 @@ class VentanaMemoriza:
         N = len(self._Cola)
         if self.EtiquetaProgreso is not None and self.EtiquetaProgreso.winfo_exists():
             self.EtiquetaProgreso.config(text=(f"En cola: {N}" if N else " "))
+        if getattr(self, "BarraCola", None) is not None:
+            try:
+                self.BarraCola.Actualizar(self._Cola.Elementos())
+            except tk.TclError:
+                pass
+        self._ActualizarCadena()
+
+    def _ActualizarCadena(self):
+        Barra = getattr(self, "BarraCadena", None)
+        if Barra is None:
+            return
+        try:
+            Mensajes = (len(getattr(self, "_HistorialIA", []) or [])
+                        + int(getattr(self, "_MensajesEnCurso", 0)))
+            Barra.Actualizar(Mensajes, (Mensajes + 1) // 2,
+                             len(getattr(self, "_Cola", [])))
+        except tk.TclError:
+            pass
+
+    def _EditarCola(self, Indice):
+        Items = self._Cola.Elementos()
+        if not (0 <= Indice < len(Items)):
+            return
+        Texto = PedirTextoDialogo(
+            self.VentanaMemoriza, "Editar mensaje en cola",
+            "Mensaje pendiente:", Inicial=Items[Indice].get("texto", ""),
+            LargoMaximo=500)
+        if Texto is not None and Texto.strip():
+            if self._Cola.Actualizar(Indice, Texto):
+                self._ActualizarCola()
+
+    def _BorrarCola(self, Indice):
+        if self._Cola.Eliminar(Indice):
+            self._ActualizarCola()
+
+    def _SubirCola(self, Indice):
+        if self._Cola.Subir(Indice):
+            self._ActualizarCola()
+
+    def _EnviarPrimeraCola(self, Indice=0):
+        """Envía ya la primera petición pendiente y conserva el resto."""
+        Items = self._Cola.Elementos()
+        if not Items:
+            return
+        Item = self._Cola.Sacar()
+        if str(self.BotonEnviar["state"]) == "disabled":
+            # Redirigir: cancela la tarea actual sin borrar el resto de la cola.
+            self._Solicitud += 1
+            self._Cancelar.set()
+            self._PararVenus.set()
+            self._DetenerProgreso()
+            try:
+                while True:
+                    self._ColaProgreso.get_nowait()
+            except queue.Empty:
+                pass
+            self.BotonEnviar.config(state="normal")
+            self.Compositor.generando(False)
+            self.Compositor.habilitar(True)
+        self._MensajesEnCurso = 0
+        self._ActualizarCola()
+        self.Enviar(Texto=Item.get("texto"),
+                    TextoIA=Item.get("texto_ia"),
+                    Visible=Item.get("visible"),
+                    SoloP=bool(Item.get("solo_p")))
 
     def _ProcesarCola(self):
         if not len(self._Cola):
@@ -2574,6 +2666,8 @@ class VentanaMemoriza:
         self.BotonEnviar.config(state="normal")
         if self.EtiquetaProgreso is not None and self.EtiquetaProgreso.winfo_exists():
             self.EtiquetaProgreso.config(text="Respuesta detenida")
+        self._MensajesEnCurso = 0
+        self._ActualizarCola()
         self.VentanaMemoriza.title("Consola · detenido")
         if getattr(self, "PipelineConsola", None) is not None:
             self.PipelineConsola.completar()
@@ -2862,6 +2956,7 @@ class VentanaMemoriza:
         try:
             Turnos = ParsearHistorial(Contenido)
             self._HistorialIA = [dict(T) for T in (Turnos or [])]
+            self._ActualizarCadena()
         except Exception:
             logging.exception(
                 "No se pudo restaurar el contexto de la conversación %s",
