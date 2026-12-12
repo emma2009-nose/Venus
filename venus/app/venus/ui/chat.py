@@ -38,6 +38,7 @@ from .acciones import (ArrastreSeleccionCanvas, MenuContexto,
 from .barra_adjuntos import BarraAdjuntos
 from .barra_cadena import BarraCadena
 from .barra_cola import BarraCola
+from .tarjeta_adjunto import TarjetaAdjunto
 from .consola_cabecera import CabeceraConsola, CompositorConsola, PipelineConsola
 from .cola import ColaPeticiones
 from .dialogs import PedirTextoDialogo
@@ -1507,6 +1508,7 @@ class VentanaMemoriza:
         self._InstruccionesChat = ""
         self._Cola.Vaciar()
         self._MensajesEnCurso = 0
+        self._LimpiarAdjuntos()
         self._ActualizarCola()
         self._ActualizarBotonInstrucciones()
 
@@ -1517,7 +1519,7 @@ class VentanaMemoriza:
         self.Transcripcion.see(tk.END)
 
 
-    def AgregarTexto(self, Quien, Texto, Razonamiento=""):
+    def AgregarTexto(self, Quien, Texto, Razonamiento="", Adjuntos=None):
         if self.Transcripcion is None:
             return
         if Quien != "User":
@@ -1545,6 +1547,17 @@ class VentanaMemoriza:
                 tk.END, "Pensando…\n", (Base, "razonamiento"))
             self.Transcripcion.insert(
                 tk.END, Razonamiento[:3000].rstrip() + "\n", (Base, "razonamiento"))
+        for Ruta in (Adjuntos or []):
+            Ruta = Path(Ruta)
+            try:
+                Tamano = Ruta.stat().st_size
+            except OSError:
+                Tamano = 0
+            Tarjeta = TarjetaAdjunto(
+                self.Transcripcion, Nombre=Ruta.name, Ruta=Ruta,
+                Tipo=Ruta.suffix, Tamano=Tamano)
+            self.Transcripcion.window_create(tk.END, window=Tarjeta)
+            self.Transcripcion.insert(tk.END, "\n")
         try:
             InicioTexto = self.Transcripcion.index("end-1c")
         except tk.TclError:
@@ -2306,7 +2319,8 @@ class VentanaMemoriza:
             Quien = "User" if Turno["role"] == "user" else "Venus"
             self.AgregarTexto(Quien, Turno["content"])
 
-    def Enviar(self, Texto=None, TextoIA=None, Visible=None, SoloP=False):
+    def Enviar(self, Texto=None, TextoIA=None, Visible=None, SoloP=False,
+               Adjuntos=None):
         EsBoton = Texto is not None
         if not EsBoton and self._PlaceholderActivo:
             return
@@ -2314,6 +2328,8 @@ class VentanaMemoriza:
                     else self.CampoEntrada.get("1.0", "end-1c").strip())
         if not Pregunta:
             return
+        AdjuntosEnvio = [Path(A) for A in (
+            Adjuntos if Adjuntos is not None else self._AdjuntosManuales)]
         if self.Voz is not None:
             # Si estaba leyendo la respuesta anterior, deja de hablar.
             self.Voz.callar()
@@ -2327,7 +2343,8 @@ class VentanaMemoriza:
                 return
         if str(self.BotonEnviar["state"]) == "disabled":
             self._EncolarPeticion(Pregunta, TextoIA, Visible,
-                                  Limpiar=not EsBoton, SoloP=SoloP)
+                                  Limpiar=not EsBoton, SoloP=SoloP,
+                                  Adjuntos=AdjuntosEnvio)
             return
         # Si es un seguimiento de lo que hizo el agente, P recibe el resumen
         # de esa ejecución; si no, no tendría ni idea de qué responder.
@@ -2349,9 +2366,9 @@ class VentanaMemoriza:
             Visible = Pregunta
         PreguntaUsuario = Visible or Pregunta
         PreguntaIA = TextoIA or Pregunta
-        if self._AdjuntosManuales:
+        if AdjuntosEnvio:
             try:
-                ContextoManual = TextoManuales(self._AdjuntosManuales)
+                ContextoManual = TextoManuales(AdjuntosEnvio)
                 if ContextoManual:
                     PreguntaIA += ("\n\n[MANUALES ADJUNTOS]\n"
                                    + ContextoManual)
@@ -2381,7 +2398,9 @@ class VentanaMemoriza:
             self._AjustarAlturaEntrada()
             if self.VentanaMemoriza.focus_get() is not self.CampoEntrada:
                 self._MostrarPlaceholder()
-        self.AgregarTexto("User", PreguntaUsuario)
+        self.AgregarTexto("User", PreguntaUsuario, Adjuntos=AdjuntosEnvio)
+        if AdjuntosEnvio:
+            self._LimpiarAdjuntos()
         self._MensajesEnCurso = 1
         self._ActualizarCadena()
         try:
@@ -2599,8 +2618,11 @@ class VentanaMemoriza:
             logging.exception("No se pudo autoguardar la conversación")
 
     def _EncolarPeticion(self, Texto, TextoIA=None, Visible=None, Limpiar=False,
-                         SoloP=False):
-        self._Cola.Agregar(Texto, TextoIA, Visible, SoloP=SoloP)
+                         SoloP=False, Adjuntos=None):
+        self._Cola.Agregar(Texto, TextoIA, Visible, SoloP=SoloP,
+                           Adjuntos=Adjuntos)
+        if Adjuntos:
+            self._LimpiarAdjuntos()
         if Limpiar:
             self.CampoEntrada.delete("1.0", tk.END)
             self._PlaceholderActivo = False
@@ -2676,7 +2698,8 @@ class VentanaMemoriza:
         self.Enviar(Texto=Item.get("texto"),
                     TextoIA=Item.get("texto_ia"),
                     Visible=Item.get("visible"),
-                    SoloP=bool(Item.get("solo_p")))
+                    SoloP=bool(Item.get("solo_p")),
+                    Adjuntos=Item.get("adjuntos"))
 
     def _ProcesarCola(self):
         if not len(self._Cola):
@@ -2690,7 +2713,8 @@ class VentanaMemoriza:
         self.Enviar(Texto=Item.get("texto"),
                     TextoIA=Item.get("texto_ia"),
                     Visible=Item.get("visible"),
-                    SoloP=bool(Item.get("solo_p")))
+                    SoloP=bool(Item.get("solo_p")),
+                    Adjuntos=Item.get("adjuntos"))
 
     def DetenerRespuesta(self):
         if str(self.BotonEnviar["state"]) != "disabled":
@@ -3077,7 +3101,9 @@ class VentanaMemoriza:
                     parent=self.VentanaMemoriza)
         if Agregados:
             for Nombre, Ruta, Tipo, Tamano in Tarjetas:
-                self._AdjuntosManuales.append(Path(Ruta))
+                Ruta = Path(Ruta)
+                if Ruta not in self._AdjuntosManuales:
+                    self._AdjuntosManuales.append(Ruta)
                 if getattr(self, "BarraAdjuntos", None) is not None:
                     self.BarraAdjuntos.Agregar(Nombre, Ruta, Tipo, Tamano)
         elif Rechazados:
@@ -3093,6 +3119,11 @@ class VentanaMemoriza:
             except Exception:
                 logging.exception(
                     "No se pudo refrescar la lista de manuales")
+
+    def _LimpiarAdjuntos(self):
+        self._AdjuntosManuales.clear()
+        if getattr(self, "BarraAdjuntos", None) is not None:
+            self.BarraAdjuntos.Limpiar()
 
     def _QuitarAdjuntoManual(self, Indice):
         try:
