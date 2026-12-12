@@ -49,6 +49,47 @@ def ElegirNavegador(Pedido=""):
     return navegadores.Buscar(Pedido)
 
 
+def _ChatLleno(Pagina, A):
+    """True si el sitio avisa de que la conversación no admite más turnos."""
+    Selectores = A.get("contexto_lleno") or []
+    if isinstance(Selectores, str):
+        Selectores = [Selectores]
+    for Selector in Selectores:
+        if not isinstance(Selector, str) or not Selector.strip():
+            continue
+        try:
+            if Pagina.locator(Selector).first.is_visible():
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _MensajeSalio(Pagina, A, Antes, Espera=4.0):
+    """True si el mensaje salió de verdad (Enter no siempre envía).
+
+    Se considera enviado si ya apareció una respuesta nueva o si el
+    compositor quedó vacío. Si sigue con el texto, es que el sitio lo
+    rechazó (chat lleno, botón deshabilitado, aviso encima).
+    """
+    Fin = time.monotonic() + Espera
+    while time.monotonic() < Fin:
+        try:
+            if Pagina.locator(A["respuesta"]).count() > Antes:
+                return True
+            Nodo = Pagina.locator(A["entrada"]).first
+            try:
+                Texto = Nodo.input_value() or ""
+            except Exception:
+                Texto = Nodo.inner_text() or ""
+            if not Texto.strip():
+                return True
+        except Exception:
+            pass
+        Pagina.wait_for_timeout(200)
+    return False
+
+
 def EntradaVisible(Pagina, Selector):
     """Primer elemento visible de un selector (evita duplicados ocultos)."""
     try:
@@ -265,10 +306,19 @@ def main():
                              "refrescar el perfil."}, ensure_ascii=False))
                 return 0
 
-            # El historial del chat puede pintarse tarde: se espera un poco
-            # y se guarda el último texto como referencia.
+            # El historial del chat puede pintarse tarde: se espera un poco.
+            # Conversación llena: ChatGPT (y otros) dejan de aceptar turnos y
+            # el Enter no hace nada. Se comprueba aquí, con la página ya
+            # pintada, y se rota a un chat nuevo antes de pegar.
             Excluir = (A.get("excluir_texto") or EXCLUIR_TEXTO)
             Pagina.wait_for_timeout(1200)
+            if _ChatLleno(Pagina, A):
+                logging.info("El chat está lleno; se abre uno nuevo")
+                vision.Auditar(Sitio, "rotar", "contexto lleno")
+                Pagina.goto(Args.url, wait_until="domcontentloaded")
+                Pagina.locator(A["entrada"]).first.wait_for(
+                    state="visible", timeout=20000)
+                Pagina.wait_for_timeout(600)
             try:
                 NodosAntes = Pagina.locator(A["respuesta"])
                 Antes = NodosAntes.count()
@@ -355,6 +405,28 @@ def main():
                     return 0
             if Enviado is False:
                 return 0
+
+            # Pulsar Enter no garantiza que el mensaje salga (chat lleno,
+            # botón deshabilitado, aviso encima). Si el compositor sigue con
+            # el texto y no hay respuesta nueva, se rota a un chat nuevo.
+            if not _MensajeSalio(Pagina, A, Antes):
+                logging.warning(
+                    "La web no aceptó el mensaje (chat lleno o bloqueado); "
+                    "se abre un chat nuevo y se reintenta")
+                vision.Auditar(Sitio, "rotar", "mensaje no enviado")
+                try:
+                    Pagina.goto(Args.url, wait_until="domcontentloaded")
+                    Pagina.locator(A["entrada"]).first.wait_for(
+                        state="visible", timeout=20000)
+                    Antes, AntesTexto = 0, ""
+                    Enviado = _EnviarEn(Pagina)
+                except Exception as E:
+                    print(json.dumps({
+                        "error": f"No se pudo reintentar en un chat nuevo: {E}"},
+                        ensure_ascii=False))
+                    return 0
+                if Enviado is False:
+                    return 0
 
             vision.Auditar(Sitio, "enviar", Mensaje[:120], "ok")
             UrlFinal = Pagina.url

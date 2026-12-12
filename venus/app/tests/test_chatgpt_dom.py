@@ -19,3 +19,8 @@ def test_chatgpt_no_hereda_selectores_de_otros_sitios():
     A = CargarAdaptador("chatgpt")
     assert "ds-markdown" not in A["respuesta"]
     assert "model-response-text" not in A["respuesta"]
+
+
+def test_chatgpt_rota_si_el_chat_esta_lleno():
+    A = CargarAdaptador("chatgpt")
+    assert any("contexto" in S.lower() for S in A["contexto_lleno"])

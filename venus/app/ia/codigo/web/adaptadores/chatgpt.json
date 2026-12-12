@@ -7,6 +7,12 @@
   "respuesta": "[data-content-search-unit-key$=\":assistant\"]",
   "subir": "input[type=file]",
   "excluir_texto": ".sr-only",
+  "contexto_lleno": [
+    "text=Ventana de contexto llena",
+    "text=Context window is full",
+    "text=You've reached the context limit",
+    "text=Has alcanzado el límite de contexto"
+  ],
   "sin_sesion": "button:has-text(\"Iniciar sesión\"), button:has-text(\"Log in\"), a[href*=\"/auth/login\"]",
   "sesion_obligatoria": true,
   "estable_ms": 1500,
