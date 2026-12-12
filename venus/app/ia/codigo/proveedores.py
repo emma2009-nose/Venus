@@ -213,6 +213,7 @@ class Proveedor:
     SitioWeb: str = ""
     NavegadorWeb: str = ""
     ChatWeb: str = ""
+    Vision: str = "auto"
 
     def Lista(self):
         """True si tiene lo mínimo para llamar a la API o a la web."""
@@ -336,7 +337,7 @@ def _ConfigVacia():
         "razonamiento": "auto", "tipo": "api",
         "habilitada": True, "max_tokens": 8000,
         "conductor": "local", "timeout_web": 180, "sitio_web": "",
-        "navegador_web": "", "chat_web": "",
+        "navegador_web": "", "chat_web": "", "vision": "auto",
     }
 
 
@@ -349,6 +350,7 @@ def _ConfigAOllama(Modelo):
         "tipo": "local" if Modelo else "api",
         "habilitada": True,
         "max_tokens": 8000,
+        "vision": "auto",
     }
 
 
@@ -367,6 +369,7 @@ def _JsonDeProveedor(Proveedor):
         "nivel": Proveedor.Nivel,
         "habilitada": Proveedor.Habilitada,
         "max_tokens": Proveedor.MaxTokens,
+        "vision": Proveedor.Vision,
     }
 
 
@@ -401,6 +404,9 @@ def _ProveedorDesdeDict(IdIA, Datos):
     Conductor = str(Datos.get("conductor", "local")).strip().lower()
     if Conductor not in ("local", "api"):
         Conductor = "local"
+    Vision = str(Datos.get("vision", "auto")).strip().lower()
+    if Vision not in ("auto", "si", "no"):
+        Vision = "auto"
     try:
         TimeoutWeb = int(Datos.get("timeout_web", 180) or 180)
     except (TypeError, ValueError):
@@ -428,6 +434,7 @@ def _ProveedorDesdeDict(IdIA, Datos):
         SitioWeb=str(Datos.get("sitio_web", "")).strip(),
         NavegadorWeb=str(Datos.get("navegador_web", "")).strip(),
         ChatWeb=str(Datos.get("chat_web", "")).strip(),
+        Vision=Vision,
     )
 
 
@@ -626,7 +633,8 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
                   ModeloRespaldo=None, Habilitada=None, MaxTokens=None,
                   Razonamiento=None, Tipo=None, Modo=None, Nivel=None,
                   Temperatura=None, Conductor=None, TimeoutWeb=None,
-                  SitioWeb=None, NavegadorWeb=None, ChatWeb=None):
+                  SitioWeb=None, NavegadorWeb=None, ChatWeb=None,
+                  Vision=None):
     """Guarda la config en el modo activo. api_key=None conserva la clave."""
     AsegurarPerfiles()
     Nombre = LeerPerfilActivo()
@@ -678,6 +686,9 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
                               else str(NavegadorWeb).strip())
     Datos["chat_web"] = (Actual.ChatWeb if ChatWeb is None
                          else str(ChatWeb).strip())
+    VisionVal = (Actual.Vision if Vision is None
+                 else str(Vision).strip().lower())
+    Datos["vision"] = VisionVal if VisionVal in ("auto", "si", "no") else "auto"
     if TimeoutWeb is None:
         Datos["timeout_web"] = Actual.TimeoutWeb
     else:
@@ -702,6 +713,7 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
         "sitio_web": Datos["sitio_web"],
         "navegador_web": Datos["navegador_web"],
         "chat_web": Datos["chat_web"],
+        "vision": Datos["vision"],
         "habilitada": Datos["habilitada"],
         "max_tokens": Datos["max_tokens"],
     }
@@ -716,6 +728,19 @@ def GuardarConfig(IdIA, BaseUrl=None, ApiKey=None, Modelo=None,
 
 
 Extras = (5, 6, 7)
+
+
+def MarcarVision(IdIA, Valor):
+    """Guarda si el modelo ve imágenes: auto, si o no."""
+    Valor = str(Valor).strip().lower()
+    if Valor not in ("auto", "si", "no"):
+        return False
+    try:
+        GuardarConfig(IdIA, Vision=Valor)
+        return True
+    except Exception:
+        logging.exception("No se pudo guardar la capacidad de visión")
+        return False
 
 
 def CargarTodas(ParaUso=False):

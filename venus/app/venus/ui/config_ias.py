@@ -143,6 +143,8 @@ class VentanaConfigIA:
         self._Campos = {}
         self._Estados = {}
         self._Razonamiento = {}
+        self._Vision = {}
+        self._MenuVision = {}
         self._Modo = {}
         self._ConductorVar = {}
         self._MarcoConductor = {}
@@ -432,6 +434,20 @@ class VentanaConfigIA:
             selectcolor=Panel, highlightthickness=0,
         )
         CheckRazonamiento.pack(side=tk.LEFT, padx=(8, 0))
+        tk.Label(
+            FilaInferior, text="Visión:", font=(FuenteLectura, 8),
+            fg=ColorTexto, bg=Panel,
+        ).pack(side=tk.LEFT, padx=(8, 0))
+        VarVision = tk.StringVar(master=self.VentanaConfig, value="auto")
+        MenuVision = tk.OptionMenu(FilaInferior, VarVision,
+                                   "auto", "si", "no")
+        MenuVision.config(font=(FuenteLectura, 8), fg=ColorTexto, bg=Panel,
+                          activebackground=Panel, activeforeground=Lila,
+                          highlightthickness=0, bd=0)
+        MenuVision["menu"].config(font=(FuenteLectura, 8))
+        MenuVision.pack(side=tk.LEFT)
+        self._Vision[IdIA] = VarVision
+        self._MenuVision[IdIA] = MenuVision
         self._Boton(
             FilaInferior, "Prompts y cuaderno",
             lambda: self._AbrirEditor(IdIA), Compacto=True,
@@ -587,6 +603,11 @@ class VentanaConfigIA:
             self._NavegadorWebVar[Proveedor.Id].set(TextoNav)
             self._Razonamiento[Proveedor.Id].set(
                 Proveedor.Razonamiento == "off")
+            Vision = getattr(Proveedor, "Vision", "auto")
+            self._Vision[Proveedor.Id].set(
+                Vision if Vision in ("auto", "si", "no") else "auto")
+            self._MenuVision[Proveedor.Id].config(
+                state="disabled" if Modo == "web" else "normal")
             self._Nivel[Proveedor.Id].set(
                 Proveedor.Modo if Proveedor.Modo in ("auto", "alto", "medio", "bajo")
                 else "auto")
@@ -731,6 +752,7 @@ class VentanaConfigIA:
                 Alias=(self._VarAlias.get().strip()
                        if self.SoloId and self._VarAlias is not None else None),
                 Razonamiento=("off" if self._Razonamiento[IdIA].get() else "auto"),
+                Vision=self._Vision[IdIA].get(),
                 Tipo=("local" if self._Modo[IdIA].get() == "local"
                       else ("web" if self._Modo[IdIA].get() == "web" else "api")),
                 Modo=self._Nivel[IdIA].get(),

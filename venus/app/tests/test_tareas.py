@@ -1,0 +1,81 @@
+"""Clasificación de tareas para elegir terminal/visión."""
+from ia.codigo.tareas import ClasificarTarea
+
+
+def test_terminal():
+    assert ClasificarTarea("lista los archivos de mi escritorio") == "terminal"
+    assert ClasificarTarea("mueve app.zip a descargas") == "terminal"
+
+
+def test_visual():
+    assert ClasificarTarea("mira la pantalla y pulsa el botón") == "visual"
+
+
+def test_hibrida():
+    assert ClasificarTarea(
+        "abre Heroic game y usa el mouse para ejecutar Genshin") == "hibrida"
+
+
+def test_agente_visual_usa_regla_visual(monkeypatch):
+    from types import SimpleNamespace
+    import ia.codigo.agente_venus as AV
+
+    P = SimpleNamespace(
+        Rol="P", Id=4, Tipo="api", Lista=lambda: True, Vision="auto",
+        BaseUrl="http://localhost:11434/v1", Modelo="m",
+    )
+    Nodos = []
+    class NodoFalso:
+        EsWeb = False
+        Prompts = []
+        Motor = None
+        Proveedor = P
+        def __init__(self):
+            self.Mensajes = []
+        def Completar(self, Mensajes, **K):
+            self.Mensajes.extend(Mensajes)
+            return '{"accion":"responder","texto":"ok"}'
+    def Nodo(_P):
+        N = NodoFalso()
+        Nodos.append(N)
+        return N
+    monkeypatch.setattr(AV, "CargarTodas", lambda **K: [P])
+    monkeypatch.setattr(AV, "NodoIA", Nodo)
+    Agente = AV.AgenteVenus(Terminal=True)
+    assert Agente._Bucle("abre Heroic y usa el mouse") == "ok"
+    Texto = Nodos[0].Mensajes[0]["content"][0]["text"]
+    assert "TAREA VISUAL" in Texto
+    assert "pedir_vision" in Texto
+    assert "No hagas clics a ciegas" in Texto
+
+
+def test_hibrida_usa_terminal_y_vision(monkeypatch):
+    from types import SimpleNamespace
+    import ia.codigo.agente_venus as AV
+
+    P = SimpleNamespace(
+        Rol="P", Id=4, Tipo="api", Lista=lambda: True, Vision="auto",
+        BaseUrl="http://localhost:11434/v1", Modelo="m",
+    )
+    Nodos = []
+    class NodoFalso:
+        EsWeb = False
+        Prompts = []
+        Motor = None
+        Proveedor = P
+        def __init__(self):
+            self.Mensajes = []
+        def Completar(self, Mensajes, **K):
+            self.Mensajes.extend(Mensajes)
+            return '{"accion":"responder","texto":"ok"}'
+    def Nodo(_P):
+        N = NodoFalso()
+        Nodos.append(N)
+        return N
+    monkeypatch.setattr(AV, "CargarTodas", lambda **K: [P])
+    monkeypatch.setattr(AV, "NodoIA", Nodo)
+    Agente = AV.AgenteVenus(Terminal=True)
+    assert Agente._Bucle("abre Heroic y ejecuta Genshin con el mouse") == "ok"
+    Texto = Nodos[0].Mensajes[0]["content"][0]["text"]
+    assert "TAREA HÍBRIDA" in Texto
+    assert "terminal para abrir" in Texto.lower()

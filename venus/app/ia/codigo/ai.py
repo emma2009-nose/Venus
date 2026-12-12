@@ -106,6 +106,7 @@ class NodoIA:
             )
         self.Prompts = LeerPrompts(Proveedor.Id)
         self.Nivel = limites.nivelDeProveedor(Proveedor)
+        self.AdmiteImagenes = self._AdmiteImagenes()
         self.EsLocal = limites.esLocal(self.Nivel)
         self.Timeout = 300 if self.EsLocal else 120
         self.KeepAlive = os.environ.get("VENUS_KEEP_ALIVE", "30m")
@@ -143,6 +144,18 @@ class NodoIA:
 
     def RecargarPrompts(self):
         self.Prompts = LeerPrompts(self.Proveedor.Id)
+
+    def _AdmiteImagenes(self):
+        if self.EsWeb:
+            Motor = getattr(self, "Motor", None)
+            Adaptador = getattr(Motor, "A", {}) or {}
+            return bool(Adaptador.get("subir") or Adaptador.get("pasos_subir"))
+        Vision = str(getattr(self.Proveedor, "Vision", "auto") or "auto").lower()
+        if Vision == "no":
+            return False
+        if Vision == "si":
+            return True
+        return True
 
     def MensajesSistema(self):
         """Sus prompts como mensajes de sistema, siempre en el mismo orden.

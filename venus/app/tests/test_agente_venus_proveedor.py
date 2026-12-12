@@ -215,19 +215,21 @@ def _AgenteLazy(monkeypatch, Respuestas, Autoriza):
     return AV.AgenteVenus(Terminal=True), Nodos, Llamadas
 
 
-def test_permiso_perezoso_solo_cuando_la_ia_lo_pide(monkeypatch):
+def test_tarea_visual_pide_pantalla_antes_de_p(monkeypatch):
     Agente, Nodos, Llamadas = _AgenteLazy(
         monkeypatch,
-        ['{"accion":"pedir_vision"}',
-         '{"accion":"responder","texto":"ok"}'],
+        ['{"accion":"responder","texto":"ok"}'],
         True)
     assert Agente.Vision is False
     assert Agente._Bucle("abre Ajustes") == "ok"
-    assert Llamadas == {"Autorizar": 1, "Capturar": 1}
+    # Se pidió permiso antes de la primera llamada y se envió la imagen.
+    assert Llamadas["Autorizar"] == 1
+    assert Llamadas["Capturar"] == 1
     assert Agente.Vision is True
-    Segunda = Nodos[0].Mensajes[-1]["content"]
-    assert isinstance(Segunda, list)
-    assert any(P.get("type") == "image_url" for P in Segunda)
+    assert Nodos[0].Mensajes
+    Contenido = Nodos[0].Mensajes[0]["content"]
+    assert isinstance(Contenido, list)
+    assert any(P.get("type") == "image_url" for P in Contenido)
 
 
 def test_rechazo_pantalla_se_puede_reintentar(monkeypatch):
@@ -300,7 +302,9 @@ def test_rechazo_vision_no_bloquea_agentes_nuevos(monkeypatch):
     Segundo = AV.AgenteVenus(Terminal=True)
     assert Segundo.VisionCapaz is True
     assert Segundo._PedirVision() is False
-    assert len(LlamadasAutorizar) == 2
+    # Primero: auto-permiso + petición del modelo.
+    # Segundo: nuevo intento manual.
+    assert len(LlamadasAutorizar) == 3
 
 
 def test_corta_bucle_de_comando_repetido(monkeypatch):

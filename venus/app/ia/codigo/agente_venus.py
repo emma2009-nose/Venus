@@ -10,7 +10,9 @@ from . import biblioteca, control, limites, metricas
 from .agente_terminal import CONTRATO_WEB, ComandoDeTexto
 from .contratos import CONTRATO_LOCAL, EntornoLocal, REGLAS_TERMINAL
 from .ai import ErrorIA, NodoIA
+from . import proveedores
 from .proveedores import CargarTodas, Roles
+from .tareas import ClasificarTarea
 from .prompt_ingles import TextoIngles
 from .terminal_guia import Sistema
 
@@ -48,20 +50,43 @@ La terminal va primero; usa visión/ratón solo si hace falta.
 
 #: Prompt corto para API/local. No usa el rol completo de Venus.
 PROMPT_LOCAL = """Eres Venus en modo local. Trabajas en un bucle:
-terminal -> verificar -> responder. No narres el razonamiento.
+elegir herramienta -> ejecutar -> verificar -> responder.
+No narres el razonamiento.
 
 [CAPACIDADES]
 Tienes acceso real a la terminal del equipo del usuario. Puedes listar,
-leer, crear, mover y verificar archivos. No respondas "no tengo acceso",
-"no puedo ver tu equipo" ni des comandos para que el usuario los ejecute:
-ejecuta tú el comando.
+leer, crear, mover y verificar archivos. También puedes pedir visión para
+ver la pantalla y controlar ratón/teclado.
+No respondas "no tengo acceso" ni pidas al usuario que ejecute comandos.
 
 No respondas en prosa. Una acción por turno.
-La terminal va primero; la visión/ratón es solo para lo que no se pueda
-hacer por terminal. Si necesitas ver la pantalla, pide permiso con
-{"accion":"pedir_vision"}.
+Elige la herramienta según la tarea:
+- archivos, comandos y procesos -> terminal;
+- apps, botones, juegos y ventanas -> visión + ratón;
+- abrir una app y pulsar dentro -> terminal para abrir, visión para pulsar.
+Si necesitas ver la pantalla, pide permiso con
+{"accion":"pedir_vision"} antes de emitir acciones de ratón.
 
 """ + REGLAS_TERMINAL + "\n\n" + EntornoLocal()
+
+REGLAS_TAREA_VISUAL = (
+    "\n\n[TAREA VISUAL — OBLIGATORIA]\n"
+    "La terminal no puede pulsar botones ni ver ventanas.\n"
+    "1. Pide visión con {\"accion\":\"pedir_vision\"} si aún no la tienes.\n"
+    "2. Mira la pantalla y usa ratón/teclado para pulsar el objetivo.\n"
+    "3. La terminal solo sirve para abrir la app o comprobar procesos.\n"
+    "4. No hagas clics a ciegas ni des la tarea por hecha sin ver resultado."
+)
+
+REGLAS_TAREA_HIBRIDA = (
+    "\n\n[TAREA HÍBRIDA — OBLIGATORIA]\n"
+    "Puedes usar terminal + visión en la misma tarea.\n"
+    "1. Terminal para abrir/verificar la app o proceso.\n"
+    "2. En cuanto la ventana esté visible, pide visión.\n"
+    "3. Usa ratón/teclado para pulsar dentro de la app.\n"
+    "4. Alterna las dos vías; no abandones una porque la otra exista.\n"
+    "5. No hagas clics a ciegas."
+)
 
 ORDEN_HERRAMIENTAS = (
     "\n\n[ORDEN DE HERRAMIENTAS — OBLIGATORIO]\n"
@@ -146,12 +171,17 @@ class AgenteVenus:
         self.P = next((P for P in Proveedores if P.Rol == "P"), None)
         self.NodoP = NodoIA(self.P) if self.P is not None else None
         self.EsWeb = bool(getattr(self.NodoP, "EsWeb", False))
-        self.AdmiteImagenes = True
-        if self.EsWeb:
-            Motor = getattr(self.NodoP, "Motor", None)
-            Adaptador = getattr(Motor, "A", {}) or {}
-            self.AdmiteImagenes = bool(
-                Adaptador.get("subir") or Adaptador.get("pasos_subir"))
+        Admite = getattr(self.NodoP, "AdmiteImagenes", None)
+        if Admite is None:
+            if self.EsWeb:
+                Motor = getattr(self.NodoP, "Motor", None)
+                Adaptador = getattr(Motor, "A", {}) or {}
+                Admite = bool(Adaptador.get("subir")
+                              or Adaptador.get("pasos_subir"))
+            else:
+                Admite = True
+        self.AdmiteImagenes = bool(Admite)
+        self._VisionAprendida = False
         self.MaxPasos = 20 if self.EsWeb else 10
         self._ClaveVision = getattr(self.P, "Id", None)
         # La capacidad depende del proveedor, no de un rechazo anterior.
@@ -429,6 +459,15 @@ class AgenteVenus:
     def _Bucle(self, Objetivo):
         if self.NodoP is None:
             return "Falta Venus (P) para usar el modo Venus."
+        TipoTarea = ClasificarTarea(Objetivo)
+        # Antes de la primera llamada a P: si la tarea necesita ver la
+        # pantalla, pedir permiso ya, sin esperar a que el modelo lo decida.
+        if (TipoTarea in ("visual", "hibrida")
+                and not self.EsWeb
+                and self.VisionCapaz
+                and not self.Vision
+                and not self._Parado()):
+            self._PedirVision()
         ModoTexto = (not self.Vision
                      or (self.EsWeb and not self.AdmiteImagenes))
         Historial = []
@@ -474,15 +513,26 @@ class AgenteVenus:
             if self._Pendiente is not None and self._VueltasPendiente >= 3:
                 self._Avisar("Venus · esperando a R y C…")
                 self._RecogerAyuda(Historial, Esperar=True)
-            ReglaTerminal = (
-                "TERMINAL ACTIVADA: terminal primero para archivos, comandos, "
-                "git, instalaciones y texto; si no se puede, usa pantalla/ratón "
-                "para diálogos, apps gráficas y verificación visual."
-                if self.Terminal else
-                "TERMINAL DESACTIVADA: no uses acciones tipo terminal. Haz TODO "
-                "con pantalla, ratón y teclado. Si de verdad necesitas terminal, "
-                "responde que el usuario la active."
-            )
+            if self.Terminal and not self.EsWeb and TipoTarea == "visual":
+                ReglaTerminal = (
+                    "TAREA VISUAL: terminal solo como apoyo para abrir la app o "
+                    "comprobar procesos; para ver y pulsar usa visión + ratón. "
+                    "No intentes pulsar botones por terminal.")
+            elif self.Terminal and not self.EsWeb and TipoTarea == "hibrida":
+                ReglaTerminal = (
+                    "TAREA HÍBRIDA: terminal para abrir/verificar y visión + "
+                    "ratón para interactuar. Usa ambas; no abandones una vía "
+                    "porque la otra exista.")
+            elif self.Terminal:
+                ReglaTerminal = (
+                    "TERMINAL ACTIVADA: terminal primero para archivos, comandos, "
+                    "git, instalaciones y texto; si no se puede, usa pantalla/ratón "
+                    "para diálogos, apps gráficas y verificación visual.")
+            else:
+                ReglaTerminal = (
+                    "TERMINAL DESACTIVADA: no uses acciones tipo terminal. Haz TODO "
+                    "con pantalla, ratón y teclado. Si de verdad necesitas terminal, "
+                    "responde que el usuario la active.")
             if self.Terminal:
                 # Solo el sistema operativo: la guía completa de comandos se
                 # reserva para el agente de terminal. Aquí ocuparía la mitad
@@ -552,10 +602,21 @@ class AgenteVenus:
                 self.UltimaCaptura = Captura
                 self.CacheValida = True
                 Capturas = [Captura]
+            if (self.Vision and not self.EsWeb
+                    and not self._VisionAprendida):
+                proveedores.MarcarVision(self._ClaveVision, "si")
+                self._VisionAprendida = True
             ReglaIngles = ("\n\n[PROMPT DE INGLÉS ACTIVO]\n"
                            + TextoIngles(self.NivelIngles)
                            if self.Ingles else "")
-            Orden = "" if self.EsWeb else ORDEN_HERRAMIENTAS
+            if self.EsWeb:
+                Orden = ""
+            elif TipoTarea == "visual":
+                Orden = REGLAS_TAREA_VISUAL
+            elif TipoTarea == "hibrida":
+                Orden = REGLAS_TAREA_HIBRIDA
+            else:
+                Orden = ORDEN_HERRAMIENTAS
             Prefijo = (self.InstruccionesPrompt + ReglaIngles + "\n\n"
                        + ReglaTerminal + "\n" + ReglaInternet + "\n"
                        + ReglaVision + Orden + ReglaWeb)
@@ -634,6 +695,8 @@ class AgenteVenus:
                     self._PerderVision()
                     self.AdmiteImagenes = False
                     self.VisionCapaz = False
+                    if not self.EsWeb:
+                        proveedores.MarcarVision(self._ClaveVision, "no")
                     ModoTexto = True
                     Historial.append(
                         "[VISIÓN NO DISPONIBLE] La web no aceptó la foto. "
