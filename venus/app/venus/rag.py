@@ -716,6 +716,43 @@ def ManualesCargados():
     return list(_Estado["manuales"])
 
 
+def TextoManuales(Rutas, MaxCaracteres=20000):
+    """Texto de manuales adjuntos para llevarlo al prompt actual.
+
+    No filtra razonamiento ni busca por relevancia: si el usuario adjuntó un
+    manual y pide "un resumen de esto", el modelo debe recibir su contenido.
+    """
+    Partes = []
+    Total = 0
+    Base = Path(RutaManuales)
+    for Ruta in Rutas or []:
+        Ruta = Path(Ruta)
+        if not Ruta.is_file() or Ruta.suffix.lower() not in Extensiones:
+            continue
+        try:
+            Rel = Ruta.relative_to(Base).as_posix()
+        except ValueError:
+            Rel = Ruta.name
+        try:
+            Trozos = _LeerArchivo(Ruta, Rel)
+        except Exception:
+            logging.exception("No se pudo leer el manual %s", Ruta)
+            continue
+        for T in Trozos:
+            Bloque = (f"[Manual: {T.get('manual')} | "
+                      f"Sección: {T.get('seccion')}]\n{T.get('texto', '')}")
+            Restante = MaxCaracteres - Total
+            if len(Bloque) > Restante:
+                if Partes or Restante <= 0:
+                    break
+                Bloque = Bloque[:Restante]
+            Partes.append(Bloque)
+            Total += len(Bloque)
+            if Total >= MaxCaracteres:
+                break
+    return "\n\n---\n\n".join(Partes)
+
+
 def ContextoPara(Consulta, K=KDefecto):
     """Devuelve SIEMPRE un texto para el mensaje de sistema 'CONTEXTO RECUPERADO'."""
     Sincronizar()

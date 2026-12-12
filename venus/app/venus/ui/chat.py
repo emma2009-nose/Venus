@@ -24,7 +24,8 @@ from ..config import (
     Fondo, FuenteLectura, FuenteMono, GuardarManualesAuto, MensajeSinInternet, Oscuro,
     Panel, PipelineVenus, Rosa, RutaManuales, TamanoFuente,
 )
-from ..rag import Extensiones as ExtensionesManual, ExtraerZipManuales
+from ..rag import (Extensiones as ExtensionesManual, ExtraerZipManuales,
+                   TextoManuales)
 from ..system import HayInternet
 from ..text import (
     LimpiarDecorado,
@@ -34,6 +35,7 @@ from ..voz import MENSAJE_SIN_VOZ, Voz
 from .acciones import (ArrastreSeleccionCanvas, MenuContexto,
                        aceptar_archivos_en_ventana, instalar_arrastre_origen,
                        instalar_destino)
+from .barra_adjuntos import BarraAdjuntos
 from .barra_cadena import BarraCadena
 from .barra_cola import BarraCola
 from .consola_cabecera import CabeceraConsola, CompositorConsola, PipelineConsola
@@ -159,6 +161,8 @@ class VentanaMemoriza:
         self.PipelineConsola = None
         self.BarraCadena = None
         self.BarraCola = None
+        self.BarraAdjuntos = None
+        self._AdjuntosManuales = []
         self._MensajesEnCurso = 0
         self.Transcripcion = None
         self._Registro = []
@@ -319,6 +323,9 @@ class VentanaMemoriza:
             AlBorrar=self._BorrarCola, AlSubir=self._SubirCola,
             AlPrimera=self._EnviarPrimeraCola)
         self.BarraCola.pack(side=tk.BOTTOM, fill=tk.X, padx=24)
+        self.BarraAdjuntos = BarraAdjuntos(
+            self.VentanaMemoriza, AlQuitar=self._QuitarAdjuntoManual)
+        self.BarraAdjuntos.pack(side=tk.BOTTOM, fill=tk.X, padx=24)
         self.CampoEntrada = self.Compositor.Campo
         self._ColorEntrada = self.CampoEntrada.cget("fg")
         self.PlaceholderTexto = "Escribe un mensaje..."
@@ -2342,6 +2349,14 @@ class VentanaMemoriza:
             Visible = Pregunta
         PreguntaUsuario = Visible or Pregunta
         PreguntaIA = TextoIA or Pregunta
+        if self._AdjuntosManuales:
+            try:
+                ContextoManual = TextoManuales(self._AdjuntosManuales)
+                if ContextoManual:
+                    PreguntaIA += ("\n\n[MANUALES ADJUNTOS]\n"
+                                   + ContextoManual)
+            except Exception:
+                logging.exception("No se pudo leer el manual adjunto")
         Especial = TextoIA is not None
         EsTerminal = (not Especial and (
             self._PareceTareaDeTerminal(PreguntaIA)
@@ -3012,6 +3027,7 @@ class VentanaMemoriza:
                 parent=self.VentanaMemoriza)
             return
         Agregados = []
+        Tarjetas = []
         Rechazados = []
         DestinoBase = Path(RutaManuales)
         for Ruta in Rutas:
@@ -3034,6 +3050,8 @@ class VentanaMemoriza:
                     Nuevos, _Omitidos = ExtraerZipManuales(Origen, Carpeta)
                     if Nuevos:
                         Agregados.append(f"{Origen.name} ({len(Nuevos)} archivos)")
+                        Tarjetas.append((Origen.name, Origen, ".zip",
+                                         Origen.stat().st_size))
                     else:
                         Rechazados.append(Origen.name)
                     continue
@@ -3046,6 +3064,8 @@ class VentanaMemoriza:
                     continue
                 Destino.write_bytes(Origen.read_bytes())
                 Agregados.append(Origen.name)
+                Tarjetas.append((Origen.name, Destino, Sufijo,
+                                 Destino.stat().st_size))
             except zipfile.BadZipFile:
                 messagebox.showerror(
                     "Error", f"'{Origen.name}' no es un .zip válido.",
@@ -3056,10 +3076,10 @@ class VentanaMemoriza:
                     "Error", f"No se pudo agregar el manual:\n\n{E}",
                     parent=self.VentanaMemoriza)
         if Agregados:
-            self.AgregarTexto(
-                "Sistema",
-                f"Se agregó '{', '.join(Agregados[:5])}' como manual. "
-                "Venus buscará en él cuando sea relevante para tu pregunta.")
+            for Nombre, Ruta, Tipo, Tamano in Tarjetas:
+                self._AdjuntosManuales.append(Path(Ruta))
+                if getattr(self, "BarraAdjuntos", None) is not None:
+                    self.BarraAdjuntos.Agregar(Nombre, Ruta, Tipo, Tamano)
         elif Rechazados:
             self.AgregarTexto(
                 "Sistema",
@@ -3073,6 +3093,14 @@ class VentanaMemoriza:
             except Exception:
                 logging.exception(
                     "No se pudo refrescar la lista de manuales")
+
+    def _QuitarAdjuntoManual(self, Indice):
+        try:
+            self._AdjuntosManuales.pop(int(Indice))
+        except (IndexError, TypeError, ValueError):
+            pass
+        if getattr(self, "BarraAdjuntos", None) is not None:
+            self.BarraAdjuntos.Quitar(Indice)
 
     def AgregarManual(self):
         Rutas = ElegirArchivos(
