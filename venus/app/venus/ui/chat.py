@@ -41,6 +41,7 @@ from .barra_cola import BarraCola
 from .tarjeta_adjunto import TarjetaAdjunto
 from .consola_cabecera import CabeceraConsola, CompositorConsola, PipelineConsola
 from .cola import ColaPeticiones
+from .guardian_clics import GuardianClics
 from .dialogs import PedirTextoDialogo
 from .selector_archivos import ElegirArchivos
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
@@ -164,6 +165,8 @@ class VentanaMemoriza:
         self.BarraCadena = None
         self.BarraCola = None
         self.BarraAdjuntos = None
+        self.GuardianClics = None
+        self._ZonasProtegidasUI = []
         self._AdjuntosManuales = []
         self._MensajesEnCurso = 0
         self.Transcripcion = None
@@ -329,6 +332,8 @@ class VentanaMemoriza:
         self.BarraAdjuntos = BarraAdjuntos(
             self.VentanaMemoriza, AlQuitar=self._QuitarAdjuntoManual)
         self.BarraAdjuntos.pack(side=tk.BOTTOM, fill=tk.X, padx=24)
+        self.GuardianClics = GuardianClics(
+            self.VentanaMemoriza, lambda: self._ZonasProtegidasUI)
         self.CampoEntrada = self.Compositor.Campo
         self._ColorEntrada = self.CampoEntrada.cget("fg")
         self.PlaceholderTexto = "Escribe un mensaje..."
@@ -2538,7 +2543,11 @@ class VentanaMemoriza:
                             HistorialChat=list(self._HistorialIA[-8:]),
                             Acceso=self.PermisoTerminal,
                         )
-                        Respuesta = Agente.Ejecutar(PreguntaIA)
+                        self._ActivarProteccion()
+                        try:
+                            Respuesta = Agente.Ejecutar(PreguntaIA)
+                        finally:
+                            self._DesactivarProteccion()
                         if Cancelar.is_set() or Solicitud != self._Solicitud:
                             return
                         if getattr(Agente, "_VisionFalló", False):
@@ -2926,19 +2935,49 @@ class VentanaMemoriza:
 
     def _ActualizarZonasProtegidas(self, _Evento=None):
         Zonas = []
-        for Ventana in (self.VentanaMemoriza, self.VentanaPadre):
-            try:
-                if Ventana is None or not Ventana.winfo_viewable():
+        Compositor = getattr(self, "Compositor", None)
+        if Compositor is not None:
+            for Tag, Nombre, Motivo in (
+                    ("comp:enviar", "Enviar",
+                     "El agente no puede enviar mensajes por su cuenta."),
+                    ("comp:detener", "Detener",
+                     "El agente no puede detener su propia tarea.")):
+                try:
+                    Caja = Compositor.bbox(Tag)
+                except tk.TclError:
+                    Caja = None
+                if not Caja:
                     continue
-                Zonas.append((
-                    Ventana.winfo_rootx(), Ventana.winfo_rooty(),
-                    Ventana.winfo_width(), Ventana.winfo_height()))
-            except tk.TclError:
-                pass
-        Controlador.ZonasProtegidas = Zonas
+                X = Compositor.winfo_rootx() + Caja[0]
+                Y = Compositor.winfo_rooty() + Caja[1]
+                Ancho = Caja[2] - Caja[0]
+                Alto = Caja[3] - Caja[1]
+                Zonas.append({
+                    "nombre": Nombre,
+                    "motivo": Motivo,
+                    "rect": (X, Y, Ancho, Alto),
+                })
+        self._ZonasProtegidasUI = Zonas
+        Controlador.ZonasProtegidasInfo = Zonas
+        Controlador.ZonasProtegidas = [Z["rect"] for Z in Zonas]
+
+    def _ActivarProteccion(self):
+        if getattr(self, "GuardianClics", None) is not None:
+            Controlador.AntesDeClic = self.GuardianClics.preparar
+            Controlador.DespuesDeClic = self.GuardianClics.quitar
+        Controlador.CierreBloqueado = True
+
+    def _DesactivarProteccion(self):
+        Controlador.AntesDeClic = None
+        Controlador.DespuesDeClic = None
+        Controlador.CierreBloqueado = False
+        if getattr(self, "GuardianClics", None) is not None:
+            self.GuardianClics.quitar()
 
     def _CerrarChat(self):
         """Cierra la ventana del chat guardando antes la conversacion."""
+        if getattr(Controlador, "CierreBloqueado", False):
+            return
         if getattr(self, "_PararVenus", None) is not None:
             self._PararVenus.set()
         if getattr(self, "_Cancelar", None) is not None:
@@ -2946,6 +2985,9 @@ class VentanaMemoriza:
             self._Solicitud += 1
         Controlador.InternetActiva = True
         Controlador.ZonasProtegidas = []
+        Controlador.ZonasProtegidasInfo = []
+        if getattr(self, "GuardianClics", None) is not None:
+            self.GuardianClics.cerrar()
         self._CancelarPulsacionLarga()
         self._CerrarMenuCabecera()
         self._DetenerProgreso()

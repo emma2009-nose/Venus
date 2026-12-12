@@ -7,6 +7,7 @@ from ..config import NombrePredeterminado, RutaTema
 from ..database import BaseDatos
 from ..reminders import Recordatorios
 from ..text import LimpiarNombre
+from ia.codigo import control as Controlador
 from ia.codigo.control import CerrarServicio
 from ..theme import AplicarTema, CambiarTemaEnVivo, ElegirFuenteMono, TemaEnUso
 from .acciones import habilitar_dnd
@@ -318,6 +319,8 @@ class VentanaPrincipal(tk.Tk):
             pass
 
     def AlCerrar(self):
+        if getattr(Controlador, "CierreBloqueado", False):
+            return
         if self._TareaHora is not None:
             try:
                 self.after_cancel(self._TareaHora)

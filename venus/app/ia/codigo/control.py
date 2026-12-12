@@ -710,6 +710,10 @@ def CapturarPantalla(Padre=None, Completa=False):
 
 
 ZonasProtegidas = []
+ZonasProtegidasInfo = []
+CierreBloqueado = False
+AntesDeClic = None
+DespuesDeClic = None
 InternetActiva = True
 
 _PELIGROSOS = re.compile(
@@ -774,11 +778,22 @@ _TECLAS_PROHIBIDAS = {
 }
 
 
-def _ZonaProtegida(X, Y):
+def ZonaProtegida(X, Y):
+    """Devuelve la zona protegida que contiene el punto, o None."""
+    for Zona in list(ZonasProtegidasInfo):
+        ZX, ZY, ZAncho, ZAlto = Zona.get("rect", (0, 0, 0, 0))
+        if ZX <= X <= ZX + ZAncho and ZY <= Y <= ZY + ZAlto:
+            return dict(Zona)
     for ZX, ZY, ZAncho, ZAlto in list(ZonasProtegidas):
         if ZX <= X <= ZX + ZAncho and ZY <= Y <= ZY + ZAlto:
-            return True
-    return False
+            return {"nombre": "zona protegida",
+                    "motivo": "el agente no puede pulsar aquí.",
+                    "rect": (ZX, ZY, ZAncho, ZAlto)}
+    return None
+
+
+def _ZonaProtegida(X, Y):
+    return ZonaProtegida(X, Y) is not None
 
 
 def _TextoPeligroso(Texto):
@@ -1493,6 +1508,7 @@ _UltimaPos = None
 
 def EjecutarAccion(Accion, Captura, Autorizado=False):
     Tipo = str(Accion.get("tipo", "")).lower()
+    ProteccionActiva = False
     if not isinstance(Captura, dict):
         Captura = {}
     Ancho = Captura.get("pantalla_ancho") or Captura.get("ancho") or 1
@@ -1510,8 +1526,16 @@ def EjecutarAccion(Accion, Captura, Autorizado=False):
             DestinoX = X * EscalaX
             DestinoY = Y * EscalaY
             # Mover el puntero sobre Venus es inofensivo; pulsar, no.
-            if Tipo != "mover" and _ZonaProtegida(DestinoX, DestinoY):
-                return "BLOQUEADO: no puedo pulsar dentro de la ventana de Venus."
+            if Tipo != "mover":
+                Zona = ZonaProtegida(DestinoX, DestinoY)
+                if Zona:
+                    return (f"BLOQUEADO: {Zona.get('nombre', 'zona protegida')}."
+                            f" {Zona.get('motivo', '')}".strip())
+            if Tipo in ("click", "doble_click") and callable(AntesDeClic):
+                if not AntesDeClic():
+                    return ("BLOQUEADO: no pude activar la protección "
+                            "de los botones de Venus.")
+                ProteccionActiva = True
             Dispositivo.Obtener().Mover(DestinoX, DestinoY, Ancho, Alto)
             time.sleep(0.12)
             if Tipo == "click":
@@ -1536,3 +1560,9 @@ def EjecutarAccion(Accion, Captura, Autorizado=False):
         return f"ERROR: acción desconocida {Tipo}"
     except Exception as Error:
         return f"ERROR: {Error}"
+    finally:
+        if ProteccionActiva and callable(DespuesDeClic):
+            try:
+                DespuesDeClic()
+            except Exception:
+                logging.exception("No se pudo quitar la protección de clics")
