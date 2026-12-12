@@ -4,6 +4,7 @@ import re
 _VISUAL = re.compile(
     r"(abre|abrir|cierra|cerrar|ventana|pantalla|mouse|rat[oó]n|clic|click|"
     r"bot[oó]n|juego|launcher|aplicaci[oó]n|selecciona|arrastra|"
+    r"visi[oó]n|mira la pantalla|mira esto|mira lo que|"
     r"interfaz|men[uú]|di[aá]logo|imagen|foto|captura)", re.IGNORECASE)
 
 _TERMINAL = re.compile(

@@ -460,7 +460,6 @@ class AgenteVenus:
         # Antes de la primera llamada a P: si la tarea necesita ver la
         # pantalla, pedir permiso ya, sin esperar a que el modelo lo decida.
         if (TipoTarea in ("visual", "hibrida")
-                and not self.EsWeb
                 and self.VisionCapaz
                 and not self.Vision
                 and not self._Parado()):

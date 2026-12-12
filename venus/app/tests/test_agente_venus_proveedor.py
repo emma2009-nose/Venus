@@ -413,3 +413,34 @@ def test_web_niega_terminal_y_luego_emite_comando(monkeypatch):
     Agente = AV.AgenteVenus(Terminal=True)
     assert Agente._Bucle("q hay en mi escritorio") == "listo"
     assert Ejecutados == ["ls -lah ~/Escritorio"]
+
+
+def test_web_visual_pide_pantalla_automaticamente(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "web", 1))
+    Vistos = {"autorizar": 0, "capturar": 0, "imagen": False}
+    class NodoWebVisual(NodoFalso):
+        def __init__(self, P):
+            super().__init__(P, EsWeb=True,
+                             Motor=SimpleNamespace(A={"subir": "input[type=file]"}))
+        def Completar(self, Mensajes, **K):
+            self.Mensajes.extend(Mensajes)
+            Contenido = Mensajes[-1].get("content")
+            if isinstance(Contenido, list):
+                Vistos["imagen"] = any(
+                    isinstance(P, dict) and P.get("type") == "image_url"
+                    for P in Contenido)
+            return '{"accion":"responder","texto":"ok"}'
+    monkeypatch.setattr(AV, "NodoIA", lambda P: NodoWebVisual(P))
+    monkeypatch.setattr(AV.control, "AutorizarCaptura",
+                        lambda *A, **K: (Vistos.__setitem__(
+                            "autorizar", Vistos["autorizar"] + 1) or True))
+    monkeypatch.setattr(AV.control, "CapturarPantalla",
+                        lambda *A, **K: (Vistos.__setitem__(
+                            "capturar", Vistos["capturar"] + 1) or {
+                            "b64": "QUJD", "ancho": 100, "alto": 100,
+                            "pantalla_ancho": 1920, "pantalla_alto": 1080}))
+    Agente = AV.AgenteVenus(Terminal=True)
+    assert Agente._Bucle("abre Heroic y usa el mouse") == "ok"
+    assert Vistos["autorizar"] == 1
+    assert Vistos["capturar"] >= 1
+    assert Vistos["imagen"] is True

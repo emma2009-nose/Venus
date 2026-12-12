@@ -79,3 +79,8 @@ def test_hibrida_usa_terminal_y_vision(monkeypatch):
     Texto = Nodos[0].Mensajes[0]["content"][0]["text"]
     assert "TAREA HÍBRIDA" in Texto
     assert "terminal para abrir" in Texto.lower()
+
+
+def test_usa_la_vision_es_visual():
+    assert ClasificarTarea("usa la visión") == "visual"
+    assert ClasificarTarea("usa la vision") == "visual"
