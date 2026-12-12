@@ -618,6 +618,7 @@ class ServicioCaptura:
 
 
 _Servicio = None
+_VersionCaptura = 0
 
 
 def _ObtenerServicio(Padre=None):
@@ -651,14 +652,28 @@ def AutorizarCaptura(Padre=None, Espera=10):
     El portal/ScreenCast puede no responder. En ese caso devuelve ``False``
     para que el agente siga por terminal en vez de dejar la app colgada.
     """
+    global _VersionCaptura
+    _VersionCaptura += 1
+    Version = _VersionCaptura
     Resultado = [False]
+    Cancelado = threading.Event()
 
     def Trabajo():
         try:
+            if Cancelado.is_set():
+                return
             CapturarPantalla(Padre)
+            if Cancelado.is_set():
+                return
             Resultado[0] = True
         except Exception:
             logging.exception("No se autorizó la captura de pantalla")
+        finally:
+            # Si venció el plazo, el permiso pudo llegar tarde: cerrar el
+            # ScreenCast desde el propio hilo, nunca desde el principal
+            # mientras este sigue vivo.
+            if Cancelado.is_set() and Version == _VersionCaptura:
+                _CerrarServicio()
 
     Hilo = threading.Thread(target=Trabajo, daemon=True,
                             name="venus-permiso-pantalla")
@@ -666,7 +681,7 @@ def AutorizarCaptura(Padre=None, Espera=10):
     Hilo.join(max(1, float(Espera)))
     if Hilo.is_alive():
         logging.warning("La captura de pantalla no respondió en %ss", Espera)
-        _CerrarServicio()
+        Cancelado.set()
         return False
     if not Resultado[0]:
         _CerrarServicio()

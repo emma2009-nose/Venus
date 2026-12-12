@@ -64,3 +64,34 @@ def test_el_boton_de_instrucciones_sigue_intacto(Raiz):
     Barra.pack(fill=tk.X)
     assert Barra._PulsarInstrucciones(None) == "break"
     assert Llamado.get("ok") == 1
+
+
+def test_idioma_y_instrucciones_en_la_misma_fila(Raiz):
+    Barra = BarraVoz(Raiz)
+    Barra.pack(fill=tk.X)
+    Raiz.geometry("1100x200")
+    Raiz.update_idletasks()
+    Barra.abrir()
+    Barra.update_idletasks()
+    assert Barra._Alto() == 82
+    assert Barra.find_withtag("voz:idioma:es")
+    BIdioma = Barra.bbox("voz:idioma:es")
+    BInst = Barra.bbox("voz:instrucciones")
+    assert BIdioma and BInst
+    assert abs((BIdioma[1] + BIdioma[3]) - (BInst[1] + BInst[3])) <= 2
+    BPlantillas = Barra.bbox("voz:plantillas")
+    assert BPlantillas
+    assert BPlantillas[0] >= BInst[0] and BPlantillas[2] <= BInst[2]
+
+
+def test_idioma_se_oculta_al_cerrar(Raiz):
+    Barra = BarraVoz(Raiz)
+    Barra.pack(fill=tk.X)
+    Raiz.geometry("1100x200")
+    Raiz.update_idletasks()
+    Barra.abrir()
+    Barra.update_idletasks()
+    assert Barra.find_withtag("voz:idioma:es")
+    Barra.cerrar()
+    Barra.update_idletasks()
+    assert not Barra.find_withtag("voz:idioma:es")

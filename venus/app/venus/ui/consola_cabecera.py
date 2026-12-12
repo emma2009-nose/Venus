@@ -148,12 +148,12 @@ class CabeceraConsola(tk.Canvas):
         rect_redondeado(self, X1, 18, X2, 46, 8, Pal["superficie"],
                         Pal["oro"] if Activa else Pal["borde"], 1,
                         ("cab:memoria",))
-        self.create_oval(X1 + 10, 28, X1 + 16, 34, outline="", fill=Color,
+        self.create_oval(X1 + 10, 29, X1 + 16, 35, outline="", fill=Color,
                          tags=("cab:memoria",))
-        texto(self, X1 + 22, 24, "memoria", "dato", Color, "w",
+        texto(self, X1 + 22, 32, "memoria", "dato", Color, "w",
               Tags=("cab:memoria",))
         if Activa:
-            texto(self, X2 - 10, 24, "✓", "dato", Pal["oro"], "e",
+            texto(self, X2 - 10, 32, "✓", "dato", Pal["oro"], "e",
                   Tags=("cab:memoria",))
         self._Enlazar("cab:memoria", self.AlMemoria)
 

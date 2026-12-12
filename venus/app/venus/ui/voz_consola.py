@@ -14,7 +14,7 @@ VEL_MAX = 260
 VEL_DEF = 170
 
 ALTO_CERRADA = 34
-ALTO_ABIERTA = 106
+ALTO_ABIERTA = 82
 
 
 class BarraVoz(tk.Canvas):
@@ -98,74 +98,82 @@ class BarraVoz(tk.Canvas):
             # Botón «voz» (abre y cierra la barra).
             ColorBoton = Pal["oro"] if self.Abierta else Pal["medio"]
             rect_redondeado(
-                self, 16, 6, 96, 29, 8, Pal["superficie"],
-                Pal["oro"] if self.Abierta else Pal["borde"], 1,
-                ("voz:boton",))
-            texto(self, 32, 17, "voz", "dato", ColorBoton, "w",
+                self, 16, 6, 100, 29, 8, Pal["superficie"],
+                Pal["borde"], 1, ("voz:boton",))
+            texto(self, 30, 17, "voz", "dato", ColorBoton, "w",
                   Tags=("voz:boton",))
-            texto(self, 78, 17, "▴" if self.Abierta else "▾", "dato",
-                  ColorBoton, "center", Tags=("voz:boton",))
+            if self.Abierta:
+                self.create_polygon(
+                    75, 20, 85, 20, 80, 13, fill=ColorBoton, outline="",
+                    tags=("voz:boton",))
+            else:
+                self.create_polygon(
+                    75, 14, 85, 14, 80, 21, fill=ColorBoton, outline="",
+                    tags=("voz:boton",))
             Estado = "activada" if self.Activa else "apagada"
             Idioma = "español" if self.Idioma == "es" else "english"
             ColorEstado = Pal["medio"] if self.Activa else Pal["bajo"]
-            texto(self, 108, 17,
+            texto(self, 112, 17,
                   f"{Idioma} · velocidad {self.Velocidad} · {Estado}",
                   "dato", ColorEstado, "w", Tags=("voz:estado",))
 
-            # Botón «instrucciones»: abre el editor del chat actual, y su
-            # flecha abre las plantillas guardadas para aplicarlas de golpe.
+            # Botón «instrucciones»: abre el editor del chat actual; la
+            # flecha integrada abre las plantillas guardadas.
             ColorInst = Pal["oro"] if self.Instrucciones else Pal["medio"]
             BordeInst = Pal["oro"] if self.Instrucciones else Pal["borde"]
             rect_redondeado(
-                self, Ancho - 202, 6, Ancho - 44, 29, 8,
+                self, Ancho - 202, 6, Ancho - 16, 29, 8,
                 Pal["superficie"], BordeInst, 1, ("voz:instrucciones",))
             texto(self, Ancho - 192, 17, "instrucciones", "dato",
                   ColorInst, "w", Tags=("voz:instrucciones",))
-            rect_redondeado(
-                self, Ancho - 40, 6, Ancho - 16, 29, 8,
-                Pal["superficie"], BordeInst, 1, ("voz:plantillas",))
-            texto(self, Ancho - 28, 17, "▾", "dato", ColorInst, "center",
-                  Tags=("voz:plantillas",))
+            # Zona de clic de la flecha, dentro del mismo control.
+            self.create_rectangle(
+                Ancho - 44, 8, Ancho - 18, 27, fill=Pal["superficie"],
+                outline="", tags=("voz:plantillas",))
+            self.create_polygon(
+                Ancho - 36, 14, Ancho - 26, 14, Ancho - 31, 21,
+                fill=ColorInst, outline="", tags=("voz:plantillas",))
 
             if not self.Abierta:
                 return
 
+            # Selector de idioma en la misma fila que «instrucciones».
+            XIdioma = Ancho - 370
+            texto(self, XIdioma - 10, 17, "idioma", "dato", Pal["medio"],
+                  "e")
+            for Clave, Etiqueta, Inicio, Fin in (
+                    ("es", "español", XIdioma, XIdioma + 72),
+                    ("en", "english", XIdioma + 80, XIdioma + 152)):
+                Activo = self.Idioma == Clave
+                rect_redondeado(
+                    self, Inicio, 6, Fin, 29, 8,
+                    Pal["oro"] if Activo else Pal["superficie"],
+                    Pal["oro"] if Activo else Pal["borde"], 1,
+                    (f"voz:idioma:{Clave}",))
+                texto(self, (Inicio + Fin) / 2, 17, Etiqueta, "dato",
+                      Pal["oscuro"] if Activo else Pal["medio"], "center",
+                      Tags=(f"voz:idioma:{Clave}",))
+
             # Barra de velocidad.
-            texto(self, 18, 52, "velocidad", "dato", Pal["medio"], "w")
+            texto(self, 18, 50, "velocidad", "dato", Pal["medio"], "w")
             X0, X1 = self._XEscala
             # Zona de clic cómoda sobre toda la barra (debajo del trazo).
             self.create_rectangle(
-                X0, 48, X1, 68, fill=Pal["fondo"], outline="",
+                X0, 46, X1, 66, fill=Pal["fondo"], outline="",
                 tags=("voz:escala",))
-            linea(self, X0, 58, X1, 58, Pal["bordeFuerte"], 2,
+            linea(self, X0, 56, X1, 56, Pal["bordeFuerte"], 2,
                   ("voz:escala",))
             Fraccion = ((self.Velocidad - VEL_MIN) /
                         max(1, (VEL_MAX - VEL_MIN)))
             XKnob = X0 + (X1 - X0) * max(0.0, min(1.0, Fraccion))
-            linea(self, X0, 58, XKnob, 58, Pal["oro"], 2, ("voz:escala",))
+            linea(self, X0, 56, XKnob, 56, Pal["oro"], 2, ("voz:escala",))
             self.create_oval(
-                XKnob - 6, 52, XKnob + 6, 64, fill=Pal["oro"], outline="",
+                XKnob - 6, 50, XKnob + 6, 62, fill=Pal["oro"], outline="",
                 tags=("voz:escala",))
-            texto(self, X1 + 12, 52, str(self.Velocidad), "dato", Pal["oro"], "w")
-
-            # Selector de idioma: solo español e inglés.
-            XIdioma = Ancho - 268
-            texto(self, XIdioma, 52, "idioma", "dato", Pal["medio"], "w")
-            for Clave, Etiqueta, Inicio, Fin in (
-                    ("es", "español", Ancho - 208, Ancho - 132),
-                    ("en", "english", Ancho - 124, Ancho - 36)):
-                Activo = self.Idioma == Clave
-                rect_redondeado(
-                    self, Inicio, 46, Fin, 70, 8,
-                    Pal["oro"] if Activo else Pal["superficie"],
-                    Pal["oro"] if Activo else Pal["borde"], 1,
-                    (f"voz:idioma:{Clave}",))
-                texto(self, (Inicio + Fin) / 2, 58, Etiqueta, "dato",
-                      Pal["oscuro"] if Activo else Pal["medio"], "center",
-                      Tags=(f"voz:idioma:{Clave}",))
-            texto(self, 18, 88,
+            texto(self, X1 + 12, 50, str(self.Velocidad), "dato", Pal["oro"], "w")
+            texto(self, Ancho - 18, 50,
                   "La voz lee las respuestas de la IA en todos los modos.",
-                  "dato", Pal["bajo"], "w")
+                  "dato", Pal["bajo"], "e")
         finally:
             self._Redibujando = False
             self._EnlazarZonas()
