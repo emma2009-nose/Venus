@@ -35,3 +35,47 @@ def test_etiquetas_incluyen_propio_y_auto():
     Valores = [Valor for _, Valor in Etiquetas]
     assert "" in Valores
     assert "auto" in Valores
+
+
+def test_puente_usa_el_navegador_real_por_defecto(monkeypatch):
+    """Sin nombre de navegador se usan las cookies del navegador del usuario."""
+    import web_bridge
+
+    Falso = {"nombre": "opera-gx", "titulo": "Opera GX", "soportado": True,
+             "familia": "chromium"}
+    monkeypatch.setattr(web_bridge.navegadores, "ElegirAuto", lambda: Falso)
+    assert web_bridge.ElegirNavegador("") is Falso
+    assert web_bridge.ElegirNavegador("auto") is Falso
+
+
+def test_puente_propio_fuerza_chromium_de_venus(monkeypatch):
+    import web_bridge
+
+    monkeypatch.setattr(
+        web_bridge.navegadores, "ElegirAuto",
+        lambda: (_ for _ in ()).throw(AssertionError("no debe preguntar")))
+    assert web_bridge.ElegirNavegador("propio") is None
+    assert web_bridge.ElegirNavegador("venus") is None
+
+
+def test_puente_sin_navegador_instalado_cae_al_propio(monkeypatch):
+    import web_bridge
+
+    monkeypatch.setattr(web_bridge.navegadores, "ElegirAuto", lambda: None)
+    assert web_bridge.ElegirNavegador("") is None
+
+
+def test_puente_busca_el_navegador_pedido(monkeypatch):
+    import web_bridge
+
+    Falso = {"nombre": "chrome", "titulo": "Chrome", "soportado": True,
+             "familia": "chromium"}
+    Vistos = []
+
+    def Buscar(Nombre):
+        Vistos.append(Nombre)
+        return Falso
+
+    monkeypatch.setattr(web_bridge.navegadores, "Buscar", Buscar)
+    assert web_bridge.ElegirNavegador("chrome") is Falso
+    assert Vistos == ["chrome"]

@@ -8,6 +8,8 @@ import threading
 import time
 import tkinter as tk
 
+from ia.codigo import control as Controlador
+
 
 class GuardianClics:
     """Pone overlays transparentes sobre las zonas protegidas antes de un clic."""
@@ -88,14 +90,15 @@ class GuardianClics:
 
     def preparar(self):
         """Desde el hilo del agente: crea los overlays y espera."""
+        Controlador.CierreBloqueado = True
         Evento = threading.Event()
         Resultado = [False]
         self._Cola.put(("crear", Evento, Resultado))
-        if not Evento.wait(1.0):
+        if not Evento.wait(1.0) or not Resultado[0]:
+            Controlador.CierreBloqueado = False
             return False
-        if Resultado[0]:
-            time.sleep(0.03)
-        return bool(Resultado[0])
+        time.sleep(0.03)
+        return True
 
     def quitar(self):
         """Desde el hilo del agente: destruye los overlays."""
@@ -103,8 +106,10 @@ class GuardianClics:
         Resultado = [False]
         self._Cola.put(("quitar", Evento, Resultado))
         Evento.wait(1.0)
+        Controlador.CierreBloqueado = False
 
     def cerrar(self):
+        Controlador.CierreBloqueado = False
         self._Cerrado = True
         self._Quitar()
         if self._After is not None:

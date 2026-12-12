@@ -6,6 +6,11 @@
   "detener": "button[aria-label*=\"Detener\"], button[aria-label*=\"Stop\"]",
   "respuesta": ".model-response-text",
   "subir": "input[type=\"file\"][accept*=\"image\"]",
+  "subir_archivos": "input[type=\"file\"]",
+  "adjuntar": [
+    "button[aria-label*=\"Subidas y herramientas\" i]",
+    "button[aria-label*=\"Uploads and tools\" i]"
+  ],
   "pasos_subir": [
     "button[aria-label*=\"Subidas y herramientas\" i], button[aria-label*=\"Uploads and tools\" i]"
   ],

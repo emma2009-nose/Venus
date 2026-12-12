@@ -72,6 +72,12 @@ def SitioDeUrl(Url):
         return "claude"
     if "deepseek" in Host:
         return "deepseek"
+    if "chatgpt" in Host or "openai" in Host:
+        return "chatgpt"
+    if "perplexity" in Host:
+        return "perplexity"
+    if "kimi" in Host or "moonshot" in Host:
+        return "kimi"
     # Cualquier otra web de IA: nombre de sitio derivado del dominio, para
     # que el usuario pueda sobrescribir su JSON en web_adaptadores.
     return re.sub(r"[^a-z0-9]+", "_", Host).strip("_")
@@ -90,6 +96,14 @@ def AdaptadorGenerico(Sitio=""):
                       ".model-response-text, .ds-markdown, "
                       ".font-claude-response, .markdown, "
                       "article[data-testid*=\"conversation-turn\"]"),
+        "subir": "input[type=file]",
+        "subir_archivos": "input[type=file]",
+        "adjuntar": [
+            "button[aria-label*=\"Attach\" i]",
+            "button[aria-label*=\"Adjuntar\" i]",
+            "button[aria-label*=\"Upload\" i]",
+            "button[aria-label*=\"Archivo\" i]",
+        ],
         "estable_ms": 1500,
     }
 
@@ -367,9 +381,17 @@ def SubirAdjuntos(Pagina, Adaptador, Rutas):
     """
     if not Rutas:
         return
+    ExtensionesImagen = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
+    EsDocumento = any(
+        Path(str(Ruta)).suffix.lower() not in ExtensionesImagen
+        for Ruta in Rutas)
     Subir = (Adaptador.get("subir") or "").strip()
+    if EsDocumento:
+        Subir = ((Adaptador.get("subir_archivos") or "").strip() or Subir)
     Pasos = [S for S in (Adaptador.get("pasos_subir") or [])
              if isinstance(S, str) and S.strip()]
+    Adjuntar = [S for S in (Adaptador.get("adjuntar") or [])
+                if isinstance(S, str) and S.strip()]
     Archivos = [str(Ruta) for Ruta in Rutas]
 
     # 0) Si el adaptador sabe detectar que no hay sesión, se avisa al instante:
@@ -389,10 +411,15 @@ def SubirAdjuntos(Pagina, Adaptador, Rutas):
             pass
 
     # 1) El input ya está en el DOM: se usa sin tocar nada más.
-    if Subir and Pagina.locator(Subir).count():
-        Pagina.locator(Subir).first.set_input_files(Archivos)
-        _EsperarAdjunto(Pagina, Adaptador)
-        return
+    if Subir:
+        try:
+            if Pagina.locator(Subir).count():
+                Pagina.locator(Subir).first.set_input_files(Archivos)
+                _EsperarAdjunto(Pagina, Adaptador)
+                return
+        except Exception:
+            logging.debug("Subida directa falló; se probarán botones",
+                          exc_info=True)
 
     # 2) Clics en orden: abren el menú que crea el input (Gemini) o el
     #    diálogo de archivos nativo.
@@ -428,6 +455,36 @@ def SubirAdjuntos(Pagina, Adaptador, Rutas):
                         "de archivos.")
             _EsperarAdjunto(Pagina, Adaptador)
             return
+        finally:
+            try:
+                Pagina.remove_listener("filechooser", _Guardar)
+            except Exception:
+                pass
+
+    # 2b) Botones heurísticos: adjuntar, upload, clip...
+    for Selector in Adjuntar:
+        Elegido = {"Chooser": None}
+
+        def _Guardar(Chooser):
+            Elegido["Chooser"] = Chooser
+
+        try:
+            Pagina.on("filechooser", _Guardar)
+            if not Pagina.locator(Selector).count():
+                continue
+            Pagina.locator(Selector).first.click(timeout=8000)
+            Pagina.wait_for_timeout(400)
+            if Elegido["Chooser"] is not None:
+                Elegido["Chooser"].set_files(Archivos)
+                _EsperarAdjunto(Pagina, Adaptador)
+                return
+            if Subir and Pagina.locator(Subir).count():
+                Pagina.locator(Subir).first.set_input_files(Archivos)
+                _EsperarAdjunto(Pagina, Adaptador)
+                return
+        except Exception:
+            logging.debug("Botón de adjuntar %s no funcionó", Selector,
+                          exc_info=True)
         finally:
             try:
                 Pagina.remove_listener("filechooser", _Guardar)
@@ -569,8 +626,9 @@ class MotorWeb:
                        or getattr(Proveedor, "BaseUrl", "")) or "").strip()
         if UrlUsuario:
             self.A["url_nueva"] = UrlUsuario
-        # Navegador para el modo web: "" / "propio" = Chromium de Venus;
-        # "auto" o el nombre de un navegador real = se conduce por CDP.
+        # Navegador para el modo web: "" = el navegador real del usuario si
+        # existe (sus cookies, sin login); "propio" = Chromium de Venus;
+        # "auto" o el nombre de un navegador = se conduce por CDP.
         self.NavegadorWeb = (getattr(Proveedor, "NavegadorWeb", "") or "").strip()
         self.Timeout = int(getattr(Proveedor, "TimeoutWeb", 180) or 180)
         self.Lock = threading.Lock()  # un envío a la vez
@@ -606,16 +664,24 @@ class MotorWeb:
             HiloNavegador.Obtener().Descartar(self.Directorio)
             return Funcion()
 
-    def Llamar(self, Conversacion, Tokens=None, AlFragmento=None, Cancelar=None):
+    def Llamar(self, Conversacion, Tokens=None, AlFragmento=None, Cancelar=None,
+               Adjuntos=None):
         """Ejecuta el puente (script) en la terminal y devuelve el texto."""
         Url = (self.A.get("url_nueva") or "").strip()
         if not Url:
             raise ErrorWeb("adaptador", "Falta la URL de la web.")
         Directo = bool(getattr(self, "Directo", False))
         self.Directo = False
-        Texto = (TextoDirecto(Conversacion) if Directo
-                 else EnvolverWeb(Conversacion, TextoDirecto(Conversacion),
-                                  self.P))
+        if Directo:
+            # El camino directo (flujo normal) no lleva envoltorio de reglas,
+            # pero sí el recordatorio final: sin él la web contesta como chat.
+            Texto = TextoDirecto(Conversacion)
+            Cierre = biblioteca.CierreWeb()
+            if Cierre:
+                Texto = Texto + "\n\n" + Cierre
+        else:
+            Texto = EnvolverWeb(Conversacion, TextoDirecto(Conversacion),
+                                self.P)
         Puente = Path(__file__).resolve().parents[3] / "web_bridge.py"
         Sitio = (self.A.get("sitio") or SitioDeUrl(Url)).strip()
         NombreChat = (getattr(self.P, "ChatWeb", "") or "").strip()
@@ -632,6 +698,14 @@ class MotorWeb:
                 if Encabezado:
                     Texto = Encabezado + "\n\n" + Texto
         Rutas = ImagenesDe(Conversacion)
+        Archivos = []
+        for Ruta in Adjuntos or []:
+            try:
+                Ruta = Path(Ruta)
+            except (TypeError, ValueError):
+                continue
+            if Ruta.is_file():
+                Archivos.append(Ruta)
         try:
             Comando = [sys.executable, str(Puente), "--url", Url,
                        "--perfil", str(self.Directorio),
@@ -642,6 +716,8 @@ class MotorWeb:
                 Comando += ["--chat-nombre", NombreChat]
             for Ruta in Rutas:
                 Comando += ["--imagen", str(Ruta)]
+            for Ruta in Archivos:
+                Comando += ["--archivo", str(Ruta)]
             Proc = procesos.Ejecutar(
                 Comando, input=Texto, timeout=self.Timeout + 180)
         except subprocess.TimeoutExpired:
@@ -659,9 +735,14 @@ class MotorWeb:
         try:
             Datos = json.loads(Linea)
         except Exception:
+            # Sin este registro, un fallo del puente queda en un "inesperado".
+            logging.error(
+                "Puente web: código %s. stderr completo:\n%s",
+                Proc.returncode, (Proc.stderr or "(vacío)")[-4000:])
             raise ErrorWeb(
                 "navegador",
-                f"Salida inesperada del puente: {(Proc.stderr or Salida)[:300]}")
+                f"Salida inesperada del puente (código {Proc.returncode}): "
+                f"{(Proc.stderr or Salida or '(sin salida)')[-300:]}")
         if Datos.get("error"):
             raise ErrorWeb(Datos.get("tipo") or "adaptador", Datos["error"])
         UrlChat = str(Datos.get("chat_url") or "").strip()

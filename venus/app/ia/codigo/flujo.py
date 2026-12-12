@@ -8,7 +8,7 @@ from venus import config
 from venus import rag
 from venus import text as texto_util
 
-from . import biblioteca, clasificador, documento_web, limites, metricas
+from . import biblioteca, clasificador, contrato, documento_web, limites, metricas
 from . import control, terminal_guia
 from .ai import ErrorIAConfiguracion, NodoIA
 from .proveedores import (
@@ -96,7 +96,7 @@ class Orquestador:
                  AlFragmento=None, Instrucciones=None, Sesion=None,
                  Instantaneo=False, Terminal=False, Autorizacion=True,
                  Internet=True, Control=False, Acceso="escritura",
-                 CompartirCuadernos=False):
+                 CompartirCuadernos=False, Adjuntos=None):
         if Modo == "ingles":
             Modo = "profesor"
             Ingles = True
@@ -122,6 +122,8 @@ class Orquestador:
         # entorno lo fuerza con VENUS_COMPARTIR_CUADERNOS=1).
         self.CompartirCuadernos = bool(CompartirCuadernos
                                        or config.CompartirCuadernos)
+        self.Adjuntos = list(Adjuntos or [])
+        self._AdjuntosPendientes = list(self.Adjuntos)
         self.TextoActual = ""
         self.ModoEfectivo = self.Modo
         self.MotivoEfectivo = ""
@@ -753,8 +755,13 @@ class Orquestador:
         return Segunda or (str(Texto).strip() if Texto else Salida)
 
     def _ProcesarMarcadoresWeb(self, Texto):
-        """Ejecuta (-Venus)comando(Venus-) según permisos de terminal."""
-        if not Texto or "(-Venus)" not in Texto:
+        """Ejecuta (-Venus)comando(Venus-) o «TERMINAL: comando»."""
+        if not Texto:
+            return Texto
+        # La web obedece antes una línea simple que el JSON: se traduce al
+        # marcador clásico para reutilizar permisos, auditoría y bloqueos.
+        Texto = contrato.MarcadorATexto(Texto)
+        if "(-Venus)" not in Texto:
             return Texto
         Patron = re.compile(r"\(-Venus\)(.*?)\(Venus-\)", re.DOTALL)
         if not Patron.search(Texto):
@@ -810,7 +817,8 @@ class Orquestador:
             Salida = Nodo.Completar(
                 [{"role": "user", "content": Texto}],
                 MaxTokens=MaxTokens, SistemaExtra=None,
-                IgnorarPrompts=True, AlFragmento=Fragmento)
+                IgnorarPrompts=True, AlFragmento=Fragmento,
+                Adjuntos=(self._AdjuntosPendientes if Rol == "P" else None))
         except ErrorIAConfiguracion as E:
             logging.exception("Falló la IA web %s en %s", Rol, Paso)
             self._Avisar(f"{Rol} falló: {E}")
@@ -821,6 +829,7 @@ class Orquestador:
             self.Cambios.append(f"[AVISO] {Rol} falló en {Paso}: {E}")
             return ""
         if Rol == "P":
+            self._AdjuntosPendientes = []
             Salida = self._ProcesarMarcadoresWeb(Salida)
         if self._VenusWeb and Rol == "P":
             Salida = self._AtenderFotoWeb(

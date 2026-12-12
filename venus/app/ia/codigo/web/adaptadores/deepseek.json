@@ -5,7 +5,7 @@
   "enviar": "",
   "detener": "button[aria-label*=\"Stop\" i], button[aria-label*=\"Detener\" i]",
   "respuesta": ".ds-markdown, [data-message-author-role=\"assistant\"], article[data-testid*=\"conversation-turn\"]",
-  "subir": "",
+  "subir": "input[type=file]",
   "sin_sesion": "button:has-text(\"Iniciar sesión\"), button:has-text(\"Log in\"), body:has-text(\"Into the Unknown\")",
   "sesion_obligatoria": true,
   "estable_ms": 2000,

@@ -1,4 +1,3 @@
-import json
 import logging
 import re
 import time
@@ -6,7 +5,7 @@ import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
-from . import biblioteca, control, limites, metricas
+from . import biblioteca, contrato, control, limites, metricas
 from .agente_terminal import CONTRATO_WEB, ComandoDeTexto
 from .contratos import CONTRATO_LOCAL, EntornoLocal, REGLAS_TERMINAL
 from .ai import ErrorIA, NodoIA
@@ -148,7 +147,7 @@ class AgenteVenus:
     def __init__(self, AlProgreso=None, Confirmar=None, Parar=None, Padre=None,
                  Terminal=False, Internet=True, CapturasIniciales=0,
                  Ingles=False, NivelIngles=1, HistorialChat=None, Vision=False,
-                 Acceso="escritura"):
+                 Acceso="escritura", Adjuntos=None):
         self.Padre = Padre
         self.Terminal = bool(Terminal)
         self.Acceso = (Acceso if Acceso in control.NIVELES_PERMISO
@@ -182,6 +181,7 @@ class AgenteVenus:
                 Admite = True
         self.AdmiteImagenes = bool(Admite)
         self._VisionAprendida = False
+        self._AdjuntosPendientes = list(Adjuntos or [])
         self.MaxPasos = 20 if self.EsWeb else 10
         self._ClaveVision = getattr(self.P, "Id", None)
         # La capacidad depende del proveedor, no de un rechazo anterior.
@@ -405,19 +405,7 @@ class AgenteVenus:
     @staticmethod
     def _Json(Texto):
         """Extrae el primer objeto JSON de acción, aunque haya razonamiento."""
-        for Base in (Texto or "", (Texto or "").replace("\\'", "'")):
-            for Indice, Caracter in enumerate(Base):
-                if Caracter != "{":
-                    continue
-                for Decoder in (json.JSONDecoder(),
-                                json.JSONDecoder(strict=False)):
-                    try:
-                        Datos, _ = Decoder.raw_decode(Base[Indice:])
-                    except ValueError:
-                        continue
-                    if isinstance(Datos, dict) and "accion" in Datos:
-                        return Datos
-        return None
+        return contrato.ExtraerJson(Texto)
 
     def Ejecutar(self, Objetivo):
         try:
@@ -683,7 +671,10 @@ class AgenteVenus:
                 InicioLlamada = time.perf_counter()
                 Salida = self.NodoP.Completar(
                     [Mensaje], SistemaExtra=Extra,
-                    IgnorarPrompts=self.IgnorarPropio)
+                    IgnorarPrompts=self.IgnorarPropio,
+                    Adjuntos=(self._AdjuntosPendientes
+                              if self.EsWeb else None))
+                self._AdjuntosPendientes = []
                 metricas.registrar(
                     "P", "AGENTE", self.Nivel,
                     (Extra or "") + "\n\n" + Texto, Salida,
@@ -706,6 +697,12 @@ class AgenteVenus:
                 return f"Venus no pudo analizar la captura: {Error}"
             Datos = self._Json(Salida)
             if Datos is None and self.EsWeb:
+                # Marcadores de texto (TERMINAL:/FOTO:): la web no siempre
+                # obedece el JSON, pero sí copia una línea simple.
+                Datos = contrato.AccionDeTexto(Salida)
+                if Datos is not None:
+                    logging.info("Venus web: acción recuperada de marcador")
+            if Datos is None and self.EsWeb:
                 Comando = ComandoDeTexto(Salida)
                 if Comando:
                     logging.warning("Venus web: comando recuperado de prosa: %s",
@@ -725,6 +722,14 @@ class AgenteVenus:
                     "que ejecute comandos: ejecuta tú un comando y usa su salida.")
                 self._Avisar("Venus · reclamando terminal…")
                 continue
+            if (Datos is None and self.EsWeb
+                    and not contrato.PareceAccion(Salida)):
+                # La web contestó en prosa lo que pidió el usuario: eso ES la
+                # respuesta, no un fallo de formato. Cero ronda de reparación.
+                TextoProsa = (Salida or "").strip()
+                if TextoProsa:
+                    logging.info("Venus web: prosa aceptada como respuesta")
+                    Datos = {"accion": "responder", "texto": TextoProsa}
             if Datos is None:
                 logging.warning("Venus no devolvió JSON: %s", Salida[:600])
                 self._Avisar("Venus · corrigiendo el formato…")
@@ -735,10 +740,12 @@ class AgenteVenus:
                         "Devuelve SOLO un objeto JSON de acción.\n"
                         "OBJETIVO: " + str(Objetivo or "")[:500] + "\n"
                         "Si ya terminaste, usa {\"accion\":\"responder\","
-                        "\"texto\":\"resultado\"}."
+                        "\"texto\":\"resultado\"}.\n"
+                        "Si no puedes dar JSON, responde una única línea: "
+                        "TERMINAL: <comando>."
                     ),
                 }], SistemaExtra=Extra, IgnorarPrompts=self.IgnorarPropio)
-                Datos = self._Json(Reparacion)
+                Datos = self._Json(Reparacion) or contrato.AccionDeTexto(Reparacion)
                 if Datos is None:
                     logging.warning("Venus no devolvió JSON: %s", Salida[:800])
                     # Mejor devolver la prosa que dejar al usuario con un

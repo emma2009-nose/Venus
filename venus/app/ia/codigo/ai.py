@@ -166,7 +166,8 @@ class NodoIA:
         return [{"role": "system", "content": P} for P in self.Prompts]
 
     def Completar(self, Mensajes, MaxTokens=None, SistemaExtra=None,
-                  IgnorarPrompts=False, AlFragmento=None, SinCache=False):
+                  IgnorarPrompts=False, AlFragmento=None, SinCache=False,
+                  Adjuntos=None):
         """Devuelve el texto de la respuesta, pidiendo continuación si se corta.
 
         SistemaExtra se añade después de los prompts de la IA para que una
@@ -195,7 +196,7 @@ class NodoIA:
                 return Guardado
             with _CupoApiGratis:
                 Unido, Fin = self._BucleContinuacion(
-                    Conversacion, Tokens, AlFragmento)
+                    Conversacion, Tokens, AlFragmento, Adjuntos=Adjuntos)
             # Solo se cachea una respuesta completa, no un corte.
             if Fin == "stop":
                 _GuardarCache(Clave, Unido)
@@ -204,10 +205,10 @@ class NodoIA:
         if self.Nivel == "apiGratis":
             with _CupoApiGratis:
                 Unido, _Fin = self._BucleContinuacion(
-                    Conversacion, Tokens, AlFragmento)
+                    Conversacion, Tokens, AlFragmento, Adjuntos=Adjuntos)
         else:
             Unido, _Fin = self._BucleContinuacion(
-                Conversacion, Tokens, AlFragmento)
+                Conversacion, Tokens, AlFragmento, Adjuntos=Adjuntos)
         self._TrazaFin(Inicio, Unido)
         return Unido
 
@@ -237,11 +238,14 @@ class NodoIA:
             ensure_ascii=False, sort_keys=True, default=str)
         return hashlib.sha256(Datos.encode("utf-8")).hexdigest()
 
-    def _BucleContinuacion(self, Conversacion, Tokens, AlFragmento=None):
+    def _BucleContinuacion(self, Conversacion, Tokens, AlFragmento=None,
+                           Adjuntos=None):
         Partes = []
         Finish = None
         for Intento in range(self.MaxContinuaciones + 1):
-            Texto, Finish = self._Llamar(Conversacion, Tokens, AlFragmento)
+            Texto, Finish = self._Llamar(
+                Conversacion, Tokens, AlFragmento,
+                Adjuntos=(Adjuntos if Intento == 0 else None))
             Partes.append(Texto)
             if (Finish not in ("length", "max_tokens")
                     or Intento >= self.MaxContinuaciones or not Texto):
@@ -285,11 +289,12 @@ class NodoIA:
             Contenido = Razonamiento.strip()
         return Contenido
 
-    def _Llamar(self, Mensajes, Tokens, AlFragmento=None):
+    def _Llamar(self, Mensajes, Tokens, AlFragmento=None, Adjuntos=None):
         if self.EsWeb:
             from .web.motor_web import ErrorWeb
             try:
-                return self.Motor.Llamar(Mensajes, Tokens, AlFragmento)
+                return self.Motor.Llamar(Mensajes, Tokens, AlFragmento,
+                                         Adjuntos=Adjuntos)
             except ErrorWeb as E:
                 if E.Tipo == "sesion":
                     raise ErrorIAConfiguracion(f"{self.Nombre}: {E}") from E

@@ -1,0 +1,16 @@
+{
+  "sitio": "perplexity",
+  "url_nueva": "https://www.perplexity.ai/",
+  "entrada": "textarea, div[contenteditable=\"true\"]",
+  "enviar": "button[aria-label*=\"Submit\" i], button[aria-label*=\"Send\" i], button[aria-label*=\"Enviar\" i]",
+  "detener": "button[aria-label*=\"Stop\" i], button[aria-label*=\"Detener\" i]",
+  "respuesta": "[data-testid*=\"answer\"], .prose, .markdown",
+  "subir": "input[type=file]",
+  "subir_archivos": "input[type=file]",
+  "adjuntar": [
+    "button[aria-label*=\"Attach\" i]",
+    "button[aria-label*=\"Adjuntar\" i]",
+    "button[aria-label*=\"Upload\" i]"
+  ],
+  "estable_ms": 1500
+}

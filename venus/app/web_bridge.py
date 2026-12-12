@@ -34,6 +34,37 @@ from ia.codigo.web import captura
 from ia.codigo.web import chats as ChatsWeb
 
 
+def ElegirNavegador(Pedido=""):
+    """Navegador que se va a conducir, o None para el Chromium de Venus.
+
+    Sin nombre (o con «auto») se usa **el navegador real del usuario**: sus
+    cookies y su sesión, sin login. «propio»/«venus» fuerza el Chromium de
+    Venus; cualquier otro nombre busca ese navegador concreto.
+    """
+    Pedido = (Pedido or "").strip().lower()
+    if Pedido in ("propio", "venus"):
+        return None
+    if Pedido in ("", "auto"):
+        return navegadores.ElegirAuto()
+    return navegadores.Buscar(Pedido)
+
+
+def EntradaVisible(Pagina, Selector):
+    """Primer elemento visible de un selector (evita duplicados ocultos)."""
+    try:
+        Nodos = Pagina.locator(Selector)
+        for Indice in range(Nodos.count()):
+            Nodo = Nodos.nth(Indice)
+            try:
+                if Nodo.is_visible():
+                    return Nodo
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return Pagina.locator(Selector).first
+
+
 def TextoDe(Nodo, Excluir=""):
     """Texto de un nodo sin los bloques de razonamiento de DeepSeek."""
     try:
@@ -59,10 +90,12 @@ def main():
     Ap.add_argument("--solo-abrir", action="store_true")
     Ap.add_argument("--timeout", type=int, default=180)
     Ap.add_argument("--imagen", action="append", default=[])
+    Ap.add_argument("--archivo", action="append", default=[])
     Ap.add_argument("--headless", action="store_true")
     Ap.add_argument("--login-espera", type=int, default=120)
     Ap.add_argument("--navegador", default="",
-                    help="propio (Venus) | auto | opera-gx | chrome | ...")
+                    help="sin valor = navegador real del usuario (cookies) | "
+                         "propio | auto | opera-gx | chrome | ...")
     Ap.add_argument("--refrescar-perfil", action="store_true")
     Ap.add_argument("--seco", action="store_true",
                     help="no enviar: preparar, capturar y auditar (dry-run)")
@@ -107,26 +140,22 @@ def main():
                           "tipo": "politica"}, ensure_ascii=False))
         return 0
 
-    Navegador = None
-    if Args.navegador not in ("", "propio", "venus"):
-        if Args.navegador == "auto":
-            Navegador = navegadores.ElegirAuto()
-        else:
-            Navegador = navegadores.Buscar(Args.navegador)
-        if Navegador is None:
-            Disponibles = ", ".join(
-                N["nombre"] for N in navegadores.Detectar()) or "ninguno"
-            print(json.dumps({
-                "error": f"No encuentro el navegador «{Args.navegador}». "
-                         f"Detectados: {Disponibles}.",
-                "tipo": "navegador"}, ensure_ascii=False))
-            return 0
-        if not Navegador.get("soportado"):
-            print(json.dumps({
-                "error": f"«{Navegador['titulo']}» no se puede conducir por CDP "
-                         "(solo la familia Chromium).",
-                "tipo": "navegador"}, ensure_ascii=False))
-            return 0
+    Navegador = ElegirNavegador(Args.navegador)
+    if Navegador is None and Args.navegador not in ("", "auto", "propio",
+                                                    "venus"):
+        Disponibles = ", ".join(
+            N["nombre"] for N in navegadores.Detectar()) or "ninguno"
+        print(json.dumps({
+            "error": f"No encuentro el navegador «{Args.navegador}». "
+                     f"Detectados: {Disponibles}.",
+            "tipo": "navegador"}, ensure_ascii=False))
+        return 0
+    if Navegador is not None and not Navegador.get("soportado"):
+        print(json.dumps({
+            "error": f"«{Navegador['titulo']}» no se puede conducir por CDP "
+                     "(solo la familia Chromium).",
+            "tipo": "navegador"}, ensure_ascii=False))
+        return 0
 
     ConservarPagina = False
     EsperaReto = None if Args.captcha_espera < 0 else Args.captcha_espera
@@ -200,22 +229,10 @@ def main():
                                  ensure_ascii=False))
                 return 0
 
-            # Sitios donde el chat exige cuenta: avisar en vez de esperar.
-            if A.get("sesion_obligatoria") and A.get("sin_sesion"):
-                # La página redirige/pinta el estado tras cargar: se espera.
-                Pagina.wait_for_timeout(2500)
-                try:
-                    if Pagina.locator(A["sin_sesion"]).first.is_visible():
-                        print(json.dumps({
-                            "error": f"No hay sesión iniciada en «{Sitio}». "
-                                     "Pulsa «Abrir navegador» e inicia sesión.",
-                            "tipo": "sesion"}, ensure_ascii=False))
-                        return 0
-                except Exception:
-                    pass
-
-            # Espera a que aparezca el cuadro de entrada. Si el sitio pide
-            # login, el usuario puede entrar en la ventana abierta y seguimos.
+            # La sesión SIEMPRE sale de las cookies del navegador: primero se
+            # busca el cuadro de entrada y solo si no aparece se diagnostica el
+            # login. Así un botón de «Iniciar sesión» visible no bloquea nunca
+            # una sesión válida (DeepSeek y ChatGPT se comportan igual).
             Encontrado = False
             FinEspera = time.monotonic() + max(5, Args.login_espera)
             while time.monotonic() < FinEspera:
@@ -228,10 +245,24 @@ def main():
                     if Pagina.is_closed():
                         break
             if not Encontrado:
+                SinSesion = (A.get("sin_sesion") or "").strip()
+                if SinSesion:
+                    try:
+                        if Pagina.locator(SinSesion).first.is_visible():
+                            print(json.dumps({
+                                "error": f"El perfil del navegador no tiene "
+                                         f"sesión de «{Sitio}»: no hay cookies "
+                                         "del sitio. Abre «Abrir navegador» "
+                                         "una vez para que Venus copie las "
+                                         "cookies de tu navegador.",
+                                "tipo": "sesion"}, ensure_ascii=False))
+                            return 0
+                    except Exception:
+                        pass
                 print(json.dumps({
                     "error": f"No aparece el selector de entrada «{A['entrada']}». "
-                             "Inicia sesión en el navegador (botón «Abrir navegador») "
-                             "o revisa el adaptador."}, ensure_ascii=False))
+                             "Revisa el adaptador o abre «Abrir navegador» para "
+                             "refrescar el perfil."}, ensure_ascii=False))
                 return 0
 
             # El historial del chat puede pintarse tarde: se espera un poco
@@ -245,46 +276,62 @@ def main():
                               if Antes else "")
             except Exception:
                 Antes, AntesTexto = 0, ""
-            if Args.imagen:
+            ArchivosAdjuntos = list(Args.imagen) + list(Args.archivo)
+            if ArchivosAdjuntos:
                 if (not (A.get("subir") or "").strip()
                         and not (A.get("pasos_subir") or [])):
                     print(json.dumps({
-                        "error": f"El sitio «{Sitio}» no admite imágenes."},
+                        "error": f"El sitio «{Sitio}» no admite archivos."},
                         ensure_ascii=False))
                     return 0
                 try:
-                    SubirAdjuntos(Pagina, A, Args.imagen)
+                    SubirAdjuntos(Pagina, A, ArchivosAdjuntos)
                 except ErrorWeb as E:
                     print(json.dumps({"error": str(E), "tipo": E.Tipo},
                                      ensure_ascii=False))
                     return 0
                 except Exception as E:
                     print(json.dumps({
-                        "error": f"No se pudo adjuntar la imagen: {E}"},
+                        "error": f"No se pudo adjuntar el archivo: {E}"},
                         ensure_ascii=False))
                     return 0
-            try:
+            def _EnviarEn(PaginaActual):
                 vision.Comprobar()
-                Pagina.locator(A["entrada"]).first.fill(Mensaje)
+                Entrada = EntradaVisible(PaginaActual, A["entrada"])
+                Entrada.click()
+                Entrada.fill(Mensaje)
+                try:
+                    Visto = (Entrada.input_value() or "")
+                except Exception:
+                    try:
+                        Visto = Entrada.inner_text() or ""
+                    except Exception:
+                        Visto = ""
+                if not Visto.strip():
+                    PaginaActual.keyboard.insert_text(Mensaje)
                 vision.Auditar(Sitio, "pegar", Mensaje[:120])
                 if Args.seco or vision.Seco():
-                    Ruta = vision.CapturarParaRevision(Pagina, Sitio)
+                    Ruta = vision.CapturarParaRevision(PaginaActual, Sitio)
                     vision.Auditar(Sitio, "seco", Mensaje[:120], "no enviado")
                     print(json.dumps({"texto": "", "seco": True,
                                       "captura": Ruta, "accion": "enviar"},
                                      ensure_ascii=False))
-                    return 0
+                    return False
                 if A.get("enviar"):
                     try:
-                        Pagina.locator(A["enviar"]).first.wait_for(state="visible", timeout=10000)
-                        Pagina.locator(A["enviar"]).first.click()
+                        Boton = EntradaVisible(PaginaActual, A["enviar"])
+                        Boton.wait_for(state="visible", timeout=10000)
+                        Boton.click()
                     except Exception as E:
                         if "closed" in str(E).lower():
                             raise
-                        print(json.dumps({"error": f"No aparece el botón enviar «{A['enviar']}»."}, ensure_ascii=False))
-                        return 0
+                        Entrada.press("Enter")
                 else:
-                    Pagina.locator(A["entrada"]).first.press("Enter")
+                    Entrada.press("Enter")
+                return True
+
+            try:
+                Enviado = _EnviarEn(Pagina)
             except vision.Detenido as E:
                 ConservarPagina = True
                 vision.Auditar(Sitio, "cancelado", str(E))
@@ -292,13 +339,22 @@ def main():
                                  ensure_ascii=False))
                 return 0
             except Exception as E:
-                if "closed" in str(E).lower():
+                if "closed" not in str(E).lower():
+                    raise
+                logging.warning("La pestaña web se cerró; se reabre una vez")
+                try:
+                    Pagina = Contexto.new_page()
+                    Pagina.goto(UrlDestino, wait_until="domcontentloaded")
+                    Pagina.locator(A["entrada"]).first.wait_for(
+                        state="visible", timeout=20000)
+                    Enviado = _EnviarEn(Pagina)
+                except Exception as E2:
                     print(json.dumps({
-                        "error": "La ventana del navegador se cerró antes de "
-                                 "enviar el mensaje."},
+                        "error": f"La pestaña web se cerró y no se pudo reabrir: {E2}"},
                         ensure_ascii=False))
                     return 0
-                raise
+            if Enviado is False:
+                return 0
 
             vision.Auditar(Sitio, "enviar", Mensaje[:120], "ok")
             UrlFinal = Pagina.url
@@ -346,6 +402,8 @@ def main():
                             "Cancelado por el usuario (kill switch de visión).")
                     Nodos = Pagina.locator(A["respuesta"])
                     Cuenta = Nodos.count()
+                    # Igual que DeepSeek: la garantía es que el texto cambie
+                    # o que aparezca un nodo nuevo. Sin selectores extra.
                     Actual = (TextoDe(Nodos.last, Excluir)
                               if Cuenta else "")
                     # No basta con que aumente el número de nodos: algunos
@@ -413,4 +471,16 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # El puente NUNCA debe morir en silencio: si algo revienta después de
+    # enviar, el motor recibe un error JSON en vez de stdout vacío.
+    try:
+        Codigo = main()
+    except SystemExit:
+        raise
+    except BaseException as E:  # noqa: BLE001 - red de seguridad del proceso
+        logging.exception("web_bridge falló sin imprimir resultado")
+        print(json.dumps({"error": f"El puente falló: {type(E).__name__}: {E}",
+                          "tipo": "puente"}, ensure_ascii=False))
+        Codigo = 1
+    sys.exit(Codigo)
+

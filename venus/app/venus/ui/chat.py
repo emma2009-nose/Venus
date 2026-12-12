@@ -2542,6 +2542,7 @@ class VentanaMemoriza:
                             Ingles=Ingles, NivelIngles=NivelIngles,
                             HistorialChat=list(self._HistorialIA[-8:]),
                             Acceso=self.PermisoTerminal,
+                            Adjuntos=list(AdjuntosEnvio),
                         )
                         self._ActivarProteccion()
                         try:
@@ -2576,7 +2577,8 @@ class VentanaMemoriza:
                             Internet=self.InternetActiva,
                             Control=self.ControlEquipo,
                             Acceso=self.PermisoTerminal,
-                            CompartirCuadernos=self.CompartirMemoria)
+                            CompartirCuadernos=self.CompartirMemoria,
+                            Adjuntos=list(AdjuntosEnvio))
                         Respuesta = OrquestadorObj.Preguntar(PreguntaIA)
                         if Cancelar.is_set() or Solicitud != self._Solicitud:
                             return
@@ -2965,7 +2967,6 @@ class VentanaMemoriza:
         if getattr(self, "GuardianClics", None) is not None:
             Controlador.AntesDeClic = self.GuardianClics.preparar
             Controlador.DespuesDeClic = self.GuardianClics.quitar
-        Controlador.CierreBloqueado = True
 
     def _DesactivarProteccion(self):
         Controlador.AntesDeClic = None

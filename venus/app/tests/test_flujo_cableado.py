@@ -100,7 +100,7 @@ def test_llamada_web_lleva_el_prompt_de_ingles(monkeypatch):
         ModeloActivo = "modelo"
 
         def Completar(self, Mensajes, MaxTokens=None, SistemaExtra=None,
-                      IgnorarPrompts=True, AlFragmento=None):
+                      IgnorarPrompts=True, AlFragmento=None, Adjuntos=None):
             Capturado["mensaje"] = Mensajes[-1]["content"]
             Capturado["sistema"] = SistemaExtra or ""
             return "respuesta"
@@ -137,7 +137,7 @@ def test_instantaneo_web_manda_solo_el_prompt(monkeypatch):
         Motor = SimpleNamespace(Directo=False)
 
         def Completar(self, Mensajes, MaxTokens=None, SistemaExtra=None,
-                      IgnorarPrompts=True, AlFragmento=None):
+                      IgnorarPrompts=True, AlFragmento=None, Adjuntos=None):
             self.Visto = Mensajes[-1]["content"]
             return "ok"
 

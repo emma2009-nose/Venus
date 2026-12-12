@@ -6,7 +6,8 @@ class MotorFalso:
     def __init__(self):
         self.Visto = None
 
-    def Llamar(self, Conversacion, Tokens=None, AlFragmento=None):
+    def Llamar(self, Conversacion, Tokens=None, AlFragmento=None,
+               Adjuntos=None):
         self.Visto = Conversacion
         return "respuesta", "stop"
 

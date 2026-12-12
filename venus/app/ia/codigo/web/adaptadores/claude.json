@@ -6,6 +6,11 @@
   "detener": "button[aria-label=\"Stop\"], button[aria-label=\"Detener\"]",
   "respuesta": ".font-claude-response",
   "subir": "input[type=\"file\"]",
+  "subir_archivos": "input[type=\"file\"]",
+  "adjuntar": [
+    "button[aria-label*=\"Attach\" i]",
+    "button[aria-label*=\"Adjuntar\" i]"
+  ],
   "adjunto_listo": "",
   "estable_ms": 1500,
   "chats": {

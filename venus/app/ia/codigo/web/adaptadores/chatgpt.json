@@ -1,0 +1,17 @@
+{
+  "sitio": "chatgpt",
+  "url_nueva": "https://chatgpt.com/",
+  "entrada": "div.ProseMirror[contenteditable=\"true\"], #prompt-textarea",
+  "enviar": "",
+  "detener": "button[data-testid=\"stop-button\"], button[aria-label*=\"Stop\" i], button[aria-label*=\"Detener\" i]",
+  "respuesta": "[data-content-search-unit-key$=\":assistant\"]",
+  "subir": "input[type=file]",
+  "excluir_texto": ".sr-only",
+  "sin_sesion": "button:has-text(\"Iniciar sesión\"), button:has-text(\"Log in\"), a[href*=\"/auth/login\"]",
+  "sesion_obligatoria": true,
+  "estable_ms": 1500,
+  "chats": {
+    "url_re": "/c/[0-9a-zA-Z-]+",
+    "lista": "a[href*='/c/']"
+  }
+}

@@ -147,4 +147,9 @@ def test_web_directo_no_envuelve_ni_duplica(monkeypatch, tmp_path):
         P, {"sitio": "ejemplo", "url_nueva": "https://chat.ejemplo.com"})
     M.Directo = True
     M.Llamar([{"role": "user", "content": "hola"}])
-    assert Visto["stdin"] == "hola"
+    # Directo: el texto va tal cual, sin envoltorio de reglas, pero con el
+    # recordatorio final (sin él la web contesta como chat).
+    assert Visto["stdin"].startswith("hola")
+    assert "REGLAS DEL SISTEMA" not in Visto["stdin"]
+    assert "[RECORDATORIO]" in Visto["stdin"]
+    assert Visto["stdin"].count("hola") == 1
