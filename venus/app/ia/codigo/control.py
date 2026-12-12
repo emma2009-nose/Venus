@@ -548,7 +548,7 @@ class ServicioCaptura:
     def __init__(self, Padre=None):
         Helper = _RutaHelperCaptura()
         self.Proceso = subprocess.Popen(
-            [_PythonCaptura(), "-u", str(Helper), ""],
+            [_PythonCaptura(), "-u", str(Helper), str(Padre or "")],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True, bufsize=1,
             start_new_session=True,
