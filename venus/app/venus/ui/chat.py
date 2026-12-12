@@ -113,6 +113,7 @@ class VentanaMemoriza:
         self.CampoEntrada = None
         self._PlaceholderActivo = False
         self._Registro = []
+        self._AdjuntosRegistro = []
         self.Transcripcion = None
         self.TerminalActiva = False
         self.NivelIA = "medio"
@@ -167,6 +168,7 @@ class VentanaMemoriza:
         self._MensajesEnCurso = 0
         self.Transcripcion = None
         self._Registro = []
+        self._AdjuntosRegistro = []
         self._IdConversacion = None
         self._InstruccionesChat = ""
         self.CompartirMemoria = False
@@ -1502,6 +1504,7 @@ class VentanaMemoriza:
             self.Transcripcion.delete("1.0", tk.END)
             self.Transcripcion.configure(state=tk.DISABLED)
         self._Registro.clear()
+        self._AdjuntosRegistro.clear()
         self._RangosMensajes.clear()
         self._TextoMenu = ""
         self._CancelarPulsacionLarga()
@@ -1528,6 +1531,7 @@ class VentanaMemoriza:
             return
         Repetir = bool(self._Registro) and self._Registro[-1][0] == Quien
         self._Registro.append((Quien, Texto))
+        self._AdjuntosRegistro.append(list(Adjuntos or []))
         if Quien == "User":
             Base, Nombre = "user", EtiquetaUsuario()
         elif Quien == "Venus":
@@ -1547,15 +1551,24 @@ class VentanaMemoriza:
                 tk.END, "Pensando…\n", (Base, "razonamiento"))
             self.Transcripcion.insert(
                 tk.END, Razonamiento[:3000].rstrip() + "\n", (Base, "razonamiento"))
-        for Ruta in (Adjuntos or []):
-            Ruta = Path(Ruta)
-            try:
-                Tamano = Ruta.stat().st_size
-            except OSError:
-                Tamano = 0
+        for Dato in (Adjuntos or []):
+            if isinstance(Dato, dict):
+                Ruta = Path(Dato.get("r") or Dato.get("ruta")
+                            or Dato.get("n") or "")
+                Nombre = Dato.get("n") or Ruta.name or "archivo"
+                Tipo = Dato.get("t") or Ruta.suffix
+                Tamano = Dato.get("s") or 0
+            else:
+                Ruta = Path(Dato)
+                Nombre = Ruta.name
+                Tipo = Ruta.suffix
+                try:
+                    Tamano = Ruta.stat().st_size
+                except OSError:
+                    Tamano = 0
             Tarjeta = TarjetaAdjunto(
-                self.Transcripcion, Nombre=Ruta.name, Ruta=Ruta,
-                Tipo=Ruta.suffix, Tamano=Tamano)
+                self.Transcripcion, Nombre=Nombre, Ruta=Ruta,
+                Tipo=Tipo, Tamano=Tamano)
             self.Transcripcion.window_create(tk.END, window=Tarjeta)
             self.Transcripcion.insert(tk.END, "\n")
         try:
@@ -2305,8 +2318,33 @@ class VentanaMemoriza:
         self._CopiarAlPortapapeles(Texto)
         self.AgregarTexto("Sistema", "Chat copiado al portapapeles.")
 
-    def _TextoHistorial(self):
-        Partes = [f"{Quien}: {Texto}" for Quien, Texto in self._Registro]
+    @staticmethod
+    def _DatoAdjunto(Dato):
+        if isinstance(Dato, dict):
+            return dict(Dato)
+        Ruta = Path(Dato)
+        try:
+            Rel = Ruta.relative_to(RutaManuales).as_posix()
+        except ValueError:
+            Rel = str(Ruta)
+        try:
+            Tamano = Ruta.stat().st_size
+        except OSError:
+            Tamano = 0
+        return {"n": Ruta.name, "t": Ruta.suffix, "s": Tamano, "r": Rel}
+
+    def _TextoHistorial(self, ConAdjuntos=False):
+        Partes = []
+        for Indice, (Quien, Texto) in enumerate(self._Registro):
+            Partes.append(f"{Quien}: {Texto}")
+            if ConAdjuntos and Indice < len(self._AdjuntosRegistro):
+                for Dato in self._AdjuntosRegistro[Indice]:
+                    Datos = self._DatoAdjunto(Dato)
+                    if not Datos.get("n"):
+                        continue
+                    Partes.append("[[VENUS_ADJUNTO:"
+                                  + json.dumps(Datos, ensure_ascii=False)
+                                  + "]]")
         return "\n\n".join(Partes) + ("\n\n" if Partes else "")
 
     def _InsertarHistorialGuardado(self, Contenido):
@@ -2317,7 +2355,25 @@ class VentanaMemoriza:
             return
         for Turno in Turnos:
             Quien = "User" if Turno["role"] == "user" else "Venus"
-            self.AgregarTexto(Quien, Turno["content"])
+            Adjuntos = self._ResolverAdjuntos(Turno.get("adjuntos"))
+            self.AgregarTexto(Quien, Turno["content"], Adjuntos=Adjuntos)
+
+    def _ResolverAdjuntos(self, Datos):
+        Resultado = []
+        for Dato in Datos or []:
+            if not isinstance(Dato, dict):
+                continue
+            Rel = str(Dato.get("r") or Dato.get("n") or "")
+            Ruta = Path(Rel)
+            if not Ruta.is_absolute():
+                Ruta = Path(RutaManuales) / Ruta
+            Resultado.append({
+                "n": Dato.get("n") or Ruta.name,
+                "t": Dato.get("t") or Ruta.suffix,
+                "s": Dato.get("s") or 0,
+                "r": str(Ruta),
+            })
+        return Resultado
 
     def Enviar(self, Texto=None, TextoIA=None, Visible=None, SoloP=False,
                Adjuntos=None):
@@ -2975,7 +3031,7 @@ class VentanaMemoriza:
         """
         if self.BaseDatos is None:
             return
-        Contenido = self._TextoHistorial()
+        Contenido = self._TextoHistorial(ConAdjuntos=True)
         if not Contenido.strip():
             return
         try:
@@ -3023,7 +3079,9 @@ class VentanaMemoriza:
         Aviso = None
         try:
             Turnos = ParsearHistorial(Contenido)
-            self._HistorialIA = [dict(T) for T in (Turnos or [])]
+            self._HistorialIA = [
+                {"role": T.get("role"), "content": T.get("content", "")}
+                for T in (Turnos or [])]
             self._ActualizarCadena()
         except Exception:
             logging.exception(

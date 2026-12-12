@@ -12,6 +12,7 @@ from ia.codigo.proveedores import CargarTodas, Completa, EtiquetaPerfilActivo
 
 from .. import state
 from ..config import RutaManuales, VersionApp
+from ..rag import Extensiones as ExtensionesManual
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, punto, rect, rect_redondeado, texto
 
@@ -152,11 +153,18 @@ class Inicio(Lienzo):
             Carpeta = Path(RutaManuales)
             if Carpeta.is_dir():
                 for Ruta in Carpeta.rglob("*"):
-                    if Ruta.is_file() and Ruta.suffix.lower() in (".txt", ".docx"):
-                        try:
-                            Archivos.append((Ruta.name, Ruta.stat().st_size))
-                        except OSError:
-                            continue
+                    if not Ruta.is_file():
+                        continue
+                    if Ruta.suffix.lower() not in ExtensionesManual:
+                        continue
+                    Relativa = Ruta.relative_to(Carpeta)
+                    if Ruta.name.startswith("~$") or any(
+                            Parte.startswith(".") for Parte in Relativa.parts):
+                        continue
+                    try:
+                        Archivos.append((Ruta.name, Ruta.stat().st_size))
+                    except OSError:
+                        continue
         except Exception:
             return []
         Archivos.sort(key=lambda Par: Par[0].lower())

@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 
@@ -7,6 +8,8 @@ from . import state
 from .config import LargoMaxNombre, NombrePredeterminado
 
 EtiquetaTurno = re.compile(r"^(User|Venus|Sistema): ", re.MULTILINE)
+EtiquetaAdjunto = re.compile(
+    r"^\[\[VENUS_ADJUNTO:(.*?)\]\][ \t]*$", re.MULTILINE)
 EtiquetaImagen = re.compile(r"\[imagen:\s*([^\]\n]+?)\s*\]", re.IGNORECASE)
 
 EtiquetaRespuesta = re.compile(
@@ -207,19 +210,42 @@ def EtiquetaUsuario():
     return state.NombreUsuario if state.NombreUsuario != NombrePredeterminado else "User"
 
 
+def _QuitarAdjuntos(Texto):
+    Adjuntos = []
+
+    def _Guardar(Marca):
+        try:
+            Datos = json.loads(Marca.group(1))
+        except (TypeError, ValueError):
+            return ""
+        if isinstance(Datos, dict):
+            Adjuntos.append(Datos)
+        return ""
+
+    return EtiquetaAdjunto.sub(_Guardar, Texto).strip(), Adjuntos
+
+
 def ParsearHistorial(Contenido):
     Marcas = list(EtiquetaTurno.finditer(Contenido))
     Turnos = []
     for Indice, Marca in enumerate(Marcas):
         Fin = Marcas[Indice + 1].start() if Indice + 1 < len(Marcas) else len(Contenido)
-        Texto = Contenido[Marca.end():Fin].strip()
+        Texto, Adjuntos = _QuitarAdjuntos(Contenido[Marca.end():Fin])
         if Marca.group(1) == "Sistema" or not Texto:
             continue
         Rol = "user" if Marca.group(1) == "User" else "assistant"
         if Turnos and Turnos[-1][0] == Rol:
             Turnos[-1][1] += "\n\n" + Texto
+            if Adjuntos:
+                Turnos[-1][2].extend(Adjuntos)
         else:
-            Turnos.append([Rol, Texto])
+            Turnos.append([Rol, Texto, list(Adjuntos)])
     while Turnos and Turnos[0][0] != "user":
         Turnos.pop(0)
-    return [{"role": Rol, "content": TextoTurno} for Rol, TextoTurno in Turnos]
+    Salida = []
+    for Rol, TextoTurno, Adjuntos in Turnos:
+        Turno = {"role": Rol, "content": TextoTurno}
+        if Adjuntos:
+            Turno["adjuntos"] = Adjuntos
+        Salida.append(Turno)
+    return Salida
