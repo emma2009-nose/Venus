@@ -230,7 +230,7 @@ def test_permiso_perezoso_solo_cuando_la_ia_lo_pide(monkeypatch):
     assert any(P.get("type") == "image_url" for P in Segunda)
 
 
-def test_si_rechaza_pantalla_sigue_sin_pedir(monkeypatch):
+def test_rechazo_pantalla_se_puede_reintentar(monkeypatch):
     Agente, Nodos, Llamadas = _AgenteLazy(
         monkeypatch,
         ['{"accion":"pedir_vision"}',
@@ -240,7 +240,9 @@ def test_si_rechaza_pantalla_sigue_sin_pedir(monkeypatch):
     assert Llamadas["Autorizar"] == 1
     assert Llamadas["Capturar"] == 0
     assert Agente.Vision is False
-    assert Agente.VisionCapaz is False
+    assert Agente.VisionCapaz is True
+    assert Agente._PedirVision() is False
+    assert Llamadas["Autorizar"] == 2
 
 
 def test_accion_terminal_directa_se_ejecuta(monkeypatch):
@@ -276,10 +278,11 @@ def test_accion_terminal_directa_se_ejecuta(monkeypatch):
     assert "contenido" in TextoSegundo
 
 
-def test_rechazo_vision_persiste_entre_agentes(monkeypatch):
+def test_rechazo_vision_no_bloquea_agentes_nuevos(monkeypatch):
     _Instalar(monkeypatch, _Proveedor("P", "api", 1))
+    LlamadasAutorizar = []
     monkeypatch.setattr(AV.control, "AutorizarCaptura",
-                        lambda *A, **K: False)
+                        lambda *A, **K: LlamadasAutorizar.append(True) or False)
     Llamadas = []
     def Nodo(P):
         N = NodoFalso(P, EsWeb=False)
@@ -293,10 +296,11 @@ def test_rechazo_vision_persiste_entre_agentes(monkeypatch):
     monkeypatch.setattr(AV, "NodoIA", Nodo)
     Primero = AV.AgenteVenus(Terminal=True)
     assert Primero._Bucle("abre Ajustes") == "ok"
-    assert Primero.VisionCapaz is False
+    assert Primero.VisionCapaz is True
     Segundo = AV.AgenteVenus(Terminal=True)
-    assert Segundo.VisionCapaz is False
+    assert Segundo.VisionCapaz is True
     assert Segundo._PedirVision() is False
+    assert len(LlamadasAutorizar) == 2
 
 
 def test_corta_bucle_de_comando_repetido(monkeypatch):
@@ -362,3 +366,21 @@ def test_prompt_web_no_incluye_rol_completo(monkeypatch):
     assert "REGLAS DE P" not in Agente.InstruccionesPrompt
     assert "VENUS — ROL PRINCIPAL" not in Agente.InstruccionesPrompt
     assert "modo web" in Agente.InstruccionesPrompt.lower()
+
+
+def test_captura_fallida_permite_volver_a_pedir_permiso(monkeypatch):
+    Agente, _Nodos, Llamadas = _AgenteLazy(monkeypatch, [], True)
+    assert Agente._PedirVision() is True
+    assert Llamadas["Autorizar"] == 1
+    Agente._PerderVision()
+    assert Agente.Vision is False
+    assert Agente.VisionCapaz is True
+    assert Agente._PedirVision(Forzar=True) is True
+    assert Llamadas["Autorizar"] == 2
+
+
+def test_pedir_vision_explicito_reautoriza(monkeypatch):
+    Agente, _Nodos, Llamadas = _AgenteLazy(monkeypatch, [], True)
+    Agente.Vision = True
+    assert Agente._PedirVision(Forzar=True) is True
+    assert Llamadas["Autorizar"] == 1

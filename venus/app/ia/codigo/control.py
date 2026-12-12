@@ -666,7 +666,10 @@ def AutorizarCaptura(Padre=None, Espera=10):
     Hilo.join(max(1, float(Espera)))
     if Hilo.is_alive():
         logging.warning("La captura de pantalla no respondió en %ss", Espera)
+        _CerrarServicio()
         return False
+    if not Resultado[0]:
+        _CerrarServicio()
     return Resultado[0]
 
 
@@ -686,6 +689,7 @@ def CapturarPantalla(Padre=None, Completa=False):
         try:
             _ObtenerServicio(Padre).Capturar(Ruta)
         except Exception as Error:
+            _CerrarServicio()
             raise RuntimeError(f"No se pudo capturar la pantalla: {Error}") from Error
     if Imagen is None:
         raise RuntimeError("Pillow no está disponible para preparar la captura.")

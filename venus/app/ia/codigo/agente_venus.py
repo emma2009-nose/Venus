@@ -154,8 +154,8 @@ class AgenteVenus:
                 Adaptador.get("subir") or Adaptador.get("pasos_subir"))
         self.MaxPasos = 20 if self.EsWeb else 10
         self._ClaveVision = getattr(self.P, "Id", None)
-        self.VisionCapaz = (bool(self.AdmiteImagenes)
-                            and self._ClaveVision not in _VISION_RECHAZADA)
+        # La capacidad depende del proveedor, no de un rechazo anterior.
+        self.VisionCapaz = bool(self.AdmiteImagenes)
         self.Nivel = (limites.nivelDeProveedor(self.P) if self.P is not None
                       else "apiGratis")
         if limites.esLocal(self.Nivel):
@@ -214,9 +214,17 @@ class AgenteVenus:
             "Venus quiere ejecutar en la terminal:",
             [{"tipo": "terminal", "comando": Comando, "peligroso": True}]))
 
-    def _PedirVision(self):
+    def _PerderVision(self):
+        """El permiso o la captura dejó de ser válidos; se puede reintentar."""
+        self.Vision = False
+        self._VisionFalló = True
+        self._VisionRechazada = True
+        self.Capturas = []
+        self.CacheValida = False
+
+    def _PedirVision(self, Forzar=False):
         """Permiso de pantalla bajo demanda; False = seguir en terminal."""
-        if self.Vision:
+        if self.Vision and not Forzar:
             return True
         if not self.VisionCapaz:
             return False
@@ -227,16 +235,12 @@ class AgenteVenus:
             logging.exception("Falló el permiso de pantalla")
             Autorizado = False
         if not Autorizado:
-            self.Vision = False
-            self.VisionCapaz = False
-            self.AdmiteImagenes = False
-            self._VisionRechazada = True
-            _VISION_RECHAZADA.add(self._ClaveVision)
+            self._PerderVision()
             self._Avisar("Venus · sin pantalla; sigo con terminal…")
             return False
         self.Vision = True
+        self._VisionFalló = False
         self._VisionRechazada = False
-        _VISION_RECHAZADA.discard(self._ClaveVision)
         self.Capturas = []
         self.CacheValida = False
         self._Avisar("Venus · pantalla autorizada…")
@@ -449,6 +453,7 @@ class AgenteVenus:
             try:
                 self.Capturas.append(control.CapturarPantalla(self.Padre))
             except Exception as Error:
+                self._PerderVision()
                 return f"No pude tomar la captura: {Error}"
             if Indice < self.CapturasIniciales - 1:
                 time.sleep(0.25)
@@ -542,6 +547,7 @@ class AgenteVenus:
                 try:
                     Captura = control.CapturarPantalla(self.Padre)
                 except Exception as Error:
+                    self._PerderVision()
                     return f"No pude ver la pantalla: {Error}"
                 self.UltimaCaptura = Captura
                 self.CacheValida = True
@@ -623,12 +629,11 @@ class AgenteVenus:
                     (time.perf_counter() - InicioLlamada) * 1000)
             except Exception as Error:
                 if not ModoTexto and self.Vision:
-                    self.Vision = False
+                    # El proveedor rechazó la imagen: eso sí es falta de
+                    # capacidad, no un permiso que se pueda reintentar.
+                    self._PerderVision()
                     self.AdmiteImagenes = False
-                    self._VisionFalló = True
-                    _VISION_RECHAZADA.add(self._ClaveVision)
-                    self.Capturas = []
-                    self.CacheValida = False
+                    self.VisionCapaz = False
                     ModoTexto = True
                     Historial.append(
                         "[VISIÓN NO DISPONIBLE] La web no aceptó la foto. "
@@ -683,7 +688,7 @@ class AgenteVenus:
             if Accion == "pedir_vision":
                 if not self.VisionCapaz:
                     Historial.append("VISIÓN NO DISPONIBLE: sigue con terminal.")
-                elif self._PedirVision():
+                elif self._PedirVision(Forzar=True):
                     ModoTexto = False
                     Historial.append("VISIÓN AUTORIZADA: ya puedes capturar.")
                 else:
@@ -778,6 +783,7 @@ class AgenteVenus:
                     try:
                         self.Capturas.append(control.CapturarPantalla(self.Padre))
                     except Exception as Error:
+                        self._PerderVision()
                         return f"No pude tomar la captura: {Error}"
                     if _Indice < Cantidad - 1:
                         time.sleep(Espera)
