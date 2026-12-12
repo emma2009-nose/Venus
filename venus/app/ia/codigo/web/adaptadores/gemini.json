@@ -1,7 +1,7 @@
 {
   "sitio": "gemini",
   "url_nueva": "https://gemini.google.com/app",
-  "entrada": "div.ql-editor",
+  "entrada": "div.ql-editor, rich-textarea div[contenteditable=\"true\"], div[contenteditable=\"true\"][role=\"textbox\"]",
   "enviar": "button[aria-label*=\"Enviar\"], button[aria-label*=\"Send message\"], button[aria-label*=\"Send\"]",
   "detener": "button[aria-label*=\"Detener\"], button[aria-label*=\"Stop\"]",
   "respuesta": ".model-response-text",
@@ -16,7 +16,17 @@
   ],
   "adjunto_listo": "",
   "cargando": "mat-spinner[aria-label=\"Cargando imagen\"], mat-spinner[aria-label=\"Loading image\"]",
+  "excluir_texto": ".cdk-visually-hidden, .sr-only, [class*=\"visually-hidden\"]",
+  "contexto_lleno": [
+    "text=Esta conversación es demasiado larga",
+    "text=Has llegado al límite de esta conversación",
+    "text=límite de longitud de la conversación",
+    "text=This conversation is too long",
+    "text=You've reached the conversation limit",
+    "text=conversation length limit"
+  ],
   "sin_sesion": "button:has-text(\"Iniciar sesión\"), button:has-text(\"Sign in\")",
+  "sesion_obligatoria": true,
   "estable_ms": 1500,
   "chats": {
     "url_re": "/app/[0-9a-zA-Z]{6,}",
