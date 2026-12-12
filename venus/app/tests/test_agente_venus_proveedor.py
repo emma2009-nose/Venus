@@ -388,3 +388,28 @@ def test_pedir_vision_explicito_reautoriza(monkeypatch):
     Agente.Vision = True
     assert Agente._PedirVision(Forzar=True) is True
     assert Llamadas["Autorizar"] == 1
+
+
+def test_web_niega_terminal_y_luego_emite_comando(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "web", 1))
+    Ejecutados = []
+    class NodoWebNiega(NodoFalso):
+        def __init__(self, P):
+            super().__init__(P, EsWeb=True,
+                             Motor=SimpleNamespace(A={"subir": ""}))
+            self.Secuencia = [
+                "No tengo acceso a tu terminal desde este chat.",
+                '(-Venus)ls -lah ~/Escritorio(Venus-)',
+                '{"accion":"responder","texto":"listo"}',
+            ]
+        def Completar(self, Mensajes, **K):
+            self.Mensajes.extend(Mensajes)
+            return self.Secuencia.pop(0)
+    monkeypatch.setattr(AV, "NodoIA", lambda P: NodoWebNiega(P))
+    monkeypatch.setattr(AV.control, "EjecutarAccion",
+                        lambda Elemento, Captura, Autorizado=False:
+                        (Ejecutados.append(Elemento.get("comando", ""))
+                         or "archivo.txt"))
+    Agente = AV.AgenteVenus(Terminal=True)
+    assert Agente._Bucle("q hay en mi escritorio") == "listo"
+    assert Ejecutados == ["ls -lah ~/Escritorio"]

@@ -134,6 +134,15 @@ def _PideTerminal(Texto):
     return bool(_PIDE_TERMINAL.search(Texto or ""))
 
 
+def _NiegaAcceso(Texto):
+    """True si la IA dice que no tiene terminal/acceso al equipo."""
+    Bajo = (Texto or "").lower()
+    return any(Frase in Bajo for Frase in (
+        "no tengo acceso", "no puedo acceder", "desde este chat",
+        "desde aquí no puedo", "no puedo ver tu", "no tengo forma",
+        "no tengo acceso al terminal", "no puedo ejecutar comandos"))
+
+
 def _PareceAnuncio(Texto):
     """True si el texto anuncia una acción en vez de ejecutarla."""
     Bajo = (Texto or "").lower()
@@ -610,6 +619,13 @@ class AgenteVenus:
                        + ReglaVision + Orden + ReglaWeb)
             if not self.EsWeb:
                 Prefijo += "\n\n" + CONTRATO_LOCAL
+            else:
+                Prefijo += ("\n\n[TERMINAL WEB]\n"
+                            "Tienes terminal real. Para ejecutar, responde "
+                            '{"accion":"terminal","comando":"..."} o '
+                            "(-Venus)comando(Venus-). "
+                            "No respondas que no tienes acceso.\n"
+                            + EntornoLocal())
             if ModoTexto:
                 if self.VisionCapaz and not self.Vision:
                     Prefijo += (
@@ -724,8 +740,22 @@ class AgenteVenus:
                 continue
             if (Datos is None and self.EsWeb
                     and not contrato.PareceAccion(Salida)):
+                if (self.Terminal and _PideTerminal(Objetivo)
+                        and _NiegaAcceso(Salida)):
+                    if not self._NudgeTerminal:
+                        self._NudgeTerminal = True
+                        Historial.append(
+                            "AVISO: SÍ tienes terminal real en el equipo del "
+                            "usuario. No respondas que no tienes acceso. "
+                            "Ejecuta tú el comando: responde SOLO con "
+                            '{"accion":"terminal","comando":"..."} o '
+                            "(-Venus)comando(Venus-). Después usa la salida.")
+                        self._Avisar("Venus web · reclamando terminal…")
+                        continue
+                    return ("El modelo web no emitió un comando de terminal. "
+                            "No se aceptó su negativa como respuesta.")
                 # La web contestó en prosa lo que pidió el usuario: eso ES la
-                # respuesta, no un fallo de formato. Cero ronda de reparación.
+                # respuesta, no un fallo de formato.
                 TextoProsa = (Salida or "").strip()
                 if TextoProsa:
                     logging.info("Venus web: prosa aceptada como respuesta")
