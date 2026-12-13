@@ -113,8 +113,15 @@ CONTRATO_WEB_VENUS = (
     '{"tipo":"click","x":100,"y":200}]}\n'
     '{"accion":"capturar","cantidad":1}\n'
     '{"accion":"pedir_vision"}\n'
-    "Para ratón usa píxeles reales de la pantalla; el ESTADO indica el "
-    "tamaño real. Elige tú entre terminal y visión/ratón."
+    "Si necesitas pantalla o ratón, escribe exactamente esta línea: "
+    "pedir:permiso\n"
+    "Para ratón puedes usar mover, click, mantener, arrastrar y tecla. "
+    "Ejemplos: {\"tipo\":\"mover\",\"x\":100,\"y\":200,"
+    "\"duracion\":1,\"pasos\":30}, "
+    "{\"tipo\":\"mantener\",\"x\":100,\"y\":200,\"segundos\":2}, "
+    "{\"tipo\":\"arrastrar\",\"x\":100,\"y\":200,\"x2\":500,"
+    "\"y2\":400}, {\"tipo\":\"tecla\",\"tecla\":\"w\","
+    "\"duracion\":2}. Usa píxeles reales de la pantalla."
 )
 
 CONTRATO_WEB_GEMINI = (
@@ -129,12 +136,15 @@ CONTRATO_WEB_GEMINI = (
     "\n[VISIÓN OBLIGATORIA]\n"
     "Si la tarea implica ver ventanas, botones, juegos o mover el ratón, "
     'responde EXACTAMENTE: {"accion":"pedir_vision"}\n'
+    "También puedes escribir la línea exacta: pedir:permiso\n"
     "No hagas clics ni muevas el ratón antes de recibir la captura. "
     "No respondas que no tienes acceso.\n"
     "\n[RATÓN]\n"
     "Cuando ya tengas captura, para mover o pulsar responde SOLO: "
     '{"accion":"actuar","acciones":[{"tipo":"mover","x":100,"y":200},'
     '{"tipo":"click","x":100,"y":200}]}\n'
+    "También puedes usar: mantener (clic sostenido con segundos), "
+    "arrastrar (x,y,x2,y2), mover con duracion/pasos y tecla con duracion.\n"
     "No respondas que no tienes ratón. Usa píxeles reales de la captura."
 )
 
@@ -153,28 +163,6 @@ _PIDE_TERMINAL = re.compile(
 
 def _PideTerminal(Texto):
     return bool(_PIDE_TERMINAL.search(Texto or ""))
-
-
-def _NiegaAcceso(Texto):
-    """True si la IA dice que no tiene terminal/acceso al equipo."""
-    Bajo = (Texto or "").lower()
-    return any(Frase in Bajo for Frase in (
-        "no tengo acceso", "no puedo acceder", "desde este chat",
-        "desde aquí no puedo", "no puedo ver tu", "no tengo forma",
-        "no tengo acceso al terminal", "no puedo ejecutar comandos"))
-
-
-def _NiegaControl(Texto):
-    """True si el modelo web dice que no puede mover el ratón."""
-    Bajo = (Texto or "").lower()
-    return any(Frase in Bajo for Frase in (
-        "no dispongo de una acción de ratón",
-        "no dispongo de accion de raton",
-        "no puedo mover el ratón",
-        "no puedo mover el raton",
-        "no tengo control de ratón",
-        "no tengo control del ratón",
-        "no tengo ratón", "no tengo raton"))
 
 
 def _PareceAnuncio(Texto):
@@ -801,50 +789,8 @@ class AgenteVenus:
                 continue
             if (Datos is None and self.EsWeb
                     and not contrato.PareceAccion(Salida)):
-                if (TipoTarea in ("visual", "hibrida")
-                        and self.VisionCapaz and not self.Vision):
-                    if not self._NudgeVision:
-                        self._NudgeVision = True
-                        Historial.append(
-                            "VISIÓN PENDIENTE: no tienes captura. Si la tarea "
-                            "necesita ver, responde SOLO "
-                            '{"accion":"pedir_vision"}. No respondas en prosa.')
-                        self._Avisar("Venus web · pidiendo visión a la IA…")
-                        continue
-                    if self._VisionDeReserva():
-                        ModoTexto = False
-                        Historial.append(
-                            "VISIÓN AUTORIZADA: ya hay captura; usa ratón/"
-                            "teclado o responde con el resultado.")
-                        continue
-                    return ("El modelo web no pidió la captura necesaria. "
-                            "No se ejecutó ninguna acción de visión.")
-                if (self.Terminal and _PideTerminal(Objetivo)
-                        and _NiegaAcceso(Salida)):
-                    if not self._NudgeTerminal:
-                        self._NudgeTerminal = True
-                        Historial.append(
-                            "AVISO: SÍ tienes terminal real en el equipo del "
-                            "usuario. No respondas que no tienes acceso. "
-                            "Ejecuta tú el comando: responde SOLO con "
-                            '{"accion":"terminal","comando":"..."} o '
-                            "(-Venus)comando(Venus-). Después usa la salida.")
-                        self._Avisar("Venus web · reclamando terminal…")
-                        continue
-                    return ("El modelo web no emitió un comando de terminal. "
-                            "No se aceptó su negativa como respuesta.")
-                if (self.Vision and not self._NudgeControl
-                        and _NiegaControl(Salida)):
-                    self._NudgeControl = True
-                    Historial.append(
-                        "RATÓN: Sí puedes usar ratón. Responde SOLO con "
-                        '{"accion":"actuar","acciones":[{"tipo":"mover",'
-                        '"x":100,"y":200},{"tipo":"click","x":100,"y":200}]}. '
-                        "No respondas que no tienes ratón.")
-                    self._Avisar("Venus web · reclamando acción de ratón…")
-                    continue
-                # La web contestó en prosa lo que pidió el usuario: eso ES la
-                # respuesta, no un fallo de formato.
+                # La IA web decide. Si no pidió permiso ni emitió acción,
+                # su prosa es la respuesta final; no se adivina intención.
                 TextoProsa = (Salida or "").strip()
                 if TextoProsa:
                     logging.info("Venus web: prosa aceptada como respuesta")
@@ -874,9 +820,11 @@ class AgenteVenus:
             Accion = str(Datos.get("accion", "")).lower()
             if Accion in ("terminal", "capturar", "pedir_vision", "actuar"):
                 self._IntentoTerminal = True
-            if Accion == "pedir_vision":
+            if Accion in ("pedir_vision", "solicitar_permiso"):
                 if not self.VisionCapaz:
                     Historial.append("VISIÓN NO DISPONIBLE: sigue con terminal.")
+                elif getattr(self, "_PermisoPendiente", False):
+                    Historial.append("PERMISO YA SOLICITADO: espera la respuesta.")
                 elif self._PedirVision(Forzar=True):
                     ModoTexto = False
                     Historial.append("VISIÓN AUTORIZADA: ya puedes capturar.")
@@ -885,34 +833,6 @@ class AgenteVenus:
                 continue
             if Accion == "responder":
                 TextoRespuesta = str(Datos.get("texto", "")).strip()
-                if (self.EsWeb and TipoTarea in ("visual", "hibrida")
-                        and self.VisionCapaz and not self.Vision):
-                    if not self._NudgeVision:
-                        self._NudgeVision = True
-                        Historial.append(
-                            "VISIÓN PENDIENTE: no tienes captura. Si la tarea "
-                            "necesita ver, responde SOLO "
-                            '{"accion":"pedir_vision"}. No respondas en prosa.')
-                        self._Avisar("Venus web · pidiendo visión a la IA…")
-                        continue
-                    if self._VisionDeReserva():
-                        ModoTexto = False
-                        Historial.append(
-                            "VISIÓN AUTORIZADA: ya hay captura; usa ratón/"
-                            "teclado o responde con el resultado.")
-                        continue
-                    return ("El modelo web no pidió la captura necesaria. "
-                            "No se ejecutó ninguna acción de visión.")
-                if (self.EsWeb and self.Vision and not self._NudgeControl
-                        and _NiegaControl(TextoRespuesta)):
-                    self._NudgeControl = True
-                    Historial.append(
-                        "RATÓN: Sí puedes usar ratón. Responde SOLO con "
-                        '{"accion":"actuar","acciones":[{"tipo":"mover",'
-                        '"x":100,"y":200},{"tipo":"click","x":100,"y":200}]}. '
-                        "No respondas que no tienes ratón.")
-                    self._Avisar("Venus web · reclamando acción de ratón…")
-                    continue
                 if (not self.EsWeb and self.Acciones and not self._CierrePedido
                         and ("no tengo acceso" in TextoRespuesta.lower()
                              or "no puedo ver" in TextoRespuesta.lower())):

@@ -3,6 +3,7 @@
 Se comprueba sobre un canvas Tk real, sin abrir ventana visible. Sin
 ``DISPLAY`` el test se omite.
 """
+import gc
 import os
 import tkinter as tk
 
@@ -24,22 +25,27 @@ def Raiz():
     Ventana.withdraw()
     yield Ventana
     try:
+        Ventana.quit()
         Ventana.destroy()
     except tk.TclError:
         pass
+    # Tcl no es thread-safe: liberar aquí los objetos Tk antes de que otros
+    # tests (p. ej. captura de pantalla) lancen hilos.
+    gc.collect()
+
+
+def _cabecera(Raiz, Ancho, Perfil="Prueba"):
+    Cab = CabeceraConsola(
+        Raiz, "normal", False, Perfil, AlMemoria=lambda: None)
+    Cab.pack(fill=tk.X)
+    # La raíz está retirada: se simula el ancho real sin mapear la ventana.
+    Cab.winfo_width = lambda: Ancho
+    Cab.redibujar()
+    return Cab
 
 
 def test_chip_memoria_centrado(Raiz):
-    # Un canvas dentro de una raíz retirada mide 1 px: se mapea fuera de
-    # pantalla para que Tk calcule el ancho real de la cabecera.
-    Raiz.geometry("1200x120+3000+3000")
-    Raiz.deiconify()
-    Raiz.update()
-    Cab = CabeceraConsola(
-        Raiz, "normal", False, "Prueba", AlMemoria=lambda: None)
-    Cab.pack(fill=tk.X)
-    Raiz.update()
-    Cab.redibujar()
+    Cab = _cabecera(Raiz, 1200)
 
     Textos = [Item for Item in Cab.find_withtag("cab:memoria")
               if Cab.type(Item) == "text"]
@@ -54,3 +60,24 @@ def test_chip_memoria_centrado(Raiz):
     for Item in Ovalos:
         _X1, Y1, _X2, Y2 = Cab.coords(Item)
         assert (Y1 + Y2) / 2 == 32
+
+
+
+
+def test_orden_idiomas_memoria_perfil(Raiz):
+    Cab = _cabecera(Raiz, 1106, "Venus")
+    Modo = Cab.bbox("cab:modo:normal")
+    Idioma = Cab.bbox("cab:idioma")
+    Memoria = Cab.bbox("cab:memoria")
+    Perfil = Cab.bbox("cab:perfil")
+    assert Modo and Idioma and Memoria and Perfil
+    assert Modo[2] < Idioma[0]
+    assert Idioma[2] <= Memoria[0]
+    assert Memoria[2] <= Perfil[0]
+
+
+def test_ventana_estrecha_conserva_idiomas_y_oculta_memoria(Raiz):
+    Cab = _cabecera(Raiz, 900, "Venus")
+    assert Cab.bbox("cab:idioma"), "idiomas debería seguir visible"
+    assert Cab.bbox("cab:perfil"), "el perfil debería seguir visible"
+    assert Cab.bbox("cab:memoria") is None, "memoria se omite si no cabe"

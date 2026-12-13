@@ -390,31 +390,6 @@ def test_pedir_vision_explicito_reautoriza(monkeypatch):
     assert Llamadas["Autorizar"] == 1
 
 
-def test_web_niega_terminal_y_luego_emite_comando(monkeypatch):
-    _Instalar(monkeypatch, _Proveedor("P", "web", 1))
-    Ejecutados = []
-    class NodoWebNiega(NodoFalso):
-        def __init__(self, P):
-            super().__init__(P, EsWeb=True,
-                             Motor=SimpleNamespace(A={"subir": ""}))
-            self.Secuencia = [
-                "No tengo acceso a tu terminal desde este chat.",
-                '(-Venus)ls -lah ~/Escritorio(Venus-)',
-                '{"accion":"responder","texto":"listo"}',
-            ]
-        def Completar(self, Mensajes, **K):
-            self.Mensajes.extend(Mensajes)
-            return self.Secuencia.pop(0)
-    monkeypatch.setattr(AV, "NodoIA", lambda P: NodoWebNiega(P))
-    monkeypatch.setattr(AV.control, "EjecutarAccion",
-                        lambda Elemento, Captura, Autorizado=False:
-                        (Ejecutados.append(Elemento.get("comando", ""))
-                         or "archivo.txt"))
-    Agente = AV.AgenteVenus(Terminal=True)
-    assert Agente._Bucle("q hay en mi escritorio") == "listo"
-    assert Ejecutados == ["ls -lah ~/Escritorio"]
-
-
 def test_web_visual_pide_pantalla_cuando_la_ia_lo_pide(monkeypatch):
     _Instalar(monkeypatch, _Proveedor("P", "web", 1))
     Vistos = {"autorizar": 0, "capturar": 0, "imagen": False, "llamadas": 0}
@@ -433,6 +408,9 @@ def test_web_visual_pide_pantalla_cuando_la_ia_lo_pide(monkeypatch):
                     for P in Contenido)
             if Vistos["llamadas"] == 1:
                 return '{"accion":"pedir_vision"}'
+            if Vistos["llamadas"] == 2:
+                return ('{"accion":"actuar","acciones":'
+                        '[{"tipo":"mover","x":10,"y":20}]}')
             return '{"accion":"responder","texto":"ok"}'
     monkeypatch.setattr(AV, "NodoIA", lambda P: NodoWebVisual(P))
     monkeypatch.setattr(AV.control, "AutorizarCaptura",
@@ -450,151 +428,11 @@ def test_web_visual_pide_pantalla_cuando_la_ia_lo_pide(monkeypatch):
     assert Vistos["imagen"] is True
 
 
-def test_gemini_recibe_vision_tras_negarse(monkeypatch):
-    """Gemini no obedece "pedir_vision": Venus pide la pantalla por su cuenta."""
-    _Instalar(monkeypatch, _Proveedor("P", "web", 1))
-    Vistos = {"autorizar": 0, "llamadas": 0, "imagen": False, "eventos": []}
-    class NodoGemini(NodoFalso):
-        def __init__(self, P):
-            super().__init__(P, EsWeb=True,
-                             Motor=SimpleNamespace(A={
-                                 "sitio": "gemini",
-                                 "subir": "input[type=file]"}))
-        def Completar(self, Mensajes, **K):
-            self.Mensajes.extend(Mensajes)
-            Vistos["llamadas"] += 1
-            Vistos["eventos"].append("ia")
-            Contenido = Mensajes[-1].get("content")
-            if isinstance(Contenido, list):
-                Vistos["imagen"] = Vistos["imagen"] or any(
-                    isinstance(P, dict) and P.get("type") == "image_url"
-                    for P in Contenido)
-            if Vistos["llamadas"] <= 2:
-                return ('{"accion":"responder","texto":'
-                        '"No tengo control de ratón."}')
-            return '{"accion":"responder","texto":"ok"}'
-    monkeypatch.setattr(AV, "NodoIA", lambda P: NodoGemini(P))
-
-    def Autorizar(*A, **K):
-        Vistos["autorizar"] += 1
-        Vistos["eventos"].append("permiso")
-        return True
-    monkeypatch.setattr(AV.control, "AutorizarCaptura", Autorizar)
-    monkeypatch.setattr(AV.control, "CapturarPantalla",
-                        lambda *A, **K: {
-                            "b64": "QUJD", "ancho": 1920, "alto": 1080,
-                            "pantalla_ancho": 1920, "pantalla_alto": 1080})
-    Agente = AV.AgenteVenus(Terminal=True)
-    Salida = Agente._Bucle("abre Heroic y usa el mouse")
-    assert Salida == "ok"
-    assert Agente.SitioWeb == "gemini"
-    assert Vistos["eventos"][0] == "ia"  # no se pide pantalla antes de la IA
-    assert Vistos["autorizar"] == 1
-    assert Vistos["imagen"] is True
-
-
-def test_web_visual_pide_pantalla_tras_la_negativa(monkeypatch):
-    _Instalar(monkeypatch, _Proveedor("P", "web", 1))
-    Vistos = {"autorizar": 0, "llamadas": 0, "eventos": []}
-    class NodoProsa(NodoFalso):
-        def __init__(self, P):
-            super().__init__(P, EsWeb=True,
-                             Motor=SimpleNamespace(A={"sitio": "gemini",
-                                                      "subir": "input[type=file]"}))
-        def Completar(self, Mensajes, **K):
-            self.Mensajes.extend(Mensajes)
-            Vistos["llamadas"] += 1
-            Vistos["eventos"].append("ia")
-            if Vistos["llamadas"] <= 2:
-                return "Necesito ver la pantalla para continuar."
-            return '{"accion":"responder","texto":"ok"}'
-    monkeypatch.setattr(AV, "NodoIA", lambda P: NodoProsa(P))
-
-    def Autorizar(*A, **K):
-        Vistos["autorizar"] += 1
-        Vistos["eventos"].append("permiso")
-        return True
-    monkeypatch.setattr(AV.control, "AutorizarCaptura", Autorizar)
-    monkeypatch.setattr(AV.control, "CapturarPantalla",
-                        lambda *A, **K: {
-                            "b64": "QUJD", "ancho": 1920, "alto": 1080,
-                            "pantalla_ancho": 1920, "pantalla_alto": 1080})
-    Agente = AV.AgenteVenus(Terminal=True)
-    Salida = Agente._Bucle("abre Heroic y usa el mouse")
-    assert Salida == "ok"
-    assert Vistos["eventos"][:2] == ["ia", "ia"]
-    assert "permiso" in Vistos["eventos"]
-    assert Vistos["autorizar"] == 1
-
-
-def test_web_visual_sin_permiso_no_captura(monkeypatch):
-    _Instalar(monkeypatch, _Proveedor("P", "web", 1))
-    Vistos = {"autorizar": 0, "capturar": 0, "llamadas": 0}
-    class NodoProsa(NodoFalso):
-        def __init__(self, P):
-            super().__init__(P, EsWeb=True,
-                             Motor=SimpleNamespace(A={"sitio": "gemini",
-                                                      "subir": "input[type=file]"}))
-        def Completar(self, Mensajes, **K):
-            self.Mensajes.extend(Mensajes)
-            Vistos["llamadas"] += 1
-            return "No tengo control de ratón."
-    monkeypatch.setattr(AV, "NodoIA", lambda P: NodoProsa(P))
-
-    def Autorizar(*A, **K):
-        Vistos["autorizar"] += 1
-        return False
-    monkeypatch.setattr(AV.control, "AutorizarCaptura", Autorizar)
-    monkeypatch.setattr(AV.control, "CapturarPantalla",
-                        lambda *A, **K: (Vistos.__setitem__(
-                            "capturar", Vistos["capturar"] + 1) or {
-                            "b64": "QUJD", "ancho": 1920, "alto": 1080,
-                            "pantalla_ancho": 1920, "pantalla_alto": 1080}))
-    Agente = AV.AgenteVenus(Terminal=True)
-    Salida = Agente._Bucle("abre Heroic y usa el mouse")
-    assert "no pidió la captura" in Salida
-    assert Vistos["autorizar"] == 1
-    assert Vistos["capturar"] == 0
-    assert Vistos["llamadas"] == 2
-
-
 def test_contrato_gemini_incluye_actuar():
     from ia.codigo.agente_venus import CONTRATO_WEB_GEMINI
     assert '"accion":"actuar"' in CONTRATO_WEB_GEMINI
     assert "RATÓN" in CONTRATO_WEB_GEMINI
     assert "no tienes ratón" in CONTRATO_WEB_GEMINI
-
-
-def test_web_nudge_cuando_niega_raton(monkeypatch):
-    _Instalar(monkeypatch, _Proveedor("P", "web", 1))
-    Ejecutados = []
-    class NodoNiegaRaton(NodoFalso):
-        def __init__(self, P):
-            super().__init__(P, EsWeb=True,
-                             Motor=SimpleNamespace(A={"sitio": "gemini",
-                                                      "subir": "input[type=file]"}))
-            self.Secuencia = [
-                '{"accion":"responder","texto":"No dispongo de una acción '
-                'de ratón o teclado."}',
-                '{"accion":"actuar","resumen":"mover","acciones":'
-                '[{"tipo":"mover","x":100,"y":200}]}',
-                '{"accion":"responder","texto":"ok"}',
-            ]
-        def Completar(self, Mensajes, **K):
-            self.Mensajes.extend(Mensajes)
-            return self.Secuencia.pop(0)
-    monkeypatch.setattr(AV, "NodoIA", lambda P: NodoNiegaRaton(P))
-    monkeypatch.setattr(AV.control, "CapturarPantalla",
-                        lambda *A, **K: {
-                            "b64": "QUJD", "ancho": 1920, "alto": 1080,
-                            "pantalla_ancho": 1920, "pantalla_alto": 1080})
-    monkeypatch.setattr(AV.control, "EjecutarAccion",
-                        lambda Accion, Captura, Autorizado=False:
-                        (Ejecutados.append(Accion) or "OK"))
-    Agente = AV.AgenteVenus(Terminal=True, Vision=True)
-    assert Agente._Bucle("mueve el mouse") == "ok"
-    assert Ejecutados
-    assert Ejecutados[0]["tipo"] == "mover"
 
 
 def test_permiso_tardio_no_cierra_servicio_antes_de_tiempo(monkeypatch):
@@ -609,3 +447,63 @@ def test_permiso_tardio_no_cierra_servicio_antes_de_tiempo(monkeypatch):
     assert Cerrados == []
     time.sleep(0.5)
     assert Cerrados
+
+
+def test_contratos_web_incluyen_acciones_sostenidas():
+    from ia.codigo.agente_venus import (CONTRATO_WEB_GEMINI,
+                                        CONTRATO_WEB_VENUS)
+    for Texto in (CONTRATO_WEB_GEMINI, CONTRATO_WEB_VENUS):
+        assert "mantener" in Texto
+        assert "arrastrar" in Texto
+        assert "duracion" in Texto
+        assert "tecla" in Texto
+
+
+def test_pedir_permiso_web_dispara_captura(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "web", 1))
+    Vistos = {"autorizar": 0, "capturar": 0, "llamadas": 0}
+    class NodoPermiso(NodoFalso):
+        def __init__(self, P):
+            super().__init__(P, EsWeb=True,
+                             Motor=SimpleNamespace(A={"sitio": "gemini",
+                                                      "subir": "input[type=file]"}))
+            self.Secuencia = ["pedir:permiso",
+                              '{"accion":"responder","texto":"ok"}']
+        def Completar(self, Mensajes, **K):
+            self.Mensajes.extend(Mensajes)
+            Vistos["llamadas"] += 1
+            return self.Secuencia.pop(0)
+    monkeypatch.setattr(AV, "NodoIA", lambda P: NodoPermiso(P))
+    monkeypatch.setattr(AV.control, "AutorizarCaptura",
+                        lambda *A, **K: (Vistos.__setitem__(
+                            "autorizar", Vistos["autorizar"] + 1) or True))
+    monkeypatch.setattr(AV.control, "CapturarPantalla",
+                        lambda *A, **K: (Vistos.__setitem__(
+                            "capturar", Vistos["capturar"] + 1) or {
+                            "b64": "QUJD", "ancho": 1920, "alto": 1080,
+                            "pantalla_ancho": 1920, "pantalla_alto": 1080}))
+    Agente = AV.AgenteVenus(Terminal=True)
+    assert Agente._Bucle("mueve el mouse") == "ok"
+    assert Vistos["autorizar"] == 1
+    assert Vistos["capturar"] >= 1
+
+
+def test_prosa_sin_permiso_no_captura(monkeypatch):
+    _Instalar(monkeypatch, _Proveedor("P", "web", 1))
+    Vistos = {"autorizar": 0}
+    class NodoProsa(NodoFalso):
+        def __init__(self, P):
+            super().__init__(P, EsWeb=True,
+                             Motor=SimpleNamespace(A={"sitio": "gemini",
+                                                      "subir": "input[type=file]"}))
+        def Completar(self, Mensajes, **K):
+            self.Mensajes.extend(Mensajes)
+            return "No puedo mover el mouse, pero puedo explicarte."
+    monkeypatch.setattr(AV, "NodoIA", lambda P: NodoProsa(P))
+    monkeypatch.setattr(AV.control, "AutorizarCaptura",
+                        lambda *A, **K: (Vistos.__setitem__(
+                            "autorizar", Vistos["autorizar"] + 1) or True))
+    Agente = AV.AgenteVenus(Terminal=True)
+    Salida = Agente._Bucle("mueve el mouse")
+    assert Salida.startswith("No puedo mover")
+    assert Vistos["autorizar"] == 0

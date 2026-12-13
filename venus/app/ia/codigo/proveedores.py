@@ -770,6 +770,9 @@ def CargarTodas(ParaUso=False):
             Efectivo = replace(
                 Extra, Id=Principal.Id, Rol="P",
                 Nombre=(Extra.Alias or Principal.Nombre))
+            # El Id visible sigue siendo el del principal, pero el chat
+            # se guarda en la configuración de la IA extra real.
+            Efectivo.IdConfig = Extra.Id
             return [Efectivo if P.Id == Principal.Id else P
                     for P in Lista if P.Id not in Extras]
     return [P for P in Lista if P.Id not in Extras]

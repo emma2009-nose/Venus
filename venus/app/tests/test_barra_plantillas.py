@@ -4,6 +4,7 @@ Se crea una raíz de Tk **retirada**: no aparece ninguna ventana, pero el
 canvas existe de verdad y se puede comprobar que la zona nueva está dibujada
 y que su clic llama a lo que tiene que llamar. Sin DISPLAY se omite.
 """
+import gc
 import os
 import tkinter as tk
 
@@ -25,9 +26,13 @@ def Raiz():
     Ventana.withdraw()
     yield Ventana
     try:
+        Ventana.quit()
         Ventana.destroy()
     except tk.TclError:
         pass
+    # Tcl no es thread-safe: liberar aquí los objetos Tk antes de que otros
+    # tests (p. ej. captura de pantalla) lancen hilos.
+    gc.collect()
 
 
 def test_la_flecha_de_plantillas_se_dibuja(Raiz):

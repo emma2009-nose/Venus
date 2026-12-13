@@ -21,6 +21,8 @@ import re
 _TERMINAL_LINEA = re.compile(r"TERMINAL\s*:\s*(.+)$", re.IGNORECASE)
 #: Una línea que pide la captura de pantalla.
 _FOTO_LINEA = re.compile(r"FOTO\s*:\s*(?:pedir|s[ií]|yes)$", re.IGNORECASE)
+#: Comando explícito: la IA decide cuándo pedir pantalla/ratón.
+_PERMISO_LINEA = re.compile(r"^pedir\s*:\s*permiso$", re.IGNORECASE)
 #: Marcador clásico de Venus: (-Venus)comando(Venus-).
 _MARCADOR_VENUS = re.compile(r"\(-Venus\)(.*?)\(Venus-\)", re.DOTALL)
 #: Línea de shell suelta.
@@ -127,6 +129,8 @@ def AccionDeTexto(Texto):
         if _FOTO_LINEA.fullmatch(Linea):
             PideFoto = True
             continue
+        if _PERMISO_LINEA.fullmatch(Linea):
+            return {"accion": "solicitar_permiso"}
         return None  # hay texto de más: no es un marcador puro
     if Comandos:
         if len(Comandos) > 1:
@@ -135,6 +139,13 @@ def AccionDeTexto(Texto):
     if PideFoto:
         return {"accion": "pedir_vision"}
     return None
+
+
+def EsPermiso(Texto):
+    """True solo si la respuesta pide permiso de forma explícita."""
+    Datos = ExtraerJson(Texto) or AccionDeTexto(Texto)
+    return bool(Datos and str(Datos.get("accion", "")).lower()
+                in ("solicitar_permiso", "pedir_vision"))
 
 
 def PareceAccion(Texto):

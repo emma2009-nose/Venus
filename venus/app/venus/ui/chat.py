@@ -2819,7 +2819,8 @@ class VentanaMemoriza:
         if not Nombre:
             return False
         try:
-            GuardarConfig(Proveedor.Id, ChatWeb=Nombre)
+            IdGuardar = getattr(Proveedor, "IdConfig", Proveedor.Id)
+            GuardarConfig(IdGuardar, ChatWeb=Nombre)
         except Exception as E:
             messagebox.showerror("Chats web", f"No se pudo guardar:\n{E}",
                                  parent=self.VentanaMemoriza)

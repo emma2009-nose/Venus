@@ -343,6 +343,85 @@ class Dispositivo:
         self.EventoAbs(EV_ABS, ABS_Y, ValY)
         self.X, self.Y = X, Y
 
+    def _Boton(self, Boton):
+        return {"izq": BTN_LEFT, "der": BTN_RIGHT,
+                "medio": BTN_MIDDLE}.get(str(Boton).lower(), BTN_LEFT)
+
+    def Presionar(self, Boton="izq"):
+        """Baja el botón del ratón sin soltarlo."""
+        if _ES_WINDOWS:
+            Abajo, _ = _BOTONES_WINDOWS.get(
+                str(Boton).lower(), _BOTONES_WINDOWS["izq"])
+            _User32.mouse_event(Abajo, 0, 0, 0, None)
+            return
+        Codigo = self._Boton(Boton)
+        if self.FdAbs is not None:
+            self.EventoAbs(EV_KEY, Codigo, 1)
+        else:
+            self.Evento(EV_KEY, Codigo, 1)
+
+    def Soltar(self, Boton="izq"):
+        """Suelta el botón del ratón."""
+        if _ES_WINDOWS:
+            _, Arriba = _BOTONES_WINDOWS.get(
+                str(Boton).lower(), _BOTONES_WINDOWS["izq"])
+            _User32.mouse_event(Arriba, 0, 0, 0, None)
+            return
+        Codigo = self._Boton(Boton)
+        if self.FdAbs is not None:
+            self.EventoAbs(EV_KEY, Codigo, 0)
+        else:
+            self.Evento(EV_KEY, Codigo, 0)
+
+    def MoverSuave(self, X, Y, Duracion=1.0, Pasos=30,
+                   Ancho=1920, Alto=1080):
+        """Mueve el cursor en pasos intermedios durante ``Duracion``."""
+        Duracion = max(0.05, min(30.0, float(Duracion or 1.0)))
+        Pasos = max(1, min(200, int(Pasos or 30)))
+        InicioX, InicioY = self.Posicion()
+        for Paso in range(1, Pasos + 1):
+            T = Paso / Pasos
+            self.Mover(InicioX + (X - InicioX) * T,
+                       InicioY + (Y - InicioY) * T,
+                       Ancho, Alto)
+            time.sleep(Duracion / Pasos)
+
+    def PresionarTecla(self, Tecla):
+        """Mantiene una tecla simple pulsada (sin combinaciones)."""
+        Nombre = str(Tecla or "").strip().lower()
+        if not Nombre:
+            return
+        if _ES_WINDOWS:
+            Vk = _NOMBRES_TECLA_WINDOWS.get(Nombre)
+            if Vk is None and len(Nombre) == 1:
+                Vk = ord(Nombre.upper())
+            if Vk is not None:
+                self._EnviarWindows(Vk, 0, 0)
+            return
+        Codigo = _NOMBRES_TECLA.get(Nombre)
+        if Codigo is None and len(Nombre) == 1:
+            Codigo = _LETRAS.get(Nombre) or _NUMEROS.get(Nombre)
+        if Codigo is not None:
+            self.Evento(EV_KEY, Codigo, 1)
+
+    def SoltarTecla(self, Tecla):
+        """Suelta una tecla simple previamente pulsada."""
+        Nombre = str(Tecla or "").strip().lower()
+        if not Nombre:
+            return
+        if _ES_WINDOWS:
+            Vk = _NOMBRES_TECLA_WINDOWS.get(Nombre)
+            if Vk is None and len(Nombre) == 1:
+                Vk = ord(Nombre.upper())
+            if Vk is not None:
+                self._EnviarWindows(Vk, 0, _TECLA_ARRIBA)
+            return
+        Codigo = _NOMBRES_TECLA.get(Nombre)
+        if Codigo is None and len(Nombre) == 1:
+            Codigo = _LETRAS.get(Nombre) or _NUMEROS.get(Nombre)
+        if Codigo is not None:
+            self.Evento(EV_KEY, Codigo, 0)
+
     def Click(self, Boton="izq"):
         if _ES_WINDOWS:
             Abajo, Arriba = _BOTONES_WINDOWS.get(
@@ -351,8 +430,7 @@ class Dispositivo:
             time.sleep(0.02)
             _User32.mouse_event(Arriba, 0, 0, 0, None)
             return
-        Codigo = {"izq": BTN_LEFT, "der": BTN_RIGHT, "medio": BTN_MIDDLE}.get(
-            str(Boton).lower(), BTN_LEFT)
+        Codigo = self._Boton(Boton)
         if self.FdAbs is not None:
             self.EventoAbs(EV_KEY, Codigo, 1)
             self.EventoAbs(EV_KEY, Codigo, 0)
@@ -1531,7 +1609,7 @@ def EjecutarAccion(Accion, Captura, Autorizado=False):
     EscalaX = Ancho / max(1, Captura.get("ancho") or Ancho)
     EscalaY = Alto / max(1, Captura.get("alto") or Alto)
     try:
-        if Tipo in ("mover", "click", "doble_click"):
+        if Tipo in ("mover", "click", "doble_click", "mantener"):
             global _UltimaPos
             if "x" in Accion and "y" in Accion:
                 X, Y = float(Accion["x"]), float(Accion["y"])
@@ -1540,32 +1618,87 @@ def EjecutarAccion(Accion, Captura, Autorizado=False):
                 X, Y = _UltimaPos if _UltimaPos else (0.0, 0.0)
             DestinoX = X * EscalaX
             DestinoY = Y * EscalaY
-            # Mover el puntero sobre Venus es inofensivo; pulsar, no.
             if Tipo != "mover":
                 Zona = ZonaProtegida(DestinoX, DestinoY)
                 if Zona:
                     return (f"BLOQUEADO: {Zona.get('nombre', 'zona protegida')}."
                             f" {Zona.get('motivo', '')}".strip())
-            if Tipo in ("click", "doble_click") and callable(AntesDeClic):
+            if Tipo in ("click", "doble_click", "mantener") and callable(AntesDeClic):
                 if not AntesDeClic():
                     return ("BLOQUEADO: no pude activar la protección "
                             "de los botones de Venus.")
                 ProteccionActiva = True
+            if Tipo == "mover" and Accion.get("duracion"):
+                Dispositivo.Obtener().MoverSuave(
+                    DestinoX, DestinoY,
+                    Accion.get("duracion", 1.0),
+                    Accion.get("pasos", 30), Ancho, Alto)
+            else:
+                Dispositivo.Obtener().Mover(DestinoX, DestinoY, Ancho, Alto)
+            if Tipo == "mover":
+                return (f"OK: mover en ({Accion.get('x')}, "
+                        f"{Accion.get('y')})")
+            time.sleep(0.12)
+            Boton = Accion.get("boton", "izq")
+            if Tipo == "click":
+                Dispositivo.Obtener().Click(Boton)
+            elif Tipo == "doble_click":
+                Dispositivo.Obtener().Click(Boton)
+                time.sleep(0.08)
+                Dispositivo.Obtener().Click(Boton)
+            else:
+                Segundos = max(0.05, min(30.0,
+                                          float(Accion.get("segundos", 0.5))))
+                Dispositivo.Obtener().Presionar(Boton)
+                try:
+                    time.sleep(Segundos)
+                finally:
+                    Dispositivo.Obtener().Soltar(Boton)
+            return f"OK: {Tipo} en ({Accion.get('x')}, {Accion.get('y')})"
+        if Tipo == "arrastrar":
+            X, Y = float(Accion.get("x", 0)), float(Accion.get("y", 0))
+            X2, Y2 = float(Accion.get("x2", X)), float(Accion.get("y2", Y))
+            _UltimaPos = (X2, Y2)
+            DestinoX, DestinoY = X * EscalaX, Y * EscalaY
+            DestinoX2, DestinoY2 = X2 * EscalaX, Y2 * EscalaY
+            for Punto in ((DestinoX, DestinoY), (DestinoX2, DestinoY2)):
+                Zona = ZonaProtegida(*Punto)
+                if Zona:
+                    return (f"BLOQUEADO: {Zona.get('nombre', 'zona protegida')}."
+                            f" {Zona.get('motivo', '')}".strip())
+            if callable(AntesDeClic):
+                if not AntesDeClic():
+                    return ("BLOQUEADO: no pude activar la protección "
+                            "de los botones de Venus.")
+                ProteccionActiva = True
+            Boton = Accion.get("boton", "izq")
             Dispositivo.Obtener().Mover(DestinoX, DestinoY, Ancho, Alto)
             time.sleep(0.12)
-            if Tipo == "click":
-                Dispositivo.Obtener().Click(Accion.get("boton", "izq"))
-            elif Tipo == "doble_click":
-                Dispositivo.Obtener().Click(Accion.get("boton", "izq"))
-                time.sleep(0.08)
-                Dispositivo.Obtener().Click(Accion.get("boton", "izq"))
-            return f"OK: {Tipo} en ({Accion.get('x')}, {Accion.get('y')})"
+            Dispositivo.Obtener().Presionar(Boton)
+            try:
+                Dispositivo.Obtener().MoverSuave(
+                    DestinoX2, DestinoY2,
+                    Accion.get("segundos", 1.0),
+                    Accion.get("pasos", 30), Ancho, Alto)
+            finally:
+                Dispositivo.Obtener().Soltar(Boton)
+            return f"OK: arrastrar a ({X2}, {Y2})"
         if Tipo == "escribir":
             Dispositivo.Obtener().Escribir(Accion.get("texto", ""))
             return "OK: texto escrito"
         if Tipo == "tecla":
-            Dispositivo.Obtener().Tecla(Accion.get("tecla", "enter"))
-            return f"OK: tecla {Accion.get('tecla')}"
+            Tecla = Accion.get("tecla", "enter")
+            if Accion.get("duracion"):
+                Segundos = max(0.05, min(30.0,
+                                          float(Accion.get("duracion", 0.5))))
+                Dispositivo.Obtener().PresionarTecla(Tecla)
+                try:
+                    time.sleep(Segundos)
+                finally:
+                    Dispositivo.Obtener().SoltarTecla(Tecla)
+                return f"OK: tecla {Tecla} durante {Segundos}s"
+            Dispositivo.Obtener().Tecla(Tecla)
+            return f"OK: tecla {Tecla}"
         if Tipo == "terminal":
             return "TERMINAL:\n" + str(EjecutarTerminal(
                 Accion.get("comando", ""), Autorizado=Autorizado))

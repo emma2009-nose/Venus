@@ -91,9 +91,43 @@ class CabeceraConsola(tk.Canvas):
 
         Perfil = (self.Perfil or "Sin perfil")[:16]
         AnchoPerfil = min(tokens.AnchoTexto(self, Perfil, "pequeno") + 24, 142)
-        DerechaPerfil = Ancho - 186
+        DerechaPerfil = Ancho - 99
         IzquierdaPerfil = DerechaPerfil - AnchoPerfil
-        self._DibujarMemoria(Pal, X, IzquierdaPerfil)
+
+        InglesOk = ((self.Modo == "normal" and self.Permitidos.get("normal"))
+                    or (self.Modo == "profesor" and self.Permitidos.get("profesor")))
+        EtiquetaIdioma = ("ES" if not self.Ingles
+                          else f"EN · N{self.Nivel}")
+        ColorIdioma = Pal["oro"] if self.Ingles else Pal["medio"]
+
+        # Orden del grupo derecho: idiomas · memoria · perfil · menú.
+        AnchoES = 99
+        AnchoMemoria = 104
+        DerechaMemoria = IzquierdaPerfil - 20
+        IzquierdaMemoria = DerechaMemoria - AnchoMemoria
+        MuestraMemoria = IzquierdaMemoria >= X + 16
+
+        DerechaES = IzquierdaPerfil - 20
+        IzquierdaES = DerechaES - AnchoES
+        if MuestraMemoria and InglesOk:
+            DerechaES = IzquierdaMemoria - 10
+            IzquierdaES = DerechaES - AnchoES
+            if IzquierdaES < X + 16:
+                MuestraMemoria = False
+        if not MuestraMemoria:
+            DerechaES = IzquierdaPerfil - 20
+            IzquierdaES = DerechaES - AnchoES
+        MuestraES = bool(InglesOk) and (IzquierdaES >= X + 16)
+
+        if MuestraMemoria:
+            self._DibujarMemoria(Pal, IzquierdaMemoria, DerechaMemoria)
+        if MuestraES:
+            rect_redondeado(
+                self, IzquierdaES, 18, DerechaES, 46, 8,
+                Pal["superficie"], Pal["borde"], 1, Tags=("cab:idioma",))
+            texto(self, (IzquierdaES + DerechaES) / 2, 32, EtiquetaIdioma,
+                  "dato", ColorIdioma, "center", Tags=("cab:idioma",))
+
         rect_redondeado(
             self, IzquierdaPerfil, 18, DerechaPerfil, 46, 9,
             Pal["superficie"], Pal["borde"], 1, Tags=("cab:perfil",))
@@ -105,17 +139,6 @@ class CabeceraConsola(tk.Canvas):
                       lambda E: self._HoverPerfil(True))
         self.tag_bind("cab:perfil", "<Leave>",
                       lambda E: self._HoverPerfil(False))
-        InglesOk = ((self.Modo == "normal" and self.Permitidos.get("normal"))
-                    or (self.Modo == "profesor" and self.Permitidos.get("profesor")))
-        if InglesOk:
-            EtiquetaIdioma = ("ES" if not self.Ingles
-                              else f"EN · N{self.Nivel}")
-            ColorIdioma = Pal["oro"] if self.Ingles else Pal["medio"]
-            rect_redondeado(
-                self, Ancho - 176, 18, Ancho - 70, 46, 8,
-                Pal["superficie"], Pal["borde"], 1, Tags=("cab:idioma",))
-            texto(self, Ancho - 123, 32, EtiquetaIdioma, "dato", ColorIdioma,
-                  "center", Tags=("cab:idioma",))
         self.BotonMenu.configure(bg=Fondo, fg=Pal["medio"])
         self.BotonMenu.place(x=Ancho - 62, y=12, width=46, height=38)
         self.BotonMenu.lift()
@@ -134,14 +157,11 @@ class CabeceraConsola(tk.Canvas):
                           lambda E: self.configure(cursor=""))
         self._Enlazar("cab:perfil", self.AlPerfil)
 
-    def _DibujarMemoria(self, Pal, Desde, Hasta):
+    def _DibujarMemoria(self, Pal, X1, X2):
         """Chip «memoria»: recuerda otros chats solo si está activo."""
         if not callable(self.AlMemoria):
             return
-        Ancho = 104
-        X1 = Desde + 12
-        X2 = min(X1 + Ancho, Hasta - 10)
-        if X2 - X1 < Ancho - 8:
+        if X2 - X1 < 96:
             return  # ventana estrecha: el chip se omite, no se solapa
         Activa = bool(self.Memoria)
         Color = Pal["oro"] if Activa else Pal["medio"]
