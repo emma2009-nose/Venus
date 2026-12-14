@@ -29,13 +29,13 @@ def TextoRazonamiento2():
         return ""
 
 
-def _RutaArchivo(Nombre):
-    """Archivo del prompt de botón, o None si no vive en activables/."""
-    Ruta = _ACTIVABLES / f"{Nombre}.txt"
-    if Ruta.is_file():
-        return Ruta
-    Ruta = _RUTA / f"{Nombre}.txt"
-    return Ruta if Ruta.is_file() else None
+def _RutaArchivo(Nombre, Variante=None):
+    """Archivo del prompt de botón (activables/ o raíz), con su variante."""
+    for Base in (f"activables/{Nombre}", Nombre):
+        Ruta = catalogo.RutaDe(Base, Variante)
+        if Ruta is not None:
+            return Ruta
+    return None
 
 
 def _ManualDe(Nombre):
@@ -47,8 +47,8 @@ def _ManualDe(Nombre):
     return catalogo.Leer(Manuales.get(Familia, ""))
 
 
-def _Plantilla(Nombre):
-    Ruta = _RutaArchivo(Nombre)
+def _Plantilla(Nombre, Variante=None):
+    Ruta = _RutaArchivo(Nombre, Variante)
     if Ruta is not None:
         try:
             return Ruta.read_text(encoding="utf-8").strip()
@@ -63,12 +63,16 @@ def ExisteEspecial(Nombre):
     return Nombre in _VALIDOS and bool(_Plantilla(Nombre))
 
 
-def TextoEspecial(Nombre, Texto):
-    """Texto del prompt del botón con la entrada del usuario dentro."""
+def TextoEspecial(Nombre, Texto, Variante=None):
+    """Texto del prompt del botón con la entrada del usuario dentro.
+
+    Variante ("corta"/"completa") elige la versión del archivo
+    (Nombre.<variante>.txt) y, si no existe, cae a Nombre.txt.
+    """
     Nombre = str(Nombre or "").lower()
     if Nombre not in _VALIDOS:
         return Texto
-    Plantilla = _Plantilla(Nombre)
+    Plantilla = _Plantilla(Nombre, Variante)
     if not Plantilla:
         return Texto
     Texto = (Texto or "").strip()

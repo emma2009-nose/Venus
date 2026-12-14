@@ -34,9 +34,9 @@ def Raiz():
     gc.collect()
 
 
-def _cabecera(Raiz, Ancho, Perfil="Prueba"):
+def _cabecera(Raiz, Ancho, Perfil="Prueba", Web=False):
     Cab = CabeceraConsola(
-        Raiz, "normal", False, Perfil, AlMemoria=lambda: None)
+        Raiz, "normal", False, Perfil, AlMemoria=lambda: None, Web=Web)
     Cab.pack(fill=tk.X)
     # La raíz está retirada: se simula el ancho real sin mapear la ventana.
     Cab.winfo_width = lambda: Ancho
@@ -81,3 +81,27 @@ def test_ventana_estrecha_conserva_idiomas_y_oculta_memoria(Raiz):
     assert Cab.bbox("cab:idioma"), "idiomas debería seguir visible"
     assert Cab.bbox("cab:perfil"), "el perfil debería seguir visible"
     assert Cab.bbox("cab:memoria") is None, "memoria se omite si no cabe"
+
+
+def _textos_memoria(Cab):
+    return [Cab.itemcget(Item, "text")
+            for Item in Cab.find_withtag("cab:memoria")
+            if Cab.type(Item) == "text"]
+
+
+def test_chip_historial_en_consola_web(Raiz):
+    Cab = _cabecera(Raiz, 1200, Web=True)
+    assert _textos_memoria(Cab) == ["historial"]
+    Ovalos = [Item for Item in Cab.find_withtag("cab:memoria")
+              if Cab.type(Item) == "oval"]
+    assert Ovalos == [], "historial es un botón, no un interruptor"
+    assert Cab.bbox("cab:memoria"), "historial debe ocupar su hueco"
+
+
+def test_actualizar_cambia_entre_memoria_e_historial(Raiz):
+    Cab = _cabecera(Raiz, 1200, Web=False)
+    assert _textos_memoria(Cab) == ["memoria"]
+    Cab.Actualizar("normal", False, "Prueba", Web=True)
+    assert _textos_memoria(Cab) == ["historial"]
+    Cab.Actualizar("normal", False, "Prueba", Web=False)
+    assert _textos_memoria(Cab) == ["memoria"]

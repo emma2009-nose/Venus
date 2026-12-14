@@ -11,6 +11,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox
 
 from ia.codigo import control as Controlador
+from ia.codigo import limites
 from ia.codigo.flujo import Modos, ErrorConfiguracion, Orquestador
 from ia.codigo.proveedores import (CargarTodas, Completa, EtiquetaPerfilActivo,
                                       TextoFaltantes)
@@ -134,6 +135,9 @@ class VentanaMemoriza:
         self._IdConversacion = None
         self._InstruccionesChat = ""
         self.CompartirMemoria = False
+        self._ChatWeb = False
+        self._ChatWebId = None
+        self._VentanaChatsWeb = None
         self._Cola = ColaPeticiones()
         # --- Voz y menú contextual de los mensajes ---
         self.Voz = None
@@ -167,6 +171,9 @@ class VentanaMemoriza:
         self.BarraAdjuntos = None
         self.GuardianClics = None
         self._ZonasProtegidasUI = []
+        self._ChatWeb = False
+        self._ChatWebId = None
+        self._VentanaChatsWeb = None
         self._AdjuntosManuales = []
         self._MensajesEnCurso = 0
         self.Transcripcion = None
@@ -252,13 +259,15 @@ class VentanaMemoriza:
         self.VentanaMemoriza.cerrarGuardando = self._CerrarChat
         self.VentanaMemoriza.geometry("1060x760")
         self.VentanaMemoriza.minsize(900, 600)
+        self._RefrescarChatWeb()
         self.CabeceraConsola = CabeceraConsola(
             self.VentanaMemoriza, self.Modo, self.ProfeIngles,
             EtiquetaPerfilActivo(), AlModo=self.AlternarModo,
             AlIngles=self.AlternarIngles, AlMenu=self._AbrirMenuCabecera,
             AlPerfil=self._AbrirPerfilCabecera, AlCerrar=self._CerrarChat,
             Permitidos=self._ModosPermitidos(), Nivel=self.NivelIngles,
-            AlIdioma=self.CambiarIdioma, AlMemoria=self._AlternarMemoria,
+            AlIdioma=self.CambiarIdioma,
+            AlMemoria=self._PulsarMemoriaCabecera, Web=self._ChatWeb,
         )
         self.CabeceraConsola.pack(side=tk.TOP, fill=tk.X)
         self.PipelineConsola = PipelineConsola(self.VentanaMemoriza)
@@ -442,6 +451,7 @@ class VentanaMemoriza:
 
     def ConfigCambiada(self):
         """La configuración de APIs/modelos/modo cambió: se relee al enviar."""
+        self._RefrescarChatWeb()
         try:
             self.IAsExtra = [X for X in CargarTodas()
                              if X.Id in (5, 6, 7)]
@@ -471,7 +481,7 @@ class VentanaMemoriza:
                 Cabecera.Actualizar(
                     self.Modo, self.ProfeIngles, EtiquetaPerfilActivo(),
                     self._ModosPermitidos(), self.NivelIngles,
-                    Memoria=self.CompartirMemoria)
+                    Memoria=self.CompartirMemoria, Web=self._ChatWeb)
         except tk.TclError:
             pass
 
@@ -865,6 +875,45 @@ class VentanaMemoriza:
         except Exception:
             logging.exception("No se guardó la memoria del chat")
 
+    def _RefrescarChatWeb(self):
+        """Relee el P efectivo y anota si la consola es de chat web."""
+        try:
+            P = next((X for X in CargarTodas(ParaUso=True)
+                      if X.Rol == "P"), None)
+        except Exception:
+            logging.exception("No se pudo comprobar el tipo de P")
+            P = None
+        self._ChatWeb = bool(
+            P is not None
+            and str(getattr(P, "Tipo", "")).strip().lower() == "web")
+        self._ChatWebId = (
+            (getattr(P, "IdConfig", None) or P.Id) if self._ChatWeb else None)
+
+    def _PulsarMemoriaCabecera(self):
+        """Chip «memoria» o, en chat web, «historial»: abre Chats web."""
+        if getattr(self, "_ChatWeb", False):
+            self._AbrirChatsWebChat()
+        else:
+            self._AlternarMemoria()
+
+    def _AbrirChatsWebChat(self):
+        if not getattr(self, "_ChatWeb", False):
+            return
+        IdIA = getattr(self, "_ChatWebId", None)
+        if not IdIA:
+            return
+        Actual = getattr(self, "_VentanaChatsWeb", None)
+        if Actual is not None:
+            try:
+                if Actual.Ventana.winfo_exists():
+                    Actual.Ventana.lift()
+                    return
+            except (AttributeError, tk.TclError):
+                pass
+        from .chats_web import VentanaChatsWeb
+        self._VentanaChatsWeb = VentanaChatsWeb(
+            self.VentanaMemoriza, IdIA, AlCambiar=self.ConfigCambiada)
+
     def _ElegirPermiso(self, Nivel):
         """Permisos de la terminal en Normal y Profesor."""
         if Nivel not in ("lectura", "escritura", "completo"):
@@ -941,6 +990,8 @@ class VentanaMemoriza:
         except Exception:
             logging.exception("No se pudo guardar la IA activa")
         self._ActualizarEtiquetaIA()
+        self._RefrescarChatWeb()
+        self._PintarBotonModo()
 
     def _ActualizarEtiquetaIA(self):
         if getattr(self, "Compositor", None) is not None:
@@ -1037,10 +1088,10 @@ class VentanaMemoriza:
         self._MenuIAClave = Clave
 
     def _AbrirMenuExplicar(self):
-        """«explicar ▾» (todos los modos)."""
+        """«explicar ▾» (todos los modos): analogía o explicación detallada."""
         self._AbrirMenuBoton("explicar", [
-            ("explicar1", False, self._UsarExplicar1),
-            ("explicar2", False, self._UsarExplicar2),
+            ("analogía", False, self._UsarExplicar1),
+            ("detallado", False, self._UsarExplicar2),
         ], 170)
 
     def _AbrirMenuProfe(self):
@@ -1173,6 +1224,18 @@ class VentanaMemoriza:
                 return Texto.strip()
         return ""
 
+    def _VarianteBoton(self):
+        """Variante del prompt de botón según el nivel del P efectivo."""
+        try:
+            P = next((X for X in CargarTodas(ParaUso=True)
+                      if X.Rol == "P"), None)
+            if P is None:
+                return None
+            return limites.varianteDe(limites.nivelDeProveedor(P))
+        except Exception:
+            logging.exception("No se pudo calcular la variante del prompt")
+            return None
+
     def _UsarBotonPrompt(self, Nombre, Visible=None, Extra="", Texto=None,
                          SinMensaje=False):
         Ultimo = (str(Texto).strip() if Texto else "") or self._UltimoMensajeIA()
@@ -1182,22 +1245,23 @@ class VentanaMemoriza:
                 parent=self.VentanaMemoriza)
             return
         Visible = Visible or Nombre
-        TextoIA = (TextoEspecial(Nombre, Ultimo) + (Extra or "")
+        TextoIA = (TextoEspecial(Nombre, Ultimo, Variante=self._VarianteBoton())
+                   + (Extra or "")
                    + f"\n\n[MENSAJE DEL USUARIO]\n{Visible}")
         self.Enviar(Visible, TextoIA=TextoIA, Visible=Visible, SoloP=True)
 
     def _AbrirMenuResumir(self):
-        """«resumir ▾»: resumen corto (el de siempre) o detallado."""
+        """«resumir ▾»: lo importante o el resumen detallado."""
         self._AbrirMenuBoton("resumir", [
-            ("resumir", False, self._UsarResumir),
-            ("resumir detallado", False, self._UsarResumir2),
+            ("importante", False, self._UsarResumir),
+            ("detallado", False, self._UsarResumir2),
         ], 190)
 
     def _UsarResumir(self, Texto=None):
-        self._UsarBotonPrompt("resumir", Texto=Texto)
+        self._UsarBotonPrompt("resumir", Visible="importante", Texto=Texto)
 
     def _UsarResumir2(self, Texto=None):
-        self._UsarBotonPrompt("resumir2", Visible="resumir detallado",
+        self._UsarBotonPrompt("resumir2", Visible="detallado",
                               Texto=Texto)
 
     def _UsarExplicar(self, Texto=None, Visible="explicar"):
@@ -1222,11 +1286,11 @@ class VentanaMemoriza:
                               Texto=Ultimo)
 
     def _UsarExplicar1(self):
-        """Igual que el «explicar» de siempre."""
-        self._UsarExplicar(Visible="explicar1")
+        """Explicación con analogía (prompt «explicar»)."""
+        self._UsarExplicar(Visible="analogía")
 
     def _UsarExplicar2(self):
-        self._UsarPromptProfesor("explicar2", "explicar2")
+        self._UsarPromptProfesor("explicar2", "detallado")
 
     def _UsarPromptProfesor(self, Nombre, Visible, SinMensaje=False):
         """Opciones de los menús de Profesor: como resumir/explicar, escriben
@@ -1357,7 +1421,7 @@ class VentanaMemoriza:
                 Cabecera.Actualizar(
                     self.Modo, self.ProfeIngles, EtiquetaPerfilActivo(),
                     self._ModosPermitidos(), self.NivelIngles,
-                    Memoria=self.CompartirMemoria)
+                    Memoria=self.CompartirMemoria, Web=self._ChatWeb)
         except tk.TclError:
             pass
         self._PintarPie()

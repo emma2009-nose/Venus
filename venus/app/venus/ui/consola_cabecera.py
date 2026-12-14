@@ -10,7 +10,8 @@ from .kit.lienzo import linea, punto, rect_redondeado, texto
 class CabeceraConsola(tk.Canvas):
     def __init__(self, Master, Modo, Ingles, Perfil, AlModo=None,
                  AlIngles=None, AlMenu=None, AlPerfil=None, AlCerrar=None,
-                 Permitidos=None, Nivel=1, AlIdioma=None, AlMemoria=None):
+                 Permitidos=None, Nivel=1, AlIdioma=None, AlMemoria=None,
+                 Web=False):
         self.paleta = tokens.Paleta()
         Fondo = self._Fondo()
         super().__init__(Master, height=64, bg=Fondo, highlightthickness=0, bd=0)
@@ -25,6 +26,7 @@ class CabeceraConsola(tk.Canvas):
         self.AlPerfil = AlPerfil
         self.AlCerrar = AlCerrar
         self.AlMemoria = AlMemoria
+        self.Web = bool(Web)
         self.Memoria = False
         self.Permitidos = Permitidos or {"normal": True, "generacion": True, "profesor": True}
         self._UltimoMenu = 0.0
@@ -44,12 +46,14 @@ class CabeceraConsola(tk.Canvas):
         return self.paleta["superficie"] if self.paleta.get("tema") == "blueberry" else self.paleta["fondo"]
 
     def Actualizar(self, Modo, Ingles, Perfil, Permitidos=None, Nivel=None,
-                   Memoria=None):
+                   Memoria=None, Web=None):
         self.Modo = Modo
         self.Ingles = Ingles
         self.Perfil = Perfil
         if Memoria is not None:
             self.Memoria = bool(Memoria)
+        if Web is not None:
+            self.Web = bool(Web)
         if Nivel is not None:
             self.Nivel = max(1, min(3, int(Nivel or 1)))
         if Permitidos is not None:
@@ -158,11 +162,18 @@ class CabeceraConsola(tk.Canvas):
         self._Enlazar("cab:perfil", self.AlPerfil)
 
     def _DibujarMemoria(self, Pal, X1, X2):
-        """Chip «memoria»: recuerda otros chats solo si está activo."""
+        """Chip «memoria»; en consola web es «historial» y abre Chats web."""
         if not callable(self.AlMemoria):
             return
         if X2 - X1 < 96:
             return  # ventana estrecha: el chip se omite, no se solapa
+        if self.Web:
+            rect_redondeado(self, X1, 18, X2, 46, 8, Pal["superficie"],
+                            Pal["borde"], 1, ("cab:memoria",))
+            texto(self, (X1 + X2) / 2, 32, "historial", "dato",
+                  Pal["medio"], "center", Tags=("cab:memoria",))
+            self._Enlazar("cab:memoria", self.AlMemoria)
+            return
         Activa = bool(self.Memoria)
         Color = Pal["oro"] if Activa else Pal["medio"]
         rect_redondeado(self, X1, 18, X2, 46, 8, Pal["superficie"],
@@ -550,7 +561,7 @@ class CompositorConsola(tk.Canvas):
         return "break"
 
     def _Explicar(self, _Evento=None):
-        # «explicar» es un menú (explicar1 / explicar2) en todos los modos.
+        # «explicar» es un menú (analogía / detallado) en todos los modos.
         if callable(self.AlExplicarMenu):
             self.AlExplicarMenu()
         elif callable(self.AlExplicar):

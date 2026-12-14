@@ -45,3 +45,15 @@ def test_resumir2_es_el_resumen_detallado():
 def test_prompt_desconocido_no_existe():
     assert not prompt_especial.ExisteEspecial("no_existe")
     assert prompt_especial.TextoEspecial("no_existe", "x") == "x"
+
+def test_resumir2_usa_variante_corta():
+    Larga = prompt_especial.TextoEspecial("resumir2", "tema de prueba")
+    Corta = prompt_especial.TextoEspecial("resumir2", "tema de prueba",
+                                          Variante="corta")
+    assert "tema de prueba" in Corta
+    assert Corta != Larga
+
+
+def test_variante_completa_cae_al_prompt_base():
+    assert (prompt_especial.TextoEspecial("resumir2", "tema", Variante="completa")
+            == prompt_especial.TextoEspecial("resumir2", "tema"))
