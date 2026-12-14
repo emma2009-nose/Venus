@@ -120,3 +120,33 @@ def Borrar(Nombre, Sitio=None):
         _Escribir(Datos)
         return True
     return False
+
+def Renombrar(Viejo, Nuevo, Sitio=None):
+    """Cambia el nombre de un chat conservando su URL y sus fechas."""
+    Viejo = _Clave(Viejo)
+    Nuevo = NombreValido(Nuevo)
+    Datos = _Leer()
+    Chats = Datos.get("chats", [])
+    Objetivo = None
+    for Chat in Chats:
+        if Chat.get("nombre", "").lower() != Viejo.lower():
+            continue
+        if Sitio is not None and Chat.get("sitio") != Sitio:
+            continue
+        Objetivo = Chat
+        break
+    if Objetivo is None:
+        raise ErrorChats(f"No existe el chat «{Viejo}».")
+    for Chat in Chats:
+        if Chat is Objetivo:
+            continue
+        if Chat.get("nombre", "").lower() != Nuevo.lower():
+            continue
+        if Sitio is not None and Chat.get("sitio") != Sitio:
+            continue
+        raise ErrorChats(
+            f"Ya existe un chat «{Nuevo}» en {Sitio or 'este sitio'}.")
+    if Objetivo.get("nombre") != Nuevo:
+        Objetivo["nombre"] = Nuevo
+        _Escribir(Datos)
+    return Objetivo

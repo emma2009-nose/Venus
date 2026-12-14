@@ -76,6 +76,19 @@ def flecha(Lienzo, X, Y, Color, Tamano=5, Tags=()):
     ]
 
 
+def DibujarCheck(Canvas, X, Y, Activo, Tag, Pal):
+    """Casilla de selección dibujada en un Canvas (estilo del Historial)."""
+    Canvas.create_rectangle(
+        X, Y, X + 15, Y + 15, fill=Pal["superficie"],
+        outline=Pal["oro"] if Activo else Pal["bordeFuerte"],
+        width=1, tags=(Tag,))
+    if Activo:
+        Canvas.create_line(X + 4, Y + 8, X + 7, Y + 11,
+                           fill=Pal["oro"], width=1, tags=(Tag,))
+        Canvas.create_line(X + 7, Y + 11, X + 12, Y + 5,
+                           fill=Pal["oro"], width=1, tags=(Tag,))
+
+
 def _puntos_redondeados(X1, Y1, X2, Y2, Radio):
     R = max(0, min(Radio, (X2 - X1) // 2, (Y2 - Y1) // 2))
     return [

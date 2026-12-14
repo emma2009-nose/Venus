@@ -54,6 +54,16 @@ def AltoTexto(Widget, Rol="cuerpo"):
     return FuenteTk.metrics("linespace")
 
 
+def Recortar(Widget, Texto, Ancho, Rol="cuerpo"):
+    """Recorta Texto con «…» para que quepa en Ancho píxeles."""
+    Texto = str(Texto)
+    if AnchoTexto(Widget, Texto, Rol) <= Ancho:
+        return Texto
+    while len(Texto) > 1 and AnchoTexto(Widget, Texto + "…", Rol) > Ancho:
+        Texto = Texto[:-1]
+    return Texto + "…"
+
+
 def Paleta():
     Base = config.Paletas.get(config.TemaActivo, config.Paletas["oscuro"])
     return {

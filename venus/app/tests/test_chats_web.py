@@ -42,3 +42,38 @@ def test_borrar(registro):
     assert chats.Borrar("tesis", "claude") is True
     assert chats.Obtener("tesis", "claude") is None
     assert chats.Borrar("tesis", "claude") is False
+
+
+def test_renombrar_conserva_url_y_fechas(registro):
+    chats.Crear("tesis", "claude", "https://claude.ai/chat/abc")
+    Antes = chats.Obtener("tesis", "claude")
+    Chat = chats.Renombrar("tesis", "tesis final", "claude")
+    assert Chat["nombre"] == "tesis final"
+    assert Chat["url"] == Antes["url"]
+    assert Chat["creado"] == Antes["creado"]
+    assert chats.Obtener("tesis", "claude") is None
+    assert chats.Obtener("tesis final", "claude")["url"] == Antes["url"]
+
+
+def test_renombrar_no_duplica_en_el_mismo_sitio(registro):
+    chats.Crear("tesis", "claude")
+    chats.Crear("otra", "claude")
+    with pytest.raises(chats.ErrorChats):
+        chats.Renombrar("tesis", "otra", "claude")
+
+
+def test_renombrar_permite_mismo_nombre_en_otro_sitio(registro):
+    chats.Crear("tesis", "claude")
+    chats.Crear("otra", "deepseek")
+    Chat = chats.Renombrar("tesis", "otra", "claude")
+    assert Chat["nombre"] == "otra"
+    assert len(chats.Listar("claude")) == 1
+    assert len(chats.Listar("deepseek")) == 1
+
+
+def test_renombrar_inexistente_o_invalido(registro):
+    with pytest.raises(chats.ErrorChats):
+        chats.Renombrar("no-existe", "nuevo", "claude")
+    chats.Crear("tesis", "claude")
+    with pytest.raises(chats.ErrorChats):
+        chats.Renombrar("tesis", "   ", "claude")

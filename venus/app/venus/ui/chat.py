@@ -45,7 +45,7 @@ from .cola import ColaPeticiones
 from .guardian_clics import GuardianClics
 from .dialogs import PedirTextoDialogo
 from .selector_archivos import ElegirArchivos
-from .kit import BotonCanvas, Enlace, Lienzo, tokens
+from .kit import BotonCanvas, DibujarCheck, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
 from .voz_consola import VEL_DEF, VEL_MAX, VEL_MIN, BarraVoz
 
@@ -1956,7 +1956,7 @@ class VentanaMemoriza:
 
             def _PintarTodo():
                 C.delete("tpl:todo:chk")
-                _DibujarCheck(C, 27, 103, TodoActivo["valor"],
+                DibujarCheck(C, 27, 103, TodoActivo["valor"],
                               "tpl:todo:chk", Pal)
 
             def AlternarTodo(_Evento=None):
@@ -2056,7 +2056,7 @@ class VentanaMemoriza:
             linea(C, 28, 92, 592, 92, Pal["borde"])
             C.create_rectangle(24, 100, 44, 120, fill=Pal["superficie"],
                                outline="", tags=("tpl:todo",))
-            _DibujarCheck(C, 27, 103, False, "tpl:todo:chk", Pal)
+            DibujarCheck(C, 27, 103, False, "tpl:todo:chk", Pal)
             C.create_text(50, 110, anchor="w", text="Seleccionar todo",
                           fill=Pal["medio"], font=tokens.Fuente("pequeno"),
                           tags=("tpl:todo",))
@@ -2123,16 +2123,10 @@ class VentanaMemoriza:
                         fill=Pal["superficie"],
                         outline=Pal["oro"] if Activo else Pal["borde"],
                         width=1, tags=(Tag,))
-                    _DibujarCheck(Lista, 14, Y + 13, Activo,
+                    DibujarCheck(Lista, 14, Y + 13, Activo,
                                   f"{Tag}:chk", Pal)
-                    NombreCorto = str(Nombre)
-                    if tokens.AnchoTexto(
-                            Lista, NombreCorto, "cuerpoFuerte") > 440:
-                        while (len(NombreCorto) > 1 and tokens.AnchoTexto(
-                                Lista, NombreCorto + "…",
-                                "cuerpoFuerte") > 440):
-                            NombreCorto = NombreCorto[:-1]
-                        NombreCorto += "…"
+                    NombreCorto = tokens.Recortar(
+                        Lista, Nombre, 440, "cuerpoFuerte")
                     Lista.create_text(
                         38, Y + 21, anchor="w", text=NombreCorto,
                         fill=Pal["texto"],
@@ -3621,18 +3615,6 @@ class VentanaMemoriza:
 
 
 
-def _DibujarCheck(Canvas, X, Y, Activo, Tag, Pal):
-    """Casilla de selección dibujada en un Canvas (estilo del Historial)."""
-    Canvas.create_rectangle(
-        X, Y, X + 15, Y + 15, fill=Pal["superficie"],
-        outline=Pal["oro"] if Activo else Pal["bordeFuerte"],
-        width=1, tags=(Tag,))
-    if Activo:
-        Canvas.create_line(X + 4, Y + 8, X + 7, Y + 11,
-                           fill=Pal["oro"], width=1, tags=(Tag,))
-        Canvas.create_line(X + 7, Y + 11, X + 12, Y + 5,
-                           fill=Pal["oro"], width=1, tags=(Tag,))
-
 
 class VentanaHistorial:
     """Historial de conversaciones en su propia ventana.
@@ -3679,13 +3661,10 @@ class VentanaHistorial:
         TodoActivo = {"valor": False}
         Estado = {"convs": []}
 
-        def DibujarCheck(Canvas, X, Y, Activo, Tag):
-            _DibujarCheck(Canvas, X, Y, Activo, Tag, Pal)
-
         # Seleccionar todo
         C.create_rectangle(24, 100, 44, 120, fill=Pal["superficie"],
                            outline="", tags=("hist:todo",))
-        DibujarCheck(C, 27, 103, False, "hist:todo:chk")
+        DibujarCheck(C, 27, 103, False, "hist:todo:chk", Pal)
         C.create_text(50, 110, anchor="w", text="Seleccionar todo",
                       fill=Pal["medio"], font=tokens.Fuente("pequeno"),
                       tags=("hist:todo",))
@@ -3776,7 +3755,7 @@ class VentanaHistorial:
             for Id in Seleccion:
                 Seleccion[Id] = TodoActivo["valor"]
             C.delete("hist:todo:chk")
-            DibujarCheck(C, 27, 103, TodoActivo["valor"], "hist:todo:chk")
+            DibujarCheck(C, 27, 103, TodoActivo["valor"], "hist:todo:chk", Pal)
             Recargar()
             return "break"
 
@@ -3808,7 +3787,7 @@ class VentanaHistorial:
                     0, Y, 756, Y + 42, fill=Pal["superficie"],
                     outline=Pal["borde"], width=1, tags=(Tag,))
                 Chk = f"hist:{IdConv}:chk"
-                DibujarCheck(Lista, 14, Y + 13, Activo, Chk)
+                DibujarCheck(Lista, 14, Y + 13, Activo, Chk, Pal)
                 Lista.create_text(
                     38, Y + 21, anchor="w", text=str(Titulo)[:80],
                     fill=Pal["texto"], font=tokens.Fuente("cuerpoFuerte"),
