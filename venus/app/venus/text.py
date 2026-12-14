@@ -89,9 +89,22 @@ def SegmentosFormato(Texto):
     """
     if not Texto:
         return []
+    # Una línea en blanco antes de una lista o de una cabecera sobra: acerca
+    # el título a su lista y evita huecos dobles en listas sueltas.
+    Lineas = Texto.splitlines()
+    Limpias = []
+    for Indice, Linea in enumerate(Lineas):
+        if not Linea.strip():
+            Siguiente = Indice + 1
+            while Siguiente < len(Lineas) and not Lineas[Siguiente].strip():
+                Siguiente += 1
+            Despues = Lineas[Siguiente] if Siguiente < len(Lineas) else ""
+            if _ListaMd.match(Despues) or _CabeceraMd.match(Despues):
+                continue
+        Limpias.append(Linea)
     Salida = []
     EnCodigo = False
-    for Linea in Texto.splitlines():
+    for Linea in Limpias:
         if _CercaCodigo.match(Linea):
             EnCodigo = not EnCodigo
             continue

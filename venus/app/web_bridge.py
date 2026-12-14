@@ -106,28 +106,76 @@ def EntradaVisible(Pagina, Selector):
     return Pagina.locator(Selector).first
 
 
+_JS_TEXTO = r"""
+(el, sel) => {
+    const copia = el.cloneNode(true);
+    copia.querySelectorAll(sel).forEach(n => n.remove());
+
+    const envolver = (nodo, marca) => {
+        const frag = document.createDocumentFragment();
+        frag.appendChild(document.createTextNode(marca));
+        while (nodo.firstChild) frag.appendChild(nodo.firstChild);
+        frag.appendChild(document.createTextNode(marca));
+        nodo.replaceWith(frag);
+    };
+
+    // Un <p> dentro de un <li> no debe separar con línea en blanco.
+    copia.querySelectorAll('li p').forEach(p => {
+        const span = document.createElement('span');
+        while (p.firstChild) span.appendChild(p.firstChild);
+        p.replaceWith(span);
+    });
+
+    // Los marcadores de lista no forman parte de innerText: se añaden.
+    copia.querySelectorAll('ol, ul').forEach(lista => {
+        let numero = 1;
+        for (const hijo of Array.from(lista.children)) {
+            if (hijo.tagName !== 'LI') continue;
+            const marca = lista.tagName === 'OL' ? (numero++) + '. ' : '• ';
+            hijo.insertBefore(document.createTextNode(marca), hijo.firstChild);
+        }
+    });
+
+    copia.querySelectorAll('strong, b').forEach(n => {
+        if (!n.closest('pre')) envolver(n, '**');
+    });
+    copia.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach(h => {
+        const nivel = Number(h.tagName[1]);
+        h.insertBefore(document.createTextNode('#'.repeat(nivel) + ' '),
+                       h.firstChild);
+    });
+    copia.querySelectorAll('code').forEach(c => {
+        if (!c.closest('pre')) envolver(c, '`');
+    });
+    copia.querySelectorAll('pre').forEach(pre => {
+        const frag = document.createDocumentFragment();
+        frag.appendChild(document.createTextNode('\n```\n'));
+        while (pre.firstChild) frag.appendChild(pre.firstChild);
+        frag.appendChild(document.createTextNode('\n```\n'));
+        pre.replaceWith(frag);
+    });
+
+    const caja = document.createElement('div');
+    caja.style.position = 'fixed';
+    caja.style.left = '-10000px';
+    caja.style.top = '0';
+    caja.style.opacity = '0';
+    caja.style.pointerEvents = 'none';
+    caja.appendChild(copia);
+    document.body.appendChild(caja);
+    let texto = '';
+    try { texto = copia.innerText || copia.textContent || ''; }
+    finally { caja.remove(); }
+    return texto;
+}
+"""
+
+
 def TextoDe(Nodo, Excluir=""):
-    """Texto de un nodo sin los bloques de razonamiento de DeepSeek."""
+    """Texto de un nodo, con saltos, negritas y listas, sin el razonamiento."""
     try:
         if Excluir:
-            # innerText sobre un clon desprendido devuelve textContent (sin
-            # saltos de párrafo): hay que maquetarlo fuera de pantalla.
-            Texto = Nodo.evaluate(
-                "(el, sel) => { "
-                "const copia = el.cloneNode(true); "
-                "copia.querySelectorAll(sel).forEach(n => n.remove()); "
-                "const caja = document.createElement('div'); "
-                "caja.style.position = 'fixed'; "
-                "caja.style.left = '-10000px'; "
-                "caja.style.top = '0'; "
-                "caja.style.opacity = '0'; "
-                "caja.style.pointerEvents = 'none'; "
-                "caja.appendChild(copia); "
-                "document.body.appendChild(caja); "
-                "let texto = ''; "
-                "try { texto = copia.innerText || copia.textContent || ''; } "
-                "finally { caja.remove(); } "
-                "return texto; }", Excluir)
+            Texto = Nodo.evaluate(_JS_TEXTO, Excluir)
             return (Texto or "").strip()
         return (Nodo.inner_text() or "").strip()
     except Exception:

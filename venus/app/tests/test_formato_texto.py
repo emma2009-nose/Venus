@@ -39,3 +39,11 @@ def test_codigo_en_linea():
     Segmentos = SegmentosFormato("Usa `control.py` y listo.")
     assert "`" not in _texto(Segmentos)
     assert _con(Segmentos, "codigo_linea") == "control.py"
+
+
+def test_lista_suelta_y_titulo_quedan_juntos():
+    Segmentos = SegmentosFormato(
+        "**CÓMO FUNCIONA:**\n\n1. Uno\n\n2. Dos\n\n## RESUMEN\n\nFin")
+    Texto = _texto(Segmentos)
+    assert "CÓMO FUNCIONA:\n1. Uno\n2. Dos" in Texto
+    assert _con(Segmentos, "titulo") == "RESUMEN"
