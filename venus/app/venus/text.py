@@ -73,6 +73,55 @@ def LimpiarDecorado(Texto):
 
 _AccionJSON = re.compile(r'\{\s*"accion"\s*:', re.DOTALL)
 
+_CabeceraMd = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
+_ComillaMd = re.compile(r"^\s*>\s?")
+_ListaMd = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+")
+_FragmentoMd = re.compile(r"\*\*(.+?)\*\*|`([^`\n]+)`")
+_TachadoMd = re.compile(r"~~(.+?)~~")
+
+
+def SegmentosFormato(Texto):
+    """Divide una respuesta en (texto, estilos) para pintarla en la consola.
+
+    Estilos posibles: "titulo", "negrita", "codigo", "codigo_linea" y "lista".
+    Mantiene párrafos y saltos de línea, y retira los marcadores Markdown.
+    Los bloques de código no se interpretan por dentro.
+    """
+    if not Texto:
+        return []
+    Salida = []
+    EnCodigo = False
+    for Linea in Texto.splitlines():
+        if _CercaCodigo.match(Linea):
+            EnCodigo = not EnCodigo
+            continue
+        if EnCodigo:
+            Salida.append((Linea + "\n", ("codigo",)))
+            continue
+        Estilos = ()
+        Cabecera = _CabeceraMd.match(Linea)
+        if Cabecera:
+            Linea = Cabecera.group(1)
+            Estilos = ("titulo",)
+        else:
+            Linea = _ComillaMd.sub("", Linea, count=1)
+            if _ListaMd.match(Linea):
+                Estilos = ("lista",)
+            Linea = _TachadoMd.sub(r"\1", Linea)
+        Pos = 0
+        for Match in _FragmentoMd.finditer(Linea):
+            if Match.start() > Pos:
+                Salida.append((Linea[Pos:Match.start()], Estilos))
+            if Match.group(1) is not None:
+                Salida.append((Match.group(1), Estilos + ("negrita",)))
+            else:
+                Salida.append((Match.group(2), Estilos + ("codigo_linea",)))
+            Pos = Match.end()
+        if Pos < len(Linea):
+            Salida.append((Linea[Pos:], Estilos))
+        Salida.append(("\n", ()))
+    return Salida
+
 
 def _FinDelObjeto(Texto, Inicio):
     """Índice (exclusivo) donde cierra la llave que abre en Inicio, o None."""

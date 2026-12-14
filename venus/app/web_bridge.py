@@ -110,10 +110,24 @@ def TextoDe(Nodo, Excluir=""):
     """Texto de un nodo sin los bloques de razonamiento de DeepSeek."""
     try:
         if Excluir:
+            # innerText sobre un clon desprendido devuelve textContent (sin
+            # saltos de párrafo): hay que maquetarlo fuera de pantalla.
             Texto = Nodo.evaluate(
-                "(el, sel) => { const copia = el.cloneNode(true); "
+                "(el, sel) => { "
+                "const copia = el.cloneNode(true); "
                 "copia.querySelectorAll(sel).forEach(n => n.remove()); "
-                "return copia.innerText || ''; }", Excluir)
+                "const caja = document.createElement('div'); "
+                "caja.style.position = 'fixed'; "
+                "caja.style.left = '-10000px'; "
+                "caja.style.top = '0'; "
+                "caja.style.opacity = '0'; "
+                "caja.style.pointerEvents = 'none'; "
+                "caja.appendChild(copia); "
+                "document.body.appendChild(caja); "
+                "let texto = ''; "
+                "try { texto = copia.innerText || copia.textContent || ''; } "
+                "finally { caja.remove(); } "
+                "return texto; }", Excluir)
             return (Texto or "").strip()
         return (Nodo.inner_text() or "").strip()
     except Exception:

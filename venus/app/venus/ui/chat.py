@@ -29,7 +29,7 @@ from ..rag import (Extensiones as ExtensionesManual, ExtraerZipManuales,
                    TextoManuales)
 from ..system import HayInternet
 from ..text import (
-    LimpiarDecorado,
+    LimpiarDecorado, SegmentosFormato,
     EtiquetaUsuario, LimpiarEtiquetas, NombreCortoManual, ParsearHistorial,
 )
 from ..voz import MENSAJE_SIN_VOZ, Voz
@@ -70,6 +70,24 @@ def _SoloTerminal(Acciones):
 
 
 _VISION_WEB_FALLÓ = set()
+
+#: Estilo del formateador -> tag de Tk que lo pinta.
+_TAGS_FORMATO = {
+    "titulo": "formato_titulo",
+    "negrita": "formato_negrita",
+    "codigo": "formato_codigo",
+    "codigo_linea": "formato_codigo",
+    "lista": "formato_lista",
+}
+
+
+def _InsertarFormateado(Widget, Texto, Base):
+    """Pinta una respuesta con el formato común a web, API y local."""
+    for Fragmento, Estilos in SegmentosFormato(Texto):
+        if not Fragmento:
+            continue
+        Tags = (Base,) + tuple(_TAGS_FORMATO.get(E, E) for E in Estilos)
+        Widget.insert(tk.END, Fragmento, Tags)
 
 
 class VentanaMemoriza:
@@ -402,6 +420,18 @@ class VentanaMemoriza:
             font=(FuenteLectura, max(8, TamanoFuente - 5), "italic"),
             spacing1=4, spacing3=4)
         self.Transcripcion.tag_configure("gap", spacing1=6, spacing3=6)
+        self.Transcripcion.tag_configure(
+            "formato_negrita",
+            font=(FuenteLectura, max(8, TamanoFuente - 3), "bold"))
+        self.Transcripcion.tag_configure(
+            "formato_titulo",
+            font=(FuenteLectura, max(8, TamanoFuente - 2), "bold"),
+            spacing1=10, spacing3=4)
+        self.Transcripcion.tag_configure(
+            "formato_codigo",
+            font=(FuenteMono, max(8, TamanoFuente - 5)))
+        self.Transcripcion.tag_configure(
+            "formato_lista", lmargin1=22, lmargin2=38)
         # Los mensajes tienen fondo propio (tags «user»/«venus»/«sistema»).
         # El tag de selección «sel» se crea antes que ellos y queda por debajo,
         # por lo que la selección no se veía. Se sube y se le da contraste.
@@ -1594,8 +1624,10 @@ class VentanaMemoriza:
     def AgregarTexto(self, Quien, Texto, Razonamiento="", Adjuntos=None):
         if self.Transcripcion is None:
             return
+        TextoCrudo = None
         if Quien != "User":
-            Texto = LimpiarDecorado(LimpiarEtiquetas(Texto))
+            TextoCrudo = LimpiarEtiquetas(Texto)
+            Texto = LimpiarDecorado(TextoCrudo)
         if not (Texto or "").strip():
             return
         Repetir = bool(self._Registro) and self._Registro[-1][0] == Quien
@@ -1644,7 +1676,12 @@ class VentanaMemoriza:
             InicioTexto = self.Transcripcion.index("end-1c")
         except tk.TclError:
             InicioTexto = Inicio
-        self.Transcripcion.insert(tk.END, Texto.rstrip() + "\n\n", (Base, "gap"))
+        if Quien == "Venus" and TextoCrudo is not None:
+            _InsertarFormateado(self.Transcripcion, TextoCrudo, Base)
+            self.Transcripcion.insert(tk.END, "\n\n", (Base, "gap"))
+        else:
+            self.Transcripcion.insert(tk.END, Texto.rstrip() + "\n\n",
+                                      (Base, "gap"))
         try:
             Fin = self.Transcripcion.index("end-1c")
         except tk.TclError:
