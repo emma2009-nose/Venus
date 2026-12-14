@@ -258,12 +258,12 @@ class VentanaChatsWeb:
                 width=1, tags=(Tag,))
             DibujarCheck(Lista, 14, Y + 13, Marcado, f"{Tag}:chk", Pal)
             Lista.create_text(
-                38, Y + 8, anchor="w",
+                38, Y + 14, anchor="w",
                 text=tokens.Recortar(Lista, Nombre, 540, "cuerpoFuerte"),
                 fill=Pal["oro"] if EsActivo else Pal["texto"],
                 font=tokens.Fuente("cuerpoFuerte"), tags=(Tag,))
             Lista.create_text(
-                38, Y + 25, anchor="w",
+                38, Y + 31, anchor="w",
                 text=tokens.Recortar(
                     Lista, Chat.get("url", "") or "(sin URL)", 540, "dato"),
                 fill=Pal["bajo"], font=tokens.Fuente("dato"), tags=(Tag,))
