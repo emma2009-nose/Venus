@@ -1920,7 +1920,7 @@ class VentanaMemoriza:
                 VentanaPlantillas.transient(Ventana)
             except tk.TclError:
                 pass
-            Ancho, Alto = 620, 500
+            Ancho, Alto = 620, 600
             VentanaPlantillas.geometry(f"{Ancho}x{Alto}")
             VentanaPlantillas.minsize(Ancho, Alto)
             C = Lienzo(VentanaPlantillas, width=Ancho, height=Alto)
@@ -1928,6 +1928,7 @@ class VentanaMemoriza:
             Pal = tokens.Paleta()
             Nombres = []
             Seleccion = set()
+            TodoActivo = {"valor": False}
 
             def ReGrabar():
                 try:
@@ -1953,10 +1954,25 @@ class VentanaMemoriza:
                 Cerrar()
                 Caja.focus_set()
 
+            def _PintarTodo():
+                C.delete("tpl:todo:chk")
+                _DibujarCheck(C, 27, 103, TodoActivo["valor"],
+                              "tpl:todo:chk", Pal)
+
+            def AlternarTodo(_Evento=None):
+                TodoActivo["valor"] = not TodoActivo["valor"]
+                if TodoActivo["valor"]:
+                    Seleccion.update(Nombres)
+                else:
+                    Seleccion.clear()
+                Recargar()
+                return "break"
+
             def UsarSeleccionada():
-                if not Seleccion:
+                if len(Seleccion) != 1:
                     messagebox.showinfo(
-                        "Plantillas", "Marca o elige una plantilla.",
+                        "Plantillas",
+                        "Marca una sola plantilla para usarla.",
                         parent=VentanaPlantillas)
                     ReGrabar()
                     return
@@ -1974,15 +1990,30 @@ class VentanaMemoriza:
                         parent=VentanaPlantillas)
                     ReGrabar()
                     return
-                Nombre = next(iter(Seleccion))
-                if BorrarPlantilla(Nombre, VentanaPlantillas):
+                NombresSel = sorted(Seleccion)
+                if len(NombresSel) == 1:
+                    Hecho = BorrarPlantilla(NombresSel[0],
+                                            VentanaPlantillas)
+                else:
+                    if not messagebox.askyesno(
+                            "Plantillas",
+                            f"¿Borrar {len(NombresSel)} plantillas?",
+                            parent=VentanaPlantillas):
+                        ReGrabar()
+                        return
+                    Hecho = False
+                    for Nombre in NombresSel:
+                        if instrucciones.Eliminar(Nombre):
+                            Hecho = True
+                    if Hecho:
+                        Selector.configure(text="usar una guardada…")
+                if Hecho:
                     Seleccion.clear()
                     Recargar()
                 ReGrabar()
 
             def Marcar(Nombre, Activo):
                 if Activo:
-                    Seleccion.clear()
                     Seleccion.add(Nombre)
                 else:
                     Seleccion.discard(Nombre)
@@ -1992,7 +2023,6 @@ class VentanaMemoriza:
                     if Nombre in Seleccion:
                         Seleccion.discard(Nombre)
                     else:
-                        Seleccion.clear()
                         Seleccion.add(Nombre)
                     Recargar()
                     return "break"
@@ -2024,16 +2054,25 @@ class VentanaMemoriza:
                    Color=Pal["medio"], ColorHover=Pal["oro"],
                    ColorLinea=Pal["oro"], LineaSiempre=False)
             linea(C, 28, 92, 592, 92, Pal["borde"])
-            Pista = C.create_text(
-                28, 110, anchor="w", text="", fill=Pal["medio"],
-                font=tokens.Fuente("pequeno"))
+            C.create_rectangle(24, 100, 44, 120, fill=Pal["superficie"],
+                               outline="", tags=("tpl:todo",))
+            _DibujarCheck(C, 27, 103, False, "tpl:todo:chk", Pal)
+            C.create_text(50, 110, anchor="w", text="Seleccionar todo",
+                          fill=Pal["medio"], font=tokens.Fuente("pequeno"),
+                          tags=("tpl:todo",))
             Conteo = C.create_text(
                 592, 110, anchor="e", text="", fill=Pal["bajo"],
                 font=tokens.Fuente("dato"))
+            C.tag_bind("tpl:todo", "<Button-1>", AlternarTodo)
+            C.tag_bind("tpl:todo:chk", "<Button-1>", AlternarTodo)
+            C.tag_bind("tpl:todo", "<Enter>",
+                       lambda E: C.configure(cursor="hand2"))
+            C.tag_bind("tpl:todo", "<Leave>",
+                       lambda E: C.configure(cursor=""))
 
             MarcoLista = tk.Frame(VentanaPlantillas, bg=Pal["fondo"])
             C.create_window(28, 130, window=MarcoLista, anchor="nw",
-                            width=564, height=290)
+                            width=564, height=380)
             Lista = tk.Canvas(MarcoLista, bg=Pal["fondo"],
                               highlightthickness=0, bd=0, cursor="hand2")
             Barra = tk.Scrollbar(MarcoLista, orient="vertical",
@@ -2060,18 +2099,17 @@ class VentanaMemoriza:
                 Lista.delete("all")
                 Nombres[:] = instrucciones.Listar()
                 Seleccion.intersection_update(Nombres)
+                TodoActivo["valor"] = bool(Nombres) and all(
+                    Nombre in Seleccion for Nombre in Nombres)
+                _PintarTodo()
                 if not Nombres:
-                    C.itemconfigure(
-                        Pista, text="Todavía no hay plantillas guardadas.")
                     C.itemconfigure(Conteo, text="")
                     Lista.create_text(
-                        AnchoFila // 2, 140,
+                        AnchoFila // 2, 170,
                         text="Usa «Guardar como…» para crear la primera.",
                         fill=Pal["bajo"], font=tokens.Fuente("pequeno"))
-                    Lista.configure(scrollregion=(0, 0, AnchoFila, 290))
+                    Lista.configure(scrollregion=(0, 0, AnchoFila, 380))
                     return
-                C.itemconfigure(
-                    Pista, text="Haz clic en una plantilla para usarla.")
                 C.itemconfigure(
                     Conteo,
                     text=f"{len(Nombres)} guardada"
@@ -2088,8 +2126,13 @@ class VentanaMemoriza:
                     _DibujarCheck(Lista, 14, Y + 13, Activo,
                                   f"{Tag}:chk", Pal)
                     NombreCorto = str(Nombre)
-                    if len(NombreCorto) > 60:
-                        NombreCorto = NombreCorto[:59] + "…"
+                    if tokens.AnchoTexto(
+                            Lista, NombreCorto, "cuerpoFuerte") > 440:
+                        while (len(NombreCorto) > 1 and tokens.AnchoTexto(
+                                Lista, NombreCorto + "…",
+                                "cuerpoFuerte") > 440):
+                            NombreCorto = NombreCorto[:-1]
+                        NombreCorto += "…"
                     Lista.create_text(
                         38, Y + 21, anchor="w", text=NombreCorto,
                         fill=Pal["texto"],
@@ -2113,13 +2156,13 @@ class VentanaMemoriza:
                 AlMenuDer=MenuFila,
             )
 
-            BotonCanvas(C, "Usar", 28, 438, 110, 38,
+            BotonCanvas(C, "Usar", 28, 532, 110, 38,
                         UsarSeleccionada, Variante="primario")
-            BotonCanvas(C, "Guardar como…", 150, 438, 170, 38,
+            BotonCanvas(C, "Guardar como…", 150, 532, 170, 38,
                         Guardar, Variante="secundario")
-            BotonCanvas(C, "Borrar", 332, 438, 110, 38,
+            BotonCanvas(C, "Borrar", 332, 532, 110, 38,
                         Borrar, Variante="secundario")
-            BotonCanvas(C, "Cerrar", 454, 438, 110, 38,
+            BotonCanvas(C, "Cerrar", 454, 532, 110, 38,
                         Cerrar, Variante="secundario")
 
             VentanaPlantillas.bind("<Escape>", lambda E: Cerrar())

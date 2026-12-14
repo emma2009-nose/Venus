@@ -7,6 +7,7 @@ import pytest
 
 from venus import instrucciones
 from venus.ui import chat as ChatUI
+from venus.ui.kit import tokens
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("DISPLAY"), reason="necesita un servidor gráfico")
@@ -80,6 +81,7 @@ def test_boton_abre_toplevel_con_estilo_historial(Raiz):
     Textos = _Textos(Ventana)
     assert "Plantillas" in Textos
     assert "Cerrar" in Textos
+    assert "Seleccionar todo" in Textos
     assert {"uno", "dos"} <= set(Textos)
 
 
@@ -113,11 +115,87 @@ def test_marcar_checkbox_y_pulsar_usar(Raiz):
     Raiz.update()
     assert Ventana.winfo_exists()
     # Pulsar el botón «Usar» de abajo: aplica lo marcado y cierra.
-    Lienzo.event_generate("<Button-1>", x=60, y=458)
-    Lienzo.event_generate("<ButtonRelease-1>", x=60, y=458)
+    Lienzo.event_generate("<Button-1>", x=60, y=550)
+    Lienzo.event_generate("<ButtonRelease-1>", x=60, y=550)
     Raiz.update()
     Caja = next(W for W in _Hijos(Dialogo) if isinstance(W, tk.Text))
     assert Caja.get("1.0", "end-1c").strip() == instrucciones.Leer(Nombres[0])
     assert not any(isinstance(W, tk.Toplevel)
                    and W.title() == "Plantillas de instrucciones"
                    for W in _Hijos(Raiz))
+
+
+def test_nombre_largo_se_recorta_y_no_pisa_usar(Raiz):
+    Largo = "=" * 60
+    instrucciones.Guardar(Largo, "texto")
+    _Dialogo, Ventana = _Abrir(Raiz)
+    Lista = _Lista(Ventana)
+    Items = Lista.find_all()
+    NombreItem = next(
+        I for I in Items
+        if Lista.type(I) == "text"
+        and Lista.itemcget(I, "text").startswith("="))
+    UsarItem = next(
+        I for I in Items
+        if Lista.type(I) == "text" and Lista.itemcget(I, "text") == "Usar")
+    Texto = Lista.itemcget(NombreItem, "text")
+    assert Texto.endswith("…") and len(Texto) < len(Largo)
+    assert Lista.bbox(NombreItem)[2] < Lista.bbox(UsarItem)[0]
+
+
+def test_siete_plantillas_caben_sin_scroll(Raiz):
+    for Indice in range(7):
+        instrucciones.Guardar(f"plantilla {Indice}", f"texto {Indice}")
+    _Dialogo, Ventana = _Abrir(Raiz)
+    Lista = _Lista(Ventana)
+    for Item in Lista.find_all():
+        if Lista.type(Item) == "text":
+            assert Lista.bbox(Item)[3] <= Lista.winfo_height()
+
+
+def _Filas(Lista):
+    Filas = []
+    for Item in Lista.find_all():
+        if Lista.type(Item) != "rectangle":
+            continue
+        Tags = Lista.itemcget(Item, "tags").split()
+        if len(Tags) == 1 and Tags[0].startswith("tpl:") \
+                and ":chk" not in Tags[0]:
+            Filas.append(Item)
+    return Filas
+
+
+def test_seleccionar_todo_marca_todas_las_filas(Raiz):
+    for Indice in range(3):
+        instrucciones.Guardar(f"plantilla {Indice}", f"texto {Indice}")
+    _Dialogo, Ventana = _Abrir(Raiz)
+    Lista = _Lista(Ventana)
+    Lienzo = next(W for W in _Hijos(Ventana) if hasattr(W, "paleta"))
+    Oro = tokens.Paleta()["oro"]
+    Borde = tokens.Paleta()["borde"]
+    Filas = _Filas(Lista)
+    assert len(Filas) == 3
+    assert all(Lista.itemcget(F, "outline") == Borde for F in Filas)
+    Lienzo.event_generate("<Button-1>", x=33, y=110)
+    Lienzo.event_generate("<ButtonRelease-1>", x=33, y=110)
+    Raiz.update()
+    Filas = _Filas(Lista)
+    assert all(Lista.itemcget(F, "outline") == Oro for F in Filas)
+
+
+def test_seleccionar_todo_y_borrar_varias(Raiz, monkeypatch):
+    for Indice in range(3):
+        instrucciones.Guardar(f"plantilla {Indice}", f"texto {Indice}")
+    monkeypatch.setattr(ChatUI.messagebox, "askyesno",
+                        lambda *A, **K: True)
+    _Dialogo, Ventana = _Abrir(Raiz)
+    Lienzo = next(W for W in _Hijos(Ventana) if hasattr(W, "paleta"))
+    Lienzo.event_generate("<Button-1>", x=33, y=110)
+    Lienzo.event_generate("<ButtonRelease-1>", x=33, y=110)
+    Raiz.update()
+    Lienzo.event_generate("<Button-1>", x=380, y=550)
+    Lienzo.event_generate("<ButtonRelease-1>", x=380, y=550)
+    Raiz.update()
+    assert instrucciones.Listar() == []
+    Lista = _Lista(Ventana)
+    assert _Filas(Lista) == []
