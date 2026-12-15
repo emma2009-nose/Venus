@@ -4,20 +4,28 @@ La interfaz solo dibuja y maneja la conversación. Este módulo concentra el
 contrato con la IA, la validación del horario y la conversión a eventos del
 Calendario. No importa Tkinter ni toca la ventana del Calendario.
 """
+import calendar
 import datetime
 import json
 import logging
 import re
+import unicodedata
 import uuid
+
+from .times import FormatearHora, FormatearRango, NormalizarHora
 
 Meses = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
          "agosto", "septiembre", "octubre", "noviembre", "diciembre")
 Dias = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado",
         "domingo")
 
-MaxBloques = 14
+MaxBloques = 80
+MaxOcurrencias = 400
+MaxPorDia = 16
+MaxRepeticiones = 40
 DuracionEventoSinFin = 60
 MaxHistorial = 20
+Ambitos = ("dia", "semana", "mes")
 
 
 class ErrorPlanificacion(Exception):
@@ -27,6 +35,32 @@ class ErrorPlanificacion(Exception):
 def FechaEspanol(Fecha):
     return (f"{Dias[Fecha.weekday()]} {Fecha.day} de "
             f"{Meses[Fecha.month - 1]} de {Fecha.year}")
+
+
+def FechaCorta(Fecha):
+    return f"{Dias[Fecha.weekday()]} {Fecha.day} de {Meses[Fecha.month - 1]}"
+
+
+def RangoEspanol(Desde, Hasta):
+    if Desde == Hasta:
+        return FechaEspanol(Desde)
+    if Desde.year == Hasta.year and Desde.month == Hasta.month:
+        return (f"del {Desde.day} al {Hasta.day} de "
+                f"{Meses[Desde.month - 1]} de {Desde.year}")
+    if Desde.year == Hasta.year:
+        return (f"del {Desde.day} de {Meses[Desde.month - 1]} al "
+                f"{Hasta.day} de {Meses[Hasta.month - 1]} de {Desde.year}")
+    return (f"del {Desde.day} de {Meses[Desde.month - 1]} de {Desde.year} "
+            f"al {Hasta.day} de {Meses[Hasta.month - 1]} de {Hasta.year}")
+
+
+def FechaMaxima(FechaBase):
+    """Último día del mes siguiente: límite seguro para planificar."""
+    if FechaBase.month == 12:
+        Anio, Mes = FechaBase.year + 1, 1
+    else:
+        Anio, Mes = FechaBase.year, FechaBase.month + 1
+    return datetime.date(Anio, Mes, calendar.monthrange(Anio, Mes)[1])
 
 
 def _ObjetoBalanceado(Texto, Inicio):
@@ -99,6 +133,19 @@ def _LeerOpciones(Valor):
     return Salida
 
 
+def _LeerAmbito(Valor):
+    if not isinstance(Valor, str):
+        return None
+    Normal = _SinAcentos(Valor.strip())
+    if Normal in ("dia", "día", "hoy"):
+        return "dia"
+    if Normal in ("semana", "semanal"):
+        return "semana"
+    if Normal in ("mes", "mensual"):
+        return "mes"
+    return None
+
+
 def InterpretarRespuesta(Texto):
     """Valida la forma general de la respuesta de la IA."""
     Datos = ExtraerJson(Texto)
@@ -110,24 +157,32 @@ def InterpretarRespuesta(Texto):
         Bloques = []
     if not isinstance(Bloques, list):
         raise ErrorPlanificacion("La lista de bloques no tiene el formato pedido.")
+    Repeticiones = Datos.get("repeticiones", [])
+    if Repeticiones is None:
+        Repeticiones = []
+    if not isinstance(Repeticiones, list):
+        raise ErrorPlanificacion(
+            "La lista de repeticiones no tiene el formato pedido.")
     return {
         "mensaje": Mensaje.strip(),
         "opciones": _LeerOpciones(Datos.get("opciones")),
         "bloques": Bloques,
+        "repeticiones": Repeticiones,
+        "ambito": _LeerAmbito(Datos.get("ambito")),
     }
 
 
 def _LeerHora(Valor, Campo):
     if not isinstance(Valor, str):
         raise ErrorPlanificacion(f"Falta la hora de {Campo} en un bloque.")
-    Coincidencia = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", Valor)
-    if not Coincidencia:
+    try:
+        return NormalizarHora(Valor)
+    except ValueError:
         raise ErrorPlanificacion(
-            f"La hora de {Campo} no tiene el formato HH:MM: «{Valor}».")
-    Hora, Minuto = int(Coincidencia.group(1)), int(Coincidencia.group(2))
-    if Hora > 23 or Minuto > 59:
-        raise ErrorPlanificacion(f"La hora de {Campo} no existe: «{Valor}».")
-    return Hora * 60 + Minuto, f"{Hora:02d}:{Minuto:02d}"
+            f"La hora de {Campo} no es válida: «{Valor}». Usa, por ejemplo, "
+            "6:30 pm o 18:30.")
+
+
 
 
 def _LeerAlarma(Valor, Actividad):
@@ -164,6 +219,146 @@ def _HoraDeEvento(Evento):
 def _MinutosATexto(Minutos):
     Hora, Minuto = divmod(int(Minutos), 60)
     return f"{Hora:02d}:{Minuto:02d}"
+
+
+_NombresDia = {
+    "lunes": 0, "lun": 0,
+    "martes": 1, "mar": 1,
+    "miercoles": 2, "mie": 2,
+    "jueves": 3, "jue": 3,
+    "viernes": 4, "vie": 4,
+    "sabado": 5, "sab": 5,
+    "domingo": 6, "dom": 6,
+}
+
+
+def _SinAcentos(Texto):
+    return "".join(
+        Caracter for Caracter in unicodedata.normalize("NFKD", Texto)
+        if not unicodedata.combining(Caracter)
+    ).lower()
+
+
+def _LeerDias(Valor):
+    if isinstance(Valor, str):
+        Valor = [Valor]
+    if not isinstance(Valor, list) or not Valor:
+        raise ErrorPlanificacion("La repetición no indica los días de la semana.")
+    Salida = set()
+    for Dato in Valor:
+        if isinstance(Dato, int) and not isinstance(Dato, bool) and 0 <= Dato <= 6:
+            Salida.add(Dato)
+            continue
+        if not isinstance(Dato, str):
+            raise ErrorPlanificacion(f"No reconozco el día «{Dato}».")
+        Normal = _SinAcentos(Dato.strip())
+        if Normal in ("todos", "todos los dias", "diario", "cada dia"):
+            Salida.update(range(7))
+            continue
+        if Normal not in _NombresDia:
+            raise ErrorPlanificacion(f"No reconozco el día «{Dato}».")
+        Salida.add(_NombresDia[Normal])
+    if not Salida:
+        raise ErrorPlanificacion("La repetición no tiene días válidos.")
+    return sorted(Salida)
+
+
+def _LeerFecha(Valor, Campo="fecha"):
+    if isinstance(Valor, datetime.datetime):
+        return Valor.date()
+    if isinstance(Valor, datetime.date):
+        return Valor
+    if not isinstance(Valor, str):
+        raise ErrorPlanificacion(f"Falta {Campo} en la repetición.")
+    try:
+        return datetime.date.fromisoformat(Valor.strip())
+    except ValueError:
+        raise ErrorPlanificacion(
+            f"{Campo.capitalize()} no tiene el formato YYYY-MM-DD: «{Valor}».")
+
+
+def _DatosActividad(Crudo):
+    if not isinstance(Crudo, dict):
+        raise ErrorPlanificacion("Uno de los bloques no tiene el formato pedido.")
+    Actividad = Crudo.get("actividad")
+    if not isinstance(Actividad, str) or not Actividad.strip():
+        raise ErrorPlanificacion("Hay un bloque sin actividad.")
+    Actividad = " ".join(Actividad.split())[:120]
+    if "alarma" not in Crudo:
+        raise ErrorPlanificacion(
+            f"El bloque «{Actividad}» no indica si lleva alarma.")
+    Alarma = _LeerAlarma(Crudo.get("alarma"), Actividad)
+    Inicio, InicioTexto = _LeerHora(Crudo.get("inicio"), "inicio")
+    Fin, FinTexto = _LeerHora(Crudo.get("fin"), "fin")
+    if Fin <= Inicio:
+        raise ErrorPlanificacion(
+            f"El bloque «{Actividad}» termina antes de empezar.")
+    return {
+        "inicio": InicioTexto,
+        "fin": FinTexto,
+        "actividad": Actividad,
+        "alarma": Alarma,
+        "_inicio": Inicio,
+        "_fin": Fin,
+    }
+
+
+def _NormalizarBloque(Crudo, FechaBase, FechaMax, FechaPorDefecto=None):
+    Datos = _DatosActividad(Crudo)
+    if "fecha" in Crudo and Crudo.get("fecha") not in (None, ""):
+        Fecha = _LeerFecha(Crudo.get("fecha"))
+    elif FechaPorDefecto is not None:
+        Fecha = FechaPorDefecto
+    else:
+        raise ErrorPlanificacion("Falta la fecha de un bloque.")
+    if Fecha < FechaBase:
+        raise ErrorPlanificacion(
+            f"No puedo planificar {FechaCorta(Fecha)}: ya pasó.")
+    if Fecha > FechaMax:
+        raise ErrorPlanificacion(
+            f"{FechaCorta(Fecha)} está fuera del rango permitido "
+            f"(hasta {FechaCorta(FechaMax)}).")
+    return {"fecha": Fecha.isoformat(), **Datos}
+
+
+def _NormalizarRepeticion(Crudo, FechaBase, FechaMax):
+    Datos = _DatosActividad(Crudo)
+    Indices = _LeerDias(Crudo.get("dias"))
+    Desde = _LeerFecha(Crudo.get("desde"), "desde")
+    Hasta = _LeerFecha(Crudo.get("hasta"), "hasta")
+    if Desde < FechaBase:
+        raise ErrorPlanificacion(
+            f"La repetición empieza antes de hoy ({FechaCorta(Desde)}).")
+    if Hasta > FechaMax:
+        raise ErrorPlanificacion(
+            f"La repetición termina fuera del rango permitido "
+            f"({FechaCorta(Hasta)}).")
+    if Hasta < Desde:
+        raise ErrorPlanificacion("La repetición termina antes de empezar.")
+    Excepciones = Crudo.get("excepto") or []
+    if not isinstance(Excepciones, list):
+        raise ErrorPlanificacion(
+            "Las excepciones de una repetición deben ser una lista de fechas.")
+    Excluidas = set()
+    for Valor in Excepciones:
+        Excluidas.add(_LeerFecha(Valor, "excepto"))
+    Fechas = []
+    Fecha = Desde
+    while Fecha <= Hasta:
+        if Fecha.weekday() in Indices and Fecha not in Excluidas:
+            Fechas.append(Fecha)
+        Fecha += datetime.timedelta(days=1)
+    if not Fechas:
+        raise ErrorPlanificacion(
+            f"La repetición «{Datos['actividad']}» no cae en ninguna fecha.")
+    return {
+        **Datos,
+        "dias": [Dias[Indice] for Indice in Indices],
+        "desde": Desde.isoformat(),
+        "hasta": Hasta.isoformat(),
+        "excepto": [Fecha.isoformat() for Fecha in sorted(Excluidas)],
+        "fechas": [Fecha.isoformat() for Fecha in Fechas],
+    }
 
 
 def ValidarBloques(Bloques, Fecha, Ahora=None, Eventos=None):
@@ -232,22 +427,155 @@ def ValidarBloques(Bloques, Fecha, Ahora=None, Eventos=None):
         for Inicio, Fin, Titulo in Ocupados:
             if Bloque["_inicio"] < Fin and Inicio < Bloque["_fin"]:
                 raise ErrorPlanificacion(
-                    f"El bloque «{Bloque['actividad']}» ({Bloque['inicio']}–"
-                    f"{Bloque['fin']}) se cruza con «{Titulo}».")
+                    f"El bloque «{Bloque['actividad']}» "
+                    f"({FormatearRango(Bloque['inicio'], Bloque['fin'])}) "
+                    f"se cruza con «{Titulo}».")
     for Bloque in Normalizados:
         Bloque.pop("_inicio", None)
         Bloque.pop("_fin", None)
     return Normalizados
 
 
-def CrearEventosPlan(Bloques, Fecha, PlanId=None):
-    """Convierte los bloques ya validados en eventos del Calendario."""
+def ValidarPlan(Bloques, Repeticiones, FechaBase, FechaMax, Ahora=None,
+                Eventos=None):
+    """Valida un plan de varios días y expande sus repeticiones."""
+    if not isinstance(Bloques, list):
+        raise ErrorPlanificacion("La lista de bloques no tiene el formato pedido.")
+    if not isinstance(Repeticiones, list):
+        raise ErrorPlanificacion(
+            "La lista de repeticiones no tiene el formato pedido.")
+    if len(Bloques) > MaxBloques:
+        raise ErrorPlanificacion(
+            f"El plan tiene demasiados bloques (máximo {MaxBloques}).")
+    if len(Repeticiones) > MaxRepeticiones:
+        raise ErrorPlanificacion(
+            f"El plan tiene demasiadas repeticiones (máximo {MaxRepeticiones}).")
+    if not Bloques and not Repeticiones:
+        raise ErrorPlanificacion("El plan no tiene bloques.")
+    Ahora = Ahora or datetime.datetime.now()
+    ConFecha = [isinstance(B, dict) and B.get("fecha") not in (None, "")
+                for B in Bloques]
+    if Repeticiones and not all(ConFecha):
+        raise ErrorPlanificacion(
+            "Cuando hay repeticiones, cada bloque puntual debe indicar su fecha.")
+    if any(ConFecha) and not all(ConFecha):
+        raise ErrorPlanificacion(
+            "Todos los bloques del plan deben indicar su fecha o ninguno.")
+
+    FechaDefecto = None if all(ConFecha) else FechaBase
+    Normalizados = [
+        _NormalizarBloque(B, FechaBase, FechaMax, FechaDefecto)
+        for B in Bloques
+    ]
+    RepsNorm = [
+        _NormalizarRepeticion(R, FechaBase, FechaMax)
+        for R in Repeticiones
+    ]
+    Ocurrencias = [dict(B) for B in Normalizados]
+    for Rep in RepsNorm:
+        for Fecha in Rep["fechas"]:
+            Ocurrencias.append({
+                "fecha": Fecha,
+                "inicio": Rep["inicio"],
+                "fin": Rep["fin"],
+                "actividad": Rep["actividad"],
+                "alarma": Rep["alarma"],
+                "_inicio": Rep["_inicio"],
+                "_fin": Rep["_fin"],
+            })
+    if len(Ocurrencias) > MaxOcurrencias:
+        raise ErrorPlanificacion(
+            f"El plan ocuparía demasiados bloques ({len(Ocurrencias)}; "
+            f"máximo {MaxOcurrencias}).")
+    if not Ocurrencias:
+        raise ErrorPlanificacion("El plan no tiene bloques.")
+    for Bloque in Ocurrencias:
+        Fecha = datetime.date.fromisoformat(Bloque["fecha"])
+        if Fecha < Ahora.date():
+            raise ErrorPlanificacion(
+                f"El bloque «{Bloque['actividad']}» del {FechaCorta(Fecha)} "
+                "ya pasó.")
+
+    Ordenadas = sorted(Ocurrencias, key=lambda B: (
+        B["fecha"], B["_inicio"], B["_fin"]))
+    PorFecha = {}
+    for Bloque in Ocurrencias:
+        PorFecha.setdefault(Bloque["fecha"], []).append(Bloque)
+    for FechaTexto, Lista in PorFecha.items():
+        if len(Lista) > MaxPorDia:
+            Raise = (f"El {FechaCorta(datetime.date.fromisoformat(FechaTexto))} "
+                     f"tiene demasiados bloques (máximo {MaxPorDia}).")
+            raise ErrorPlanificacion(Raise)
+        Lista.sort(key=lambda B: (B["_inicio"], B["_fin"]))
+    for Anterior, Actual in zip(Ordenadas, Ordenadas[1:]):
+        if Actual["fecha"] == Anterior["fecha"] and Actual["_inicio"] < Anterior["_fin"]:
+            Fecha = datetime.date.fromisoformat(Actual["fecha"])
+            raise ErrorPlanificacion(
+                f"Los bloques «{Anterior['actividad']}» y "
+                f"«{Actual['actividad']}» del {FechaCorta(Fecha)} se solapan.")
+
+    for Bloque in Ocurrencias:
+        Fecha = datetime.date.fromisoformat(Bloque["fecha"])
+        if Fecha == Ahora.date():
+            AhoraMinutos = (Ahora.hour * 60 + Ahora.minute
+                            + Ahora.second / 60)
+            if Bloque["_inicio"] <= AhoraMinutos:
+                raise ErrorPlanificacion(
+                    f"El bloque «{Bloque['actividad']}» de hoy ya empezó o "
+                    "empezaría antes de la hora actual.")
+
+    Ocupados = {}
+    for Evento in Eventos or []:
+        if not isinstance(Evento, dict):
+            continue
+        FechaTexto = str(Evento.get("fecha", "") or "")
+        if FechaTexto not in PorFecha:
+            continue
+        Intervalo = _HoraDeEvento(Evento)
+        if Intervalo is None:
+            continue
+        Titulo = str(Evento.get("titulo") or "una nota").strip() or "una nota"
+        Ocupados.setdefault(FechaTexto, []).append(
+            (Intervalo[0], Intervalo[1], Titulo))
+    for FechaTexto, Lista in PorFecha.items():
+        for Bloque in Lista:
+            for Inicio, Fin, Titulo in Ocupados.get(FechaTexto, []):
+                if Bloque["_inicio"] < Fin and Inicio < Bloque["_fin"]:
+                    Fecha = datetime.date.fromisoformat(FechaTexto)
+                    raise ErrorPlanificacion(
+                        f"El bloque «{Bloque['actividad']}» del "
+                        f"{FechaCorta(Fecha)} ({FormatearRango(Bloque['inicio'], Bloque['fin'])}) "
+                        f"se cruza con «{Titulo}».")
+
+    Fechas = sorted(PorFecha)
+    Limpiar = lambda D: {K: V for K, V in D.items() if not K.startswith("_")}
+    return {
+        "bloques": [Limpiar(B) for B in sorted(
+            Normalizados, key=lambda B: (B["fecha"], B["_inicio"],
+                                         B["_fin"]))],
+        "repeticiones": [Limpiar(R) for R in RepsNorm],
+        "ocurrencias": [Limpiar(B) for B in Ordenadas],
+        "rango": ({"desde": Fechas[0], "hasta": Fechas[-1]}
+                  if Fechas else None),
+    }
+
+
+def CrearEventosPlan(Bloques, Fecha=None, PlanId=None):
+    """Convierte bloques ya validados en eventos del Calendario.
+
+    Cada bloque puede traer su propia ``fecha``; si no, se usa ``Fecha``.
+    """
     PlanId = PlanId or uuid.uuid4().hex
     Eventos = []
     for Bloque in Bloques:
+        FechaTexto = Bloque.get("fecha")
+        if not FechaTexto:
+            if Fecha is None:
+                raise ErrorPlanificacion("Falta la fecha de un bloque del plan.")
+            FechaTexto = Fecha.isoformat()
         Eventos.append({
             "id": uuid.uuid4().hex,
-            "fecha": Fecha.isoformat(),
+            "fecha": str(FechaTexto),
             "titulo": Bloque["actividad"],
             "hora": Bloque["inicio"],
             "hora_fin": Bloque["fin"],
@@ -260,22 +588,38 @@ def CrearEventosPlan(Bloques, Fecha, PlanId=None):
     return Eventos
 
 
-def _EventosParaPrompt(Eventos, Fecha):
+def _EventosParaPrompt(Eventos, FechaBase, FechaMax, MaxLineas=120):
+    Validados = []
+    for Evento in Eventos or []:
+        if not isinstance(Evento, dict):
+            continue
+        FechaTexto = str(Evento.get("fecha", "") or "")
+        if not FechaTexto:
+            continue
+        try:
+            Fecha = datetime.date.fromisoformat(FechaTexto)
+        except ValueError:
+            continue
+        if not FechaBase <= Fecha <= FechaMax:
+            continue
+        Validados.append((Fecha, str(Evento.get("hora", "") or "99:99"), Evento))
+    Validados.sort(key=lambda Fila: (Fila[0], Fila[1] or "99:99"))
     Lineas = []
-    for Evento in sorted(
-            [E for E in (Eventos or []) if isinstance(E, dict)
-             and str(E.get("fecha", "") or "") == Fecha.isoformat()],
-            key=lambda E: str(E.get("hora", "") or "99:99")):
+    for Fecha, _Hora, Evento in Validados[:MaxLineas]:
         Titulo = str(Evento.get("titulo") or "Sin título").strip() or "Sin título"
         Hora = str(Evento.get("hora", "") or "")
         Fin = str(Evento.get("hora_fin", "") or "")
         if Hora and Fin:
-            Horario = f"{Hora}–{Fin}"
+            Horario = FormatearRango(Hora, Fin)
         elif Hora:
-            Horario = f"{Hora} (sin fin; trátalo como una hora)"
+            Horario = FormatearHora(Hora) + " (sin fin; trátalo como una hora)"
         else:
             Horario = "todo el día"
-        Lineas.append(f"- {Horario}: {Titulo}")
+        Lineas.append(
+            f"- {Fecha.isoformat()} ({FechaCorta(Fecha)}): {Horario} · {Titulo}")
+    Restantes = max(0, len(Validados) - MaxLineas)
+    if Restantes:
+        Lineas.append(f"- … y {Restantes} eventos más en la ventana.")
     return "\n".join(Lineas) if Lineas else "- Ninguno."
 
 
@@ -320,7 +664,7 @@ class MotorIA:
                     pass
             return self._Nodo.Completar(
                 [dict(Mensaje) for Mensaje in Mensajes],
-                MaxTokens=1400, SistemaExtra=Instruccion,
+                MaxTokens=4000, SistemaExtra=Instruccion,
                 IgnorarPrompts=True)
         except ErrorIAConfiguracion as E:
             raise ErrorPlanificacion(str(E)) from E
@@ -338,6 +682,7 @@ class SesionPlanificacion:
                  LlamarIA=None):
         self.Reloj = Reloj or datetime.datetime.now
         self.Fecha = Fecha or self.Reloj().date()
+        self.FechaMax = FechaMaxima(self.Fecha)
         self.Nombre = (Nombre or "").strip()
         self._Eventos = Eventos if callable(Eventos) else (
             lambda: list(Eventos or []))
@@ -347,39 +692,82 @@ class SesionPlanificacion:
         self.Historial = [{
             "role": "assistant",
             "content": json.dumps(
-                {"mensaje": self._Saludo, "opciones": [], "bloques": []},
+                {"mensaje": self._Saludo, "opciones": [],
+                 "ambito": None, "bloques": [], "repeticiones": []},
                 ensure_ascii=False),
         }]
 
     def SaludoInicial(self):
-        if self.Nombre:
-            return ("Hola, " + self.Nombre + ". Cuéntame qué tienes que hacer "
-                    "hoy y a qué hora puedes empezar. Si tienes algo a una "
-                    "hora fija, dímelo.")
-        return ("Hola. Cuéntame qué tienes que hacer hoy y a qué hora puedes "
-                "empezar. Si tienes algo a una hora fija, dímelo.")
+        Nombre = ("Hola, " + self.Nombre + ". ") if self.Nombre else "Hola. "
+        return (Nombre + "Puedo organizar tu día, tu semana o tu mes. "
+                "Cuéntame qué quieres planificar y qué tienes que hacer; "
+                "si tienes algo a una hora fija, dímelo.")
+
+    @staticmethod
+    def OpcionesIniciales():
+        return ["Hoy", "Esta semana", "Este mes"]
+
+    def _Ambito(self, Datos, Plan):
+        Ambito = Datos.get("ambito")
+        if Ambito in Ambitos:
+            return Ambito
+        Rango = Plan.get("rango") if Plan else None
+        if not Rango:
+            return None
+        if Rango["desde"] == Rango["hasta"]:
+            return "dia"
+        if Plan.get("repeticiones"):
+            return "mes"
+        try:
+            Desde = datetime.date.fromisoformat(Rango["desde"])
+            Hasta = datetime.date.fromisoformat(Rango["hasta"])
+        except (KeyError, TypeError, ValueError):
+            return "semana"
+        return "mes" if (Hasta - Desde).days > 6 else "semana"
 
     def _Instruccion(self):
         Ahora = self.Reloj()
-        Ocupados = _EventosParaPrompt(self._Eventos(), self.Fecha)
+        Lunes = self.Fecha - datetime.timedelta(days=self.Fecha.weekday())
+        Domingo = Lunes + datetime.timedelta(days=6)
+        FinMes = datetime.date(
+            self.Fecha.year, self.Fecha.month,
+            calendar.monthrange(self.Fecha.year, self.Fecha.month)[1])
+        MesSiguiente = (self.Fecha.replace(day=1)
+                        + datetime.timedelta(days=32)).replace(day=1)
+        Ocupados = _EventosParaPrompt(
+            self._Eventos(), self.Fecha, self.FechaMax)
         return f"""Eres el planificador personal de Venus. Ayudas al usuario a
-organizar su día conversando en español, con calma y sin rodeos.
+organizar su día, su semana o su mes conversando en español, con calma y sin
+rodeos.
 
 CONTEXTO
-- Fecha que se planifica: {FechaEspanol(self.Fecha)}.
-- Hora actual: {Ahora.strftime('%H:%M')}.
+- Hoy es {FechaEspanol(self.Fecha)}.
+- Hora actual: {FormatearHora(Ahora.strftime('%H:%M'))}.
 - Nombre del usuario: {self.Nombre or 'no indicado'}.
-- Eventos que ya están en su calendario para ese día:
+- Puedes planificar como máximo hasta {FechaEspanol(self.FechaMax)}.
+- La semana actual empieza hoy y termina el {FechaCorta(Domingo)}.
+- El mes actual termina el {FechaCorta(FinMes)}.
+- El mes siguiente es {Meses[MesSiguiente.month - 1]} de {MesSiguiente.year}.
+- Eventos que ya están en su calendario en esa ventana:
 {Ocupados}
 
 REGLAS
+- Si el usuario no dice el alcance, pregúntale si quiere planificar hoy, esta
+  semana o este mes.
+- "Hoy" significa {FechaCorta(self.Fecha)}. "Esta semana" significa de hoy
+  al domingo. "Este mes" significa de hoy al último día del mes actual.
+- Para una semana, entrega juntos los bloques de todos los días: no preguntes
+  día por día ni pidas que se planifique de a poco.
+- Para un mes, propone una rutina semanal con "repeticiones" y usa "bloques"
+  con fecha solo para fechas puntuales o excepciones. No repitas 30 días en
+  bloques individuales.
 - Pregunta solo lo que falte para armar el horario: actividades, duración,
   horas fijas, prioridad y desde/hasta qué hora está disponible.
 - No inventes actividades que el usuario no haya mencionado. Sí puedes
   proponer descansos, comidas o traslados, pero deben quedar como bloques
   sugeridos.
-- No propongas bloques que empiecen antes de la hora actual ni que se solapen
-  entre sí o con los eventos que ya están en su calendario.
+- No propongas fechas pasadas, días fuera de la ventana ni horas que ya
+  pasaron hoy. No solapes bloques entre sí ni con los eventos del calendario.
 - Si algo no cabe, dilo y propone alternativas en vez de forzar horarios.
 - Marca "alarma": true en las actividades que el usuario debe iniciar, en
   citas y en traslados; false en descansos, comidas y tiempo libre.
@@ -388,25 +776,35 @@ REGLAS
 - El campo "mensaje" es solo el texto que verá el usuario en el chat. No
   incluyas ahí el JSON.
 - Usa nombres breves para las actividades (máximo 45 caracteres).
+- Usa horas en formato de 12 horas con am/pm en el mensaje, por ejemplo
+  "6:30 pm". En el JSON puedes usar "6:30 pm" o "18:30".
 
 FORMATO DE RESPUESTA
 Responde SIEMPRE con un único objeto JSON válido, sin markdown y sin texto
 alrededor. El objeto tiene esta forma:
 {{"mensaje": "texto corto para el usuario",
   "opciones": ["respuesta rápida opcional", "..."],
+  "ambito": "dia",
   "bloques": [
-    {{"inicio": "HH:MM", "fin": "HH:MM", "actividad": "texto",
+    {{"fecha": "YYYY-MM-DD", "inicio": "6:30 pm", "fin": "7:10 pm",
+      "actividad": "texto", "alarma": true}}
+  ],
+  "repeticiones": [
+    {{"dias": ["lunes", "miércoles"], "desde": "YYYY-MM-DD",
+      "hasta": "YYYY-MM-DD", "excepto": ["YYYY-MM-DD"],
+      "inicio": "7:30 pm", "fin": "9:30 pm", "actividad": "texto",
       "alarma": true}}
   ]}}
 
-Si todavía necesitas información, devuelve "bloques": [] y pregunta en
-"mensaje". Puedes ofrecer hasta 3 respuestas rápidas breves (máximo 40
-caracteres) en "opciones" para que el usuario no tenga que escribirlas.
-Si ya tienes suficiente información, devuelve los bloques ordenados por hora
-y con "opciones": [].
-Los bloques deben ser realistas, sin solapes y dentro del día. Usa
-horas de 24 horas (HH:MM) y no dupliques actividades que ya estén en su
-calendario."""
+Cambia "ambito" a "semana" o "mes" cuando corresponda. Si todavía
+necesitas información, devuelve "bloques": [] y
+"repeticiones": [] y pregunta en "mensaje". Puedes ofrecer hasta 3 respuestas
+rápidas breves (máximo 40 caracteres) en "opciones".
+Si ya tienes suficiente información, devuelve el plan completo, ordenado y
+con "opciones": [].
+Los bloques deben ser realistas, sin solapes y dentro de la ventana indicada.
+No dupliques actividades que ya estén en su calendario. Usa el formato de 12
+horas con am/pm en todo lo que ve el usuario."""
 
     def _MensajesBase(self):
         return [dict(Mensaje) for Mensaje in self.Historial[-MaxHistorial:]]
@@ -423,10 +821,19 @@ calendario."""
             Bruto = self._LlamarIA(Mensajes, self._Instruccion())
             try:
                 Datos = InterpretarRespuesta(Bruto)
-                if Datos["bloques"]:
-                    Datos["bloques"] = ValidarBloques(
-                        Datos["bloques"], self.Fecha, self.Reloj(),
-                        self._Eventos())
+                if Datos["bloques"] or Datos["repeticiones"]:
+                    Plan = ValidarPlan(
+                        Datos["bloques"], Datos["repeticiones"], self.Fecha,
+                        self.FechaMax, self.Reloj(), self._Eventos())
+                    Datos.update(Plan)
+                    Datos["ambito"] = self._Ambito(Datos, Plan)
+                else:
+                    Datos.update({
+                        "ambito": None,
+                        "repeticiones": [],
+                        "ocurrencias": [],
+                        "rango": None,
+                    })
                 return Datos
             except ErrorPlanificacion as E:
                 if Intento == 0:
@@ -448,15 +855,15 @@ calendario."""
         if not Texto:
             raise ErrorPlanificacion("Escribe lo que quieres contarle a Venus.")
         self.Historial.append({"role": "user", "content": Texto})
-        try:
-            Datos = self._PedirRespuesta()
-        except Exception:
-            # El mensaje del usuario queda en el historial para que, si
-            # reintenta, la IA no pierda lo que ya le contó.
-            raise
+        Datos = self._PedirRespuesta()
+        ParaHistorial = {
+            Clave: Datos.get(Clave)
+            for Clave in ("mensaje", "opciones", "ambito", "bloques",
+                          "repeticiones")
+        }
         self.Historial.append({
             "role": "assistant",
-            "content": json.dumps(Datos, ensure_ascii=False),
+            "content": json.dumps(ParaHistorial, ensure_ascii=False),
         })
         self._RecortarHistorial()
         return Datos

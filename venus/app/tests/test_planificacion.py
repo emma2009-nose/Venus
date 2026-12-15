@@ -212,3 +212,200 @@ def test_revisar_eventos_respeta_alarma_y_no_repite(tmp_path, monkeypatch):
     Datos = json.loads(Ruta.read_text(encoding="utf-8"))
     assert Datos[0]["avisado"] is True
     assert Datos[1]["avisado"] is False
+
+
+def test_validar_plan_multi_dia_ordena_y_calcula_rango():
+    Plan = P.ValidarPlan([
+        {"fecha": "2026-12-16", "inicio": "10:00", "fin": "11:00",
+         "actividad": "Gimnasio", "alarma": True},
+        {"fecha": "2026-12-15", "inicio": "9:00 am", "fin": "11:00 am",
+         "actividad": "Estudiar", "alarma": True},
+    ], [], datetime.date(2026, 12, 15), P.FechaMaxima(datetime.date(2026, 12, 15)),
+        Ahora=datetime.datetime(2026, 12, 15, 8, 0))
+    assert Plan["rango"] == {"desde": "2026-12-15", "hasta": "2026-12-16"}
+    assert [B["fecha"] for B in Plan["bloques"]] == ["2026-12-15", "2026-12-16"]
+    assert Plan["bloques"][0]["inicio"] == "09:00"
+
+
+def test_validar_plan_permite_misma_hora_en_dias_distintos():
+    Plan = P.ValidarPlan([
+        {"fecha": "2026-12-15", "inicio": "09:00", "fin": "10:00",
+         "actividad": "A", "alarma": True},
+        {"fecha": "2026-12-16", "inicio": "09:00", "fin": "10:00",
+         "actividad": "B", "alarma": True},
+    ], [], datetime.date(2026, 12, 15), P.FechaMaxima(datetime.date(2026, 12, 15)),
+        Ahora=datetime.datetime(2026, 12, 15, 8, 0))
+    assert len(Plan["ocurrencias"]) == 2
+
+
+def test_validar_plan_expande_repeticion_con_excepciones():
+    Plan = P.ValidarPlan([], [{
+        "dias": ["lunes", "miércoles"], "desde": "2026-12-16",
+        "hasta": "2026-12-31", "excepto": ["2026-12-23"],
+        "inicio": "7:30 pm", "fin": "9:30 pm",
+        "actividad": "Clases de ski", "alarma": True,
+    }], datetime.date(2026, 12, 15), P.FechaMaxima(datetime.date(2026, 12, 15)),
+        Ahora=datetime.datetime(2026, 12, 15, 8, 0))
+    assert Plan["repeticiones"][0]["fechas"] == [
+        "2026-12-16", "2026-12-21", "2026-12-28", "2026-12-30"]
+    assert Plan["rango"]["desde"] == "2026-12-16"
+    assert Plan["rango"]["hasta"] == "2026-12-30"
+
+
+def test_validar_plan_rechaza_repeticion_que_empieza_antes_de_hoy():
+    with pytest.raises(P.ErrorPlanificacion, match="antes de hoy"):
+        P.ValidarPlan([], [{
+            "dias": ["lunes"], "desde": "2026-12-01",
+            "hasta": "2026-12-31", "inicio": "19:30", "fin": "21:30",
+            "actividad": "Clases de ski", "alarma": True,
+        }], datetime.date(2026, 12, 15), P.FechaMaxima(datetime.date(2026, 12, 15)),
+            Ahora=datetime.datetime(2026, 12, 15, 8, 0))
+
+
+def test_validar_plan_rechaza_todos_los_bloques_sin_fecha_si_hay_repeticiones():
+    with pytest.raises(P.ErrorPlanificacion, match="cada bloque puntual"):
+        P.ValidarPlan([{
+            "inicio": "19:00", "fin": "20:00", "actividad": "Cena",
+            "alarma": True,
+        }], [{
+            "dias": ["lunes"], "desde": "2026-12-21",
+            "hasta": "2026-12-28", "inicio": "19:30", "fin": "21:30",
+            "actividad": "Clases", "alarma": True,
+        }], datetime.date(2026, 12, 15), P.FechaMaxima(datetime.date(2026, 12, 15)),
+            Ahora=datetime.datetime(2026, 12, 15, 8, 0))
+
+
+def test_validar_plan_cruza_evento_existente_en_cualquier_dia():
+    with pytest.raises(P.ErrorPlanificacion, match="Cita médica"):
+        P.ValidarPlan([{
+            "fecha": "2026-12-16", "inicio": "16:00", "fin": "17:00",
+            "actividad": "Estudiar", "alarma": True,
+        }], [], datetime.date(2026, 12, 15), P.FechaMaxima(datetime.date(2026, 12, 15)),
+            Ahora=datetime.datetime(2026, 12, 15, 8, 0),
+            Eventos=[{
+                "fecha": "2026-12-16", "hora": "16:30", "hora_fin": "17:30",
+                "titulo": "Cita médica",
+            }])
+
+
+def test_validar_plan_rechaza_fuera_de_la_ventana():
+    with pytest.raises(P.ErrorPlanificacion, match="fuera del rango"):
+        P.ValidarPlan([{
+            "fecha": "2027-03-01", "inicio": "09:00", "fin": "10:00",
+            "actividad": "A", "alarma": True,
+        }], [], datetime.date(2026, 12, 15), P.FechaMaxima(datetime.date(2026, 12, 15)),
+            Ahora=datetime.datetime(2026, 12, 15, 8, 0))
+
+
+def test_validar_plan_sin_fecha_usa_la_fecha_base():
+    Plan = P.ValidarPlan([{
+        "inicio": "09:00", "fin": "10:00", "actividad": "Estudiar",
+        "alarma": True,
+    }], [], datetime.date(2026, 12, 15), P.FechaMaxima(datetime.date(2026, 12, 15)),
+        Ahora=datetime.datetime(2026, 12, 15, 8, 0))
+    assert Plan["bloques"][0]["fecha"] == "2026-12-15"
+
+
+def test_crear_eventos_plan_usa_fecha_de_cada_bloque():
+    Eventos = P.CrearEventosPlan([
+        {"fecha": "2026-12-15", "inicio": "09:00", "fin": "10:00",
+         "actividad": "A", "alarma": True},
+        {"fecha": "2026-12-16", "inicio": "10:00", "fin": "11:00",
+         "actividad": "B", "alarma": False},
+    ])
+    assert [E["fecha"] for E in Eventos] == ["2026-12-15", "2026-12-16"]
+    assert Eventos[1]["alarma"] is False
+
+
+def test_sesion_semana_con_dos_dias():
+    S = _Sesion([json.dumps({
+        "mensaje": "Listo", "opciones": [], "ambito": "semana",
+        "bloques": [
+            {"fecha": "2026-12-15", "inicio": "09:00", "fin": "10:00",
+             "actividad": "A", "alarma": True},
+            {"fecha": "2026-12-16", "inicio": "09:00", "fin": "10:00",
+             "actividad": "B", "alarma": False},
+        ],
+        "repeticiones": [],
+    })])
+    Datos = S.Responder("Planifica esta semana")
+    assert Datos["ambito"] == "semana"
+    assert len(Datos["ocurrencias"]) == 2
+    assert Datos["rango"] == {"desde": "2026-12-15", "hasta": "2026-12-16"}
+
+
+def test_sesion_mes_con_repeticion():
+    S = _Sesion([json.dumps({
+        "mensaje": "Rutina lista", "opciones": [], "ambito": "mes",
+        "bloques": [],
+        "repeticiones": [{
+            "dias": ["lunes", "miércoles"], "desde": "2026-12-15",
+            "hasta": "2026-12-31", "inicio": "19:30", "fin": "21:30",
+            "actividad": "Clases", "alarma": True,
+        }],
+    })])
+    Datos = S.Responder("Planifica este mes")
+    assert Datos["ambito"] == "mes"
+    assert Datos["repeticiones"][0]["fechas"]
+    assert len(Datos["ocurrencias"]) == len(Datos["repeticiones"][0]["fechas"])
+
+
+def test_revisar_evento_planifica_titulo_con_am_pm(tmp_path, monkeypatch):
+    Ruta = tmp_path / "calendario.json"
+    Eventos = [{"id": "p", "fecha": "2026-12-15", "titulo": "Cena",
+                "hora": "18:30", "avisado": False, "alarma": True,
+                "origen": "planifica"}]
+    Ruta.write_text(json.dumps(Eventos), encoding="utf-8")
+    monkeypatch.setattr(reminders, "RutaEventosCalendario", Ruta)
+    monkeypatch.setattr(reminders.threading, "Thread", HiloInmediato)
+    Avisos = []
+    monkeypatch.setattr(reminders, "EnviarNotificacion",
+                        lambda Titulo, Mensaje: Avisos.append((Titulo, Mensaje)))
+    assert reminders.RevisarEventosCalendario(
+        datetime.datetime(2026, 12, 15, 18, 31))
+    assert Avisos[0][0] == "Venus · calendario 6:30 pm"
+
+
+def test_validar_plan_expande_una_repeticion_entre_anios():
+    FechaBase = datetime.date(2026, 12, 28)
+    Plan = P.ValidarPlan([], [{
+        "dias": ["lunes", "miércoles"], "desde": "2026-12-28",
+        "hasta": "2027-01-04", "inicio": "7:30 pm", "fin": "9:30 pm",
+        "actividad": "Clases", "alarma": True,
+    }], FechaBase, P.FechaMaxima(FechaBase),
+        Ahora=datetime.datetime(2026, 12, 28, 8, 0))
+    assert Plan["repeticiones"][0]["fechas"] == [
+        "2026-12-28", "2026-12-30", "2027-01-04"]
+
+
+def test_validar_plan_rechaza_fechas_anteriores_a_hoy():
+    FechaBase = datetime.date(2026, 12, 14)
+    with pytest.raises(P.ErrorPlanificacion, match="ya pasó"):
+        P.ValidarPlan([{
+            "fecha": "2026-12-14", "inicio": "09:00", "fin": "10:00",
+            "actividad": "A", "alarma": True,
+        }], [], FechaBase, P.FechaMaxima(FechaBase),
+            Ahora=datetime.datetime(2026, 12, 15, 8, 0))
+
+
+def test_instruccion_habilita_semana_mes_y_repeticiones():
+    S = _Sesion([])
+    Texto = S._Instruccion()
+    assert "semana" in Texto.lower()
+    assert "mes" in Texto.lower()
+    assert "repeticiones" in Texto
+    assert "12 horas" in Texto
+    assert "24 horas" not in Texto
+
+
+def test_sesion_infiere_ambito_cuando_la_ia_no_lo_indica():
+    S = _Sesion([json.dumps({
+        "mensaje": "Listo", "opciones": [], "bloques": [
+            {"fecha": "2026-12-15", "inicio": "09:00", "fin": "10:00",
+             "actividad": "A", "alarma": True},
+            {"fecha": "2026-12-16", "inicio": "09:00", "fin": "10:00",
+             "actividad": "B", "alarma": True},
+        ],
+    })])
+    Datos = S.Responder("Planifica dos días")
+    assert Datos["ambito"] == "semana"

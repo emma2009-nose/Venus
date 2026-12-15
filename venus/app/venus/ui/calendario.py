@@ -6,9 +6,11 @@ from tkinter import messagebox
 
 from ..reminders import (GuardarEventosCalendario, LeerEventosCalendario,
                          RevisarEventosCalendario, TieneAlarma)
+from ..times import FormatearHora, FormatearRango, NormalizarHora
 from .acciones import MenuContexto, instalar_texto
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
+from .notas_calendario import VentanaNotasCalendario
 from .planifica import VentanaPlanifica
 
 Meses = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
@@ -48,6 +50,7 @@ class VentanaCalendario:
         self.Eventos = self._CargarEventos()
         self._TareaTick = None
         self._Planifica = None
+        self._Notas = None
         self.Lienzo.pack(fill=tk.BOTH, expand=True)
         Hoy = datetime.date.today()
         self.Anio, self.Mes = Hoy.year, Hoy.month
@@ -100,7 +103,35 @@ class VentanaCalendario:
             self.Seleccion = Fecha
             self.Anio, self.Mes = Fecha.year, Fecha.month
         self.Dibujar()
+        self._RefrescarNotas()
         return True
+
+    def EliminarEventos(self, Ids):
+        """Quita del calendario las notas indicadas y guarda el resultado."""
+        Ids = {str(Id) for Id in (Ids or [])}
+        if not Ids:
+            return True
+        Anteriores = list(self.Eventos)
+        self.Eventos = [
+            E for E in self.Eventos
+            if str(E.get("id")) not in Ids
+        ]
+        if not self._GuardarEventos():
+            self.Eventos = Anteriores
+            return False
+        self.Dibujar()
+        self._RefrescarNotas()
+        return True
+
+    def _RefrescarNotas(self):
+        Notas = getattr(self, "_Notas", None)
+        if Notas is None:
+            return
+        try:
+            if Notas.Ventana.winfo_exists():
+                Notas.Recargar()
+        except tk.TclError:
+            pass
 
     def _Tick(self):
         self._TareaTick = None
@@ -111,6 +142,7 @@ class VentanaCalendario:
             # también con esta ventana cerrada); aquí solo se recarga el JSON.
             RevisarEventosCalendario()
             self.Eventos = self._CargarEventos()
+            self._RefrescarNotas()
             self._TareaTick = self.Ventana.after(30000, self._Tick)
         except tk.TclError:
             pass
@@ -205,18 +237,35 @@ class VentanaCalendario:
                 C.tag_bind(Tag, "<Enter>", lambda E: C.configure(cursor="hand2"))
                 C.tag_bind(Tag, "<Leave>", lambda E: C.configure(cursor=""))
             if len(EventosDia) > 5:
+                Tag = "cal:masnotas"
                 texto(C, 34, 638 + 5 * 22,
-                      f"+{len(EventosDia) - 5} notas más", "dato", Pal["bajo"])
+                      f"Ver todas las notas del día ({len(EventosDia)}) →",
+                      "dato", Pal["oro"], Tags=(Tag,))
+                C.tag_bind(Tag, "<Button-1>",
+                           lambda E: (self._AbrirNotas(), "break")[1])
+                C.tag_bind(Tag, "<Enter>",
+                           lambda E: C.configure(cursor="hand2"))
+                C.tag_bind(Tag, "<Leave>",
+                           lambda E: C.configure(cursor=""))
         BotonCanvas(C, "Nueva nota", 34, 780, 150, 38,
                     self._Nuevo, Variante="primario")
         BotonCanvas(C, "Planifica", 198, 780, 150, 38,
                     self._Planificar, Variante="secundario", ConFlecha=True)
+        BotonCanvas(C, "Notas", 362, 780, 130, 38,
+                    self._AbrirNotas, Variante="secundario")
 
     @staticmethod
     def _TextoEvento(Evento):
         Hora = str(Evento.get("hora", "") or "")
         Fin = str(Evento.get("hora_fin", "") or "")
-        Rango = f"{Hora}–{Fin}" if Hora and Fin else (Hora or "todo el día")
+        if Evento.get("origen") == "planifica" and Hora:
+            try:
+                Rango = (FormatearRango(Hora, Fin) if Fin
+                         else FormatearHora(Hora))
+            except ValueError:
+                Rango = f"{Hora}–{Fin}" if Fin else Hora
+        else:
+            Rango = f"{Hora}–{Fin}" if Hora and Fin else (Hora or "todo el día")
         Texto = f"{Rango}  ·  {Evento.get('titulo', '')}"
         if Hora and TieneAlarma(Evento):
             Texto += "  ·  alarma"
@@ -248,22 +297,46 @@ class VentanaCalendario:
         if Evento is not None:
             self._Formulario(Evento)
 
-    def _Formulario(self, Evento=None):
-        V = tk.Toplevel(self.Ventana)
+    def _AbrirNotas(self):
+        if (self._Notas is not None
+                and self._Notas.Ventana.winfo_exists()):
+            self._Notas.Recargar()
+            self._Notas.Ventana.lift()
+            self._Notas.Ventana.focus_set()
+            self._Notas.Lista.focus_set()
+            return
+        self._Notas = VentanaNotasCalendario(self)
+
+    def _Formulario(self, Evento=None, AlCambiar=None, Parent=None):
+        VentanaPadre = Parent or self.Ventana
+        V = tk.Toplevel(VentanaPadre)
         V.title("Evento")
         V.configure(bg=tokens.Paleta()["fondo"])
         V.geometry("460x390")
-        V.transient(self.Ventana)
+        try:
+            if VentanaPadre.winfo_viewable():
+                V.transient(VentanaPadre)
+        except tk.TclError:
+            pass
         Pal = tokens.Paleta()
         C = Lienzo(V, width=460, height=390)
         C.pack(fill=tk.BOTH, expand=True)
         texto(C, 22, 18, "Nueva nota" if Evento is None else "Editar nota",
               "titulo", Pal["texto"])
         Campos = {}
+        EsPlan = bool(Evento and Evento.get("origen") == "planifica")
+        HoraValor = (Evento or {}).get("hora", "")
+        EtiquetaHora = "Hora (HH:MM, vacío = todo el día)"
+        if EsPlan:
+            EtiquetaHora = "Hora (ej. 6:30 pm, vacío = todo el día)"
+            if HoraValor:
+                try:
+                    HoraValor = FormatearHora(HoraValor)
+                except ValueError:
+                    pass
         for Indice, (Clave, Etiqueta, Valor) in enumerate((
                 ("titulo", "Título", (Evento or {}).get("titulo", "")),
-                ("hora", "Hora (HH:MM, vacío = todo el día)",
-                 (Evento or {}).get("hora", "")),
+                ("hora", EtiquetaHora, HoraValor),
                 ("nota", "Nota", (Evento or {}).get("nota", "")))):
             texto(C, 22, 58 + Indice * 66, Etiqueta, "dato", Pal["medio"])
             Entrada = tk.Entry(
@@ -282,13 +355,24 @@ class VentanaCalendario:
             if not Titulo:
                 messagebox.showinfo("Calendario", "Pon un título.", parent=V)
                 return
-            if Hora and not re.match(r"^\d{1,2}:\d{2}$", Hora):
-                messagebox.showinfo("Calendario", "Hora inválida. Usa HH:MM.",
-                                    parent=V)
-                return
             if Hora:
-                H, M = Hora.split(":")
-                Hora = f"{int(H):02d}:{int(M):02d}"
+                if EsPlan:
+                    try:
+                        _, Hora = NormalizarHora(Hora)
+                    except ValueError:
+                        messagebox.showinfo(
+                            "Calendario",
+                            "Hora inválida. Usa 6:30 pm o 18:30.",
+                            parent=V)
+                        return
+                else:
+                    if not re.match(r"^\d{1,2}:\d{2}$", Hora):
+                        messagebox.showinfo(
+                            "Calendario", "Hora inválida. Usa HH:MM.",
+                            parent=V)
+                        return
+                    H, M = Hora.split(":")
+                    Hora = f"{int(H):02d}:{int(M):02d}"
             Datos = CombinarEvento(
                 Evento, self.Seleccion, Titulo, Hora,
                 Campos["nota"].get().strip())
@@ -302,6 +386,10 @@ class VentanaCalendario:
             self._GuardarEventos()
             self.Dibujar()
             V.destroy()
+            if callable(AlCambiar):
+                AlCambiar()
+            else:
+                self._RefrescarNotas()
 
         def Borrar():
             if Evento is not None:
@@ -310,6 +398,10 @@ class VentanaCalendario:
                 self._GuardarEventos()
                 self.Dibujar()
             V.destroy()
+            if callable(AlCambiar):
+                AlCambiar()
+            else:
+                self._RefrescarNotas()
 
         BotonCanvas(C, "Guardar", 22, 300, 130, 38, Guardar,
                     Variante="primario")
@@ -373,6 +465,9 @@ class VentanaCalendario:
         if self._Planifica is not None:
             self._Planifica.Cerrar()
             self._Planifica = None
+        if self._Notas is not None:
+            self._Notas.Cerrar()
+            self._Notas = None
         try:
             self.Ventana.destroy()
         except tk.TclError:

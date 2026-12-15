@@ -9,7 +9,7 @@ from tkinter import messagebox
 from .config import DirDatos, RutaArchivoBd
 from .database import BaseDatos
 from .system import CancelarTarea, EnviarNotificacion, ProgramarTarea
-from .times import ArmarAviso
+from .times import ArmarAviso, FormatearHora
 
 RutaEventosCalendario = Path(DirDatos) / "calendario.json"
 
@@ -70,7 +70,10 @@ def RevisarEventosCalendario(Ahora=None):
             continue
         if Cuando > Ahora:
             continue
-        Titulo = f"Venus · calendario {Cuando.strftime('%H:%M')}"
+        if Evento.get("origen") == "planifica":
+            Titulo = f"Venus · calendario {FormatearHora(Cuando.strftime('%H:%M'))}"
+        else:
+            Titulo = f"Venus · calendario {Cuando.strftime('%H:%M')}"
         Mensaje = str(Evento.get("titulo") or "").strip() or "Tienes una nota."
         Nota = str(Evento.get("nota") or "").strip()
         if Nota:

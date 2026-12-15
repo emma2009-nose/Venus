@@ -9,6 +9,66 @@ EtiquetaHora = re.compile(
 )
 
 
+
+_Hora24 = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*$")
+_Hora12 = re.compile(
+    r"^\s*(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\.?\s*$",
+    re.IGNORECASE,
+)
+
+
+def NormalizarHora(Valor):
+    """Acepta ``18:30`` o ``6:30 pm`` y devuelve (minutos, ``HH:MM``).
+
+    Lanza ``ValueError`` si el texto no es una hora válida.
+    """
+    Texto = str(Valor or "").strip()
+    Coincidencia = _Hora24.match(Texto)
+    if Coincidencia:
+        Hora, Minuto = int(Coincidencia.group(1)), int(Coincidencia.group(2))
+        if Hora > 23 or Minuto > 59:
+            raise ValueError(f"Hora inválida: {Valor!r}")
+        return Hora * 60 + Minuto, f"{Hora:02d}:{Minuto:02d}"
+    Coincidencia = _Hora12.match(Texto)
+    if Coincidencia:
+        Hora = int(Coincidencia.group(1))
+        Minuto = int(Coincidencia.group(2) or 0)
+        Sufijo = Coincidencia.group(3).lower()
+        if not 1 <= Hora <= 12 or Minuto > 59:
+            raise ValueError(f"Hora inválida: {Valor!r}")
+        Hora = Hora % 12 + (12 if Sufijo == "p" else 0)
+        return Hora * 60 + Minuto, f"{Hora:02d}:{Minuto:02d}"
+    raise ValueError(f"Hora inválida: {Valor!r}")
+
+
+def FormatearHora(Valor):
+    """Devuelve una hora como ``6:30 pm``; acepta ``HH:MM`` o minutos."""
+    if isinstance(Valor, (int, float)):
+        Minutos = int(Valor)
+    else:
+        Minutos, _ = NormalizarHora(Valor)
+    Hora, Minuto = divmod(Minutos, 60)
+    Sufijo = "am" if Hora < 12 else "pm"
+    return f"{Hora % 12 or 12}:{Minuto:02d} {Sufijo}"
+
+
+def FormatearRango(Inicio, Fin):
+    """Formato compacto de rango: ``6:30–7:10 pm`` o con ambos sufijos."""
+    if Inicio in (None, "") or Fin in (None, ""):
+        return ""
+    MinutosInicio, _ = NormalizarHora(Inicio)
+    MinutosFin, _ = NormalizarHora(Fin)
+    SufijoInicio = "am" if MinutosInicio < 720 else "pm"
+    SufijoFin = "am" if MinutosFin < 720 else "pm"
+    DoceInicio = MinutosInicio // 60 % 12 or 12
+    DoceFin = MinutosFin // 60 % 12 or 12
+    if SufijoInicio == SufijoFin:
+        return (f"{DoceInicio}:{MinutosInicio % 60:02d}–"
+                f"{DoceFin}:{MinutosFin % 60:02d} {SufijoFin}")
+    return (f"{DoceInicio}:{MinutosInicio % 60:02d} {SufijoInicio}–"
+            f"{DoceFin}:{MinutosFin % 60:02d} {SufijoFin}")
+
+
 def ExtraerHoras(Texto):
     Horas = []
     for Coincidencia in EtiquetaHora.finditer(Texto):

@@ -34,12 +34,18 @@ def test_cambiar_hora_vuelve_a_habilitar_el_aviso():
 
 def test_texto_evento_muestra_rango_y_alarma():
     assert VentanaCalendario._TextoEvento(_Evento()) == (
-        "09:00–11:00  ·  Estudiar  ·  alarma")
+        "9:00–11:00 am  ·  Estudiar  ·  alarma")
     Original = _Evento()
     Original["alarma"] = False
     assert "alarma" not in VentanaCalendario._TextoEvento(Original)
     SinHora = {"titulo": "Nota libre"}
     assert VentanaCalendario._TextoEvento(SinHora) == "todo el día  ·  Nota libre"
+
+
+def test_texto_evento_no_plan_mantiene_24_horas():
+    Evento = _Evento()
+    Evento["origen"] = "manual"
+    assert VentanaCalendario._TextoEvento(Evento).startswith("09:00–11:00")
 
 
 def test_agregar_eventos_conserva_los_existentes_y_no_duplica():
@@ -60,3 +66,21 @@ def test_agregar_eventos_conserva_los_existentes_y_no_duplica():
     assert W.AgregarEventos([Nuevo]) is True
     assert [E["id"] for E in W.Eventos] == ["viejo", "nuevo"]
     assert [E["id"] for E in Almacen] == ["viejo", "nuevo"]
+
+
+def test_eliminar_eventos_quita_solo_los_indicados():
+    W = VentanaCalendario.__new__(VentanaCalendario)
+    W.Eventos = [{"id": "a"}, {"id": "b"}, {"id": "c"}]
+    W._GuardarEventos = lambda: True
+    W.Dibujar = lambda: None
+    assert W.EliminarEventos(["a", "c"]) is True
+    assert [E["id"] for E in W.Eventos] == ["b"]
+
+
+def test_eliminar_eventos_revierte_si_no_puede_guardar():
+    W = VentanaCalendario.__new__(VentanaCalendario)
+    W.Eventos = [{"id": "a"}, {"id": "b"}]
+    W._GuardarEventos = lambda: False
+    W.Dibujar = lambda: None
+    assert W.EliminarEventos(["a"]) is False
+    assert [E["id"] for E in W.Eventos] == ["a", "b"]

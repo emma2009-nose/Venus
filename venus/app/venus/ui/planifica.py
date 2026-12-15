@@ -1,19 +1,29 @@
 import datetime
 import logging
+import sys
 import threading
 import tkinter as tk
 import tkinter.font as tkfont
 
 from .. import state
 from ..config import NombrePredeterminado
-from ..planificacion import (CrearEventosPlan, ErrorPlanificacion,
-                             FechaEspanol, SesionPlanificacion, ValidarBloques)
+from ..planificacion import (CrearEventosPlan, ErrorPlanificacion, FechaCorta,
+                             FechaEspanol, FechaMaxima, RangoEspanol,
+                             SesionPlanificacion, ValidarPlan)
+from ..times import FormatearHora, FormatearRango
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import _puntos_redondeados, linea, rect_redondeado, texto
 
+MaxLineasEntrada = 6
+DiasLargos = ("lunes", "martes", "miércoles", "jueves", "viernes",
+              "sábado", "domingo")
+DiasCortos = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+MesesCortos = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago",
+               "sep", "oct", "nov", "dic")
+
 
 class VentanaPlanifica:
-    """Chat pequeño que arma el plan del día y crea sus alarmas."""
+    """Chat pequeño que arma el plan del día, la semana o el mes."""
 
     Ancho = 560
     Alto = 700
@@ -39,8 +49,11 @@ class VentanaPlanifica:
         self._BarraAcciones = None
         self._FilasOpciones = []
         self._Marcador = True
+        self._AutoAbajo = True
+        self._AnchoChatActual = self.Ancho - 12
         self.Reloj = datetime.datetime.now
         self.Fecha = datetime.date.today()
+        self.FechaMax = FechaMaxima(self.Fecha)
         self._FechaTexto = FechaEspanol(self.Fecha)
         self._FechaCorta = self._FechaTexto.rsplit(" de ", 1)[0]
 
@@ -65,14 +78,16 @@ class VentanaPlanifica:
         self.Sesion = SesionPlanificacion(
             Nombre=Nombre,
             Fecha=self.Fecha,
-            Eventos=lambda: self.Calendario.EventosDelDia(self.Fecha),
+            Eventos=lambda: list(self.Calendario.Eventos),
             Reloj=self.Reloj,
         )
         self._Construir()
         self._AgregarMensajeIA(self.Sesion.SaludoInicial())
+        self._Opciones(self.Sesion.OpcionesIniciales())
         self.Ventana.protocol("WM_DELETE_WINDOW", self.Cerrar)
         self._Centrar()
         self.Ventana.after(120, self._FocoEntrada)
+        self.Ventana.after(180, self._AjustarAltoEntrada)
 
     # -------------------------------------------------------------- estructura
     def _Construir(self):
@@ -98,40 +113,48 @@ class VentanaPlanifica:
             self._Pie, text="", anchor="w", bg=Pal["fondo"],
             fg=Pal["medio"], font=self._FuentePequena)
         self._Estado.pack(fill="x", padx=(28, 28), pady=(5, 0))
-        FilaEntrada = tk.Frame(self._Pie, bg=Pal["fondo"])
-        FilaEntrada.pack(fill="x", padx=(28, 28), pady=(1, 16))
-        self.Entrada = tk.Entry(
-            FilaEntrada, font=self._FuenteCuerpo, bd=0, relief="flat",
-            highlightthickness=1, highlightbackground=Pal["bordeFuerte"],
+        self._FilaEntrada = tk.Frame(self._Pie, bg=Pal["fondo"])
+        self._FilaEntrada.pack(fill="x", padx=(28, 28), pady=(1, 16))
+        self.Entrada = tk.Text(
+            self._FilaEntrada, font=self._FuenteCuerpo, width=1, height=1,
+            wrap="word", bd=0, relief="flat", highlightthickness=1,
+            highlightbackground=Pal["bordeFuerte"],
             highlightcolor=Pal["oro"], bg=Pal["superficie"],
             fg=Pal["medio"], insertbackground=Pal["oro"],
-            disabledbackground=Pal["superficie"],
-            disabledforeground=Pal["medio"])
-        self.Entrada.pack(side="left", fill="x", expand=True, ipady=11)
+            padx=7, pady=7)
+        self.Entrada.pack(side="left", fill="x", expand=True)
         self._BotonEnviar = tk.Canvas(
-            FilaEntrada, width=40, height=40, bg=Pal["fondo"],
+            self._FilaEntrada, width=40, height=40, bg=Pal["fondo"],
             highlightthickness=0, bd=0, cursor="hand2")
         self._BotonEnviar.pack(side="right", padx=(10, 0))
         self._BotonEnviar.bind("<Button-1>", lambda E: self._Enviar())
-        self.Entrada.bind("<Return>", lambda E: self._EnviarPorEnter())
+        self.Entrada.bind("<Return>", self._EnviarPorEnter)
+        self.Entrada.bind("<Shift-Return>", self._SaltoDeLinea)
         self.Entrada.bind("<KeyPress>", self._AlEscribirEntrada, add="+")
+        self.Entrada.bind("<KeyRelease>", self._AlSoltarTecla, add="+")
         self.Entrada.bind("<FocusOut>", self._AlSalirEntrada)
         self._PintarEnviar(True)
         self._Marcador = True
-        self.Entrada.insert(0, "Escribe tu respuesta…")
+        self._PonerMarcador("Escribe tu respuesta…")
 
         self._MarcoChat = tk.Frame(self.Ventana, bg=Pal["fondo"])
         self._MarcoChat.pack(fill="both", expand=True)
+        self._BarraChat = tk.Scrollbar(
+            self._MarcoChat, orient="vertical", command=self._MoverBarra,
+            width=8, bd=0, relief="flat", highlightthickness=0,
+            troughcolor=Pal["fondo"], bg=Pal["bordeFuerte"],
+            activebackground=Pal["oro"], takefocus=0)
+        self._BarraChat.pack(side="right", fill="y")
         self.Area = tk.Canvas(
             self._MarcoChat, bg=Pal["fondo"], highlightthickness=0, bd=0)
-        self.Area.pack(fill="both", expand=True)
+        self.Area.pack(side="left", fill="both", expand=True)
+        self.Area.configure(yscrollcommand=self._BarraChat.set)
         self.Interior = tk.Frame(self.Area, bg=Pal["fondo"])
         self._VentanaInterior = self.Area.create_window(
             (0, 0), window=self.Interior, anchor="nw", width=self.Ancho)
         self.Interior.bind("<Configure>", self._AlRedimensionarContenido)
         self.Area.bind("<Configure>", self._AlRedimensionarArea)
-        for Widget in (self.Area, self.Interior):
-            self._VincularRueda(Widget)
+        self._VincularRueda(self.Area)
         tk.Frame(self.Interior, bg=Pal["fondo"], height=14).pack(
             fill="x")
 
@@ -141,16 +164,86 @@ class VentanaPlanifica:
         Y = max(0, (self.Ventana.winfo_screenheight() - Alto) // 2)
         self.Ventana.geometry(f"{Ancho}x{Alto}+{X}+{Y}")
 
+    # --------------------------------------------------------------- scroll
     def _AlRedimensionarContenido(self, _Evento=None):
-        try:
-            self.Area.configure(scrollregion=self.Area.bbox("all"))
-        except tk.TclError:
-            pass
+        self._ActualizarScrollRegion()
 
     def _AlRedimensionarArea(self, Evento):
         try:
+            self._AnchoChatActual = Evento.width
             self.Area.itemconfigure(self._VentanaInterior, width=Evento.width)
         except tk.TclError:
+            pass
+        self._ActualizarScrollRegion()
+        if self._AutoAbajo:
+            try:
+                self.Ventana.after_idle(self._IrAlFondo)
+            except (RuntimeError, tk.TclError):
+                pass
+
+    def _ActualizarScrollRegion(self):
+        try:
+            self.Interior.update_idletasks()
+            BBox = self.Area.bbox("all")
+            if not BBox:
+                return
+            Ancho = max(self._AnchoChatActual, BBox[2], 1)
+            Alto = max(BBox[3], self.Area.winfo_height(), 1)
+            self.Area.configure(scrollregion=(0, 0, Ancho, Alto))
+        except tk.TclError:
+            pass
+
+    def _MoverBarra(self, *Argumentos):
+        try:
+            self.Area.yview(*Argumentos)
+            self._AutoAbajo = self.Area.yview()[1] >= 0.999
+        except tk.TclError:
+            pass
+
+    def _Rueda(self, Evento):
+        Numero = getattr(Evento, "num", 0)
+        if Numero == 4:
+            Arriba = True
+        elif Numero == 5:
+            Arriba = False
+        else:
+            Arriba = getattr(Evento, "delta", 0) > 0
+        try:
+            BBox = self.Area.bbox("all")
+            if not BBox:
+                return "break"
+            AltoVisible = self.Area.winfo_height()
+            AltoContenido = BBox[3]
+            if AltoContenido <= AltoVisible:
+                self.Area.yview_moveto(0)
+                self._AutoAbajo = True
+                return "break"
+            Paso = max(24, int(self._FuenteCuerpo.metrics("linespace") * 3))
+            Maximo = AltoContenido - AltoVisible
+            Tope = max(0, min(Maximo, self.Area.canvasy(0)
+                              + (-Paso if Arriba else Paso)))
+            self.Area.yview_moveto(Tope / max(1, AltoContenido))
+            self._AutoAbajo = Tope >= Maximo - 1
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _IrAlFondo(self):
+        if self._Cerrado:
+            return
+        try:
+            self.Area.yview_moveto(1.0)
+            self._AutoAbajo = True
+        except tk.TclError:
+            pass
+
+    def _AlFinal(self):
+        try:
+            self.Interior.update_idletasks()
+            self._ActualizarScrollRegion()
+            self._AutoAbajo = True
+            self._IrAlFondo()
+        except (RuntimeError, tk.TclError):
             pass
 
     # --------------------------------------------------------------- entrada
@@ -168,13 +261,19 @@ class VentanaPlanifica:
         Tecla = getattr(Evento, "keysym", "") or ""
         if not Caracter and Tecla not in ("BackSpace", "Delete"):
             return
-        self.Entrada.delete(0, tk.END)
+        self.Entrada.delete("1.0", tk.END)
         self.Entrada.configure(fg=self.Pal["texto"])
         self._Marcador = False
-        self.Entrada.icursor("end")
+        self.Entrada.mark_set(tk.INSERT, "end-1c")
+        self.Entrada.see(tk.END)
+
+    def _AlSoltarTecla(self, _Evento=None):
+        self._AjustarAltoEntrada()
 
     def _AlSalirEntrada(self, _Evento=None):
-        if self.Entrada.get().strip():
+        if self._Marcador:
+            return
+        if self.Entrada.get("1.0", "end-1c").strip():
             return
         if self._Aprobado:
             self._PonerMarcador("Plan guardado en tu Calendario.")
@@ -188,12 +287,40 @@ class VentanaPlanifica:
             Estado = str(self.Entrada.cget("state"))
             if Estado == "disabled":
                 self.Entrada.configure(state="normal")
-            self.Entrada.delete(0, tk.END)
-            self.Entrada.insert(0, Texto)
+            self.Entrada.delete("1.0", tk.END)
+            self.Entrada.insert("1.0", Texto)
             self.Entrada.configure(fg=self.Pal["medio"])
             self._Marcador = True
+            self.Entrada.mark_set(tk.INSERT, "end-1c")
+            self.Entrada.see("1.0")
             if Estado == "disabled":
                 self.Entrada.configure(state="disabled")
+        except tk.TclError:
+            pass
+        self._AjustarAltoEntrada()
+
+    def _AjustarAltoEntrada(self, _Evento=None):
+        try:
+            if self._Marcador:
+                Lineas = 1
+            else:
+                self.Entrada.update_idletasks()
+                if self.Entrada.winfo_width() <= 1:
+                    return
+                Cuenta = self.Entrada.count("1.0", "end-1c", "displaylines")
+                if Cuenta is None:
+                    Lineas = 1
+                else:
+                    Lineas = ((Cuenta[0] if isinstance(Cuenta, tuple)
+                               else int(Cuenta)) + 1)
+        except (tk.TclError, TypeError, ValueError):
+            Lineas = 1
+        Lineas = max(1, min(MaxLineasEntrada, Lineas))
+        try:
+            if int(self.Entrada.cget("height")) != Lineas:
+                self.Entrada.configure(height=Lineas)
+                if self._AutoAbajo:
+                    self.Ventana.after_idle(self._IrAlFondo)
         except tk.TclError:
             pass
 
@@ -221,15 +348,25 @@ class VentanaPlanifica:
                 self.Entrada.configure(fg=self.Pal["bajo"])
         self._Ocupado = not Activo
 
-    def _EnviarPorEnter(self):
+    def _EnviarPorEnter(self, _Evento=None):
         self._Enviar()
+        return "break"
+
+    def _SaltoDeLinea(self, _Evento=None):
+        if self._Ocupado or self._Aprobado or self._Guardando:
+            return "break"
+        if self._Marcador:
+            return "break"
+        self.Entrada.insert(tk.INSERT, "\n")
+        self._AjustarAltoEntrada()
+        return "break"
 
     def _Enviar(self):
         if self._Ocupado or self._Aprobado or self._Guardando:
             return "break"
         if self._Marcador:
             return "break"
-        Texto = self.Entrada.get().strip()
+        Texto = self.Entrada.get("1.0", "end-1c").strip()
         if not Texto:
             return "break"
         self._EnviarTexto(Texto)
@@ -255,7 +392,7 @@ class VentanaPlanifica:
                 Resultado = (True, Datos)
             except ErrorPlanificacion as E:
                 Resultado = (False, str(E))
-            except Exception as E:
+            except Exception:
                 logging.exception("Error inesperado en Planifica")
                 Resultado = (False, "Ocurrió un error inesperado. Inténtalo de nuevo.")
             if self._Cerrado:
@@ -361,8 +498,9 @@ class VentanaPlanifica:
         Pal = self.Pal
         Fila = tk.Frame(self.Interior, bg=Pal["fondo"])
         Fila.pack(fill="x", padx=(64, 28), pady=(0, 12))
+        Ancho = max(220, self._AnchoTarjeta() - 24)
         Etiqueta = tk.Label(
-            Fila, text=Texto, anchor="w", justify="left", wraplength=430,
+            Fila, text=Texto, anchor="w", justify="left", wraplength=Ancho,
             bg=Pal["superficie"], fg=Color or Pal["medio"],
             font=self._FuentePequena, padx=12, pady=8,
             highlightthickness=1, highlightbackground=Pal["borde"])
@@ -381,12 +519,12 @@ class VentanaPlanifica:
 
     def _Opciones(self, Opciones):
         self._LimpiarOpciones()
-        MaxAncho = self.Ancho - 64 - 28
+        MaxAncho = self._AnchoTarjeta()
         Pal = self.Pal
         Fuente = self._FuentePequena
         Medidas = []
         for Opcion in Opciones:
-            Lineas = self._Envolver(Opcion, Fuente, 430)
+            Lineas = self._Envolver(Opcion, Fuente, MaxAncho)
             Ancho = min(MaxAncho, int(max(Fuente.measure(L) for L in Lineas) + 28))
             AltoLinea = Fuente.metrics("linespace") + 2
             Alto = len(Lineas) * AltoLinea + 14
@@ -431,10 +569,10 @@ class VentanaPlanifica:
 
     def _MostrarRespuesta(self, Datos):
         self._AgregarMensajeIA(Datos["mensaje"])
-        Bloques = Datos.get("bloques") or []
-        if Bloques:
-            self._Propuesta = Bloques
-            Tarjeta = self._TarjetaPropuesta(Bloques)
+        if (Datos.get("bloques") or Datos.get("repeticiones")
+                or Datos.get("ocurrencias")):
+            self._Propuesta = Datos
+            Tarjeta = self._TarjetaPlan(Datos)
             Tarjeta.pack(padx=(64, 28), pady=(0, 10), anchor="w")
             self._VincularRueda(Tarjeta)
             self._BarraAcciones = self._CrearAcciones()
@@ -447,51 +585,200 @@ class VentanaPlanifica:
                 self._Opciones(Datos["opciones"])
         self._AlFinal()
 
-    def _TarjetaPropuesta(self, Bloques):
+    def _AnchoTarjeta(self):
+        return max(280, self._AnchoChatActual - 64 - 28)
+
+    def _DiaCorto(self, Fecha):
+        return f"{DiasCortos[Fecha.weekday()]} {Fecha.day}"
+
+    def _DiaCortoTexto(self, Texto):
+        try:
+            return self._DiaCorto(datetime.date.fromisoformat(str(Texto)))
+        except ValueError:
+            return str(Texto)
+
+    def _RangoCorto(self, Desde, Hasta):
+        if Desde == Hasta:
+            return f"{Desde.day} {MesesCortos[Desde.month - 1]}"
+        if Desde.year == Hasta.year and Desde.month == Hasta.month:
+            return (f"{Desde.day}–{Hasta.day} "
+                    f"{MesesCortos[Desde.month - 1]}")
+        return (f"{Desde.day} {MesesCortos[Desde.month - 1]}–"
+                f"{Hasta.day} {MesesCortos[Hasta.month - 1]}")
+
+    def _DiasLegibles(self, Dias):
+        Indices = []
+        for Dia in Dias:
+            try:
+                Indices.append(DiasLargos.index(Dia))
+            except ValueError:
+                continue
+        if not Indices:
+            return ""
+        if Indices == list(range(7)):
+            return "todos los días"
+        if Indices == list(range(5)):
+            return "lunes a viernes"
+        Nombres = [DiasCortos[Indice] for Indice in Indices]
+        if len(Nombres) == 1:
+            return Nombres[0]
+        return ", ".join(Nombres[:-1]) + " y " + Nombres[-1]
+
+    def _TituloPlan(self, Datos):
+        Rango = Datos.get("rango") or {}
+        try:
+            Desde = datetime.date.fromisoformat(Rango["desde"])
+            Hasta = datetime.date.fromisoformat(Rango["hasta"])
+        except (KeyError, ValueError):
+            return "Propuesta", ""
+        Ambito = Datos.get("ambito")
+        if Desde == Hasta:
+            if Desde == self.Fecha:
+                Titulo = "Propuesta para hoy"
+            elif Desde == self.Fecha + datetime.timedelta(days=1):
+                Titulo = "Propuesta para mañana"
+            else:
+                Titulo = ("Propuesta para el "
+                          + DiasLargos[Desde.weekday()]
+                          + f" {Desde.day}")
+            Subtitulo = FechaCorta(Desde)
+        else:
+            if Ambito == "mes":
+                Titulo = "Propuesta para el mes"
+            else:
+                Titulo = "Propuesta para la semana"
+            Subtitulo = RangoEspanol(Desde, Hasta)
+        return Titulo, Subtitulo
+
+    def _RangoTarjetaCorto(self, Desde, Hasta):
+        if Desde.year == Hasta.year:
+            return f"{self._RangoCorto(Desde, Hasta)} {Desde.year}"
+        return (f"{Desde.day} {MesesCortos[Desde.month - 1]} {Desde.year}–"
+                f"{Hasta.day} {MesesCortos[Hasta.month - 1]} {Hasta.year}")
+
+    def _TarjetaPlan(self, Datos):
         Pal = self.Pal
-        Ancho = self.Ancho - 64 - 28
-        Alto = 58 + len(Bloques) * 36 + 7
+        Ancho = self._AnchoTarjeta()
+        Bloques = Datos.get("bloques") or []
+        Reps = Datos.get("repeticiones") or []
+        Ocurrencias = Datos.get("ocurrencias") or []
+        Alarmas = sum(1 for B in Ocurrencias if B.get("alarma"))
+        Cuenta = ("1 bloque" if len(Ocurrencias) == 1
+                  else f"{len(Ocurrencias)} bloques")
+        if Alarmas:
+            Cuenta += " · " + ("1 alarma" if Alarmas == 1
+                               else f"{Alarmas} alarmas")
+        Titulo, Subtitulo = self._TituloPlan(Datos)
+        Rango = Datos.get("rango") or {}
+        try:
+            DesdeRango = datetime.date.fromisoformat(Rango["desde"])
+            HastaRango = datetime.date.fromisoformat(Rango["hasta"])
+        except (KeyError, ValueError):
+            DesdeRango = HastaRango = None
+        if (self._FuentePequena.measure(Subtitulo)
+                + self._FuenteDato.measure(Cuenta) + 6 > Ancho - 36
+                and DesdeRango is not None):
+            Subtitulo = self._RangoTarjetaCorto(DesdeRango, HastaRango)
+        Fechas = sorted({B.get("fecha") for B in Bloques if B.get("fecha")})
+        MostrarFechas = len(Fechas) > 1 or bool(Reps)
+        Elementos = []
+        if Reps:
+            Elementos.append(("seccion", "Rutina semanal", 30))
+            for Rep in sorted(Reps, key=lambda R: R.get("inicio", "")):
+                Elementos.append(("repeticion", Rep, 48))
+        if Bloques:
+            if Reps:
+                Elementos.append(("seccion", "Fechas puntuales", 30))
+            if MostrarFechas:
+                for FechaTexto in Fechas:
+                    Elementos.append(("fecha", FechaTexto, 24))
+                    for Bloque in [B for B in Bloques
+                                   if B.get("fecha") == FechaTexto]:
+                        Elementos.append(("bloque", Bloque, 36))
+            else:
+                for Bloque in Bloques:
+                    Elementos.append(("bloque", Bloque, 36))
+        Alto = 58 + sum(Item[2] for Item in Elementos) + 8
         C = tk.Canvas(self.Interior, width=Ancho, height=Alto,
                       bg=Pal["fondo"], highlightthickness=0, bd=0)
         rect_redondeado(C, 1, 1, Ancho - 1, Alto - 1, 14,
                         Pal["superficie"], Pal["borde"], 1)
-        C.create_text(18, 11, text="Propuesta para hoy", anchor="nw",
+        C.create_text(18, 11, text=Titulo, anchor="nw",
                       fill=Pal["texto"], font=self._FuenteTitulo)
-        C.create_text(18, 37, text=self._FechaCorta, anchor="nw",
+        C.create_text(18, 37, text=Subtitulo, anchor="nw",
                       fill=Pal["bajo"], font=self._FuentePequena)
-        Alarmas = sum(1 for B in Bloques if B.get("alarma"))
-        Cuenta = ("1 bloque" if len(Bloques) == 1
-                  else f"{len(Bloques)} bloques")
-        if Alarmas:
-            Cuenta += " · " + ("1 alarma" if Alarmas == 1
-                               else f"{Alarmas} alarmas")
-        C.create_text(Ancho - 18, 25, text=Cuenta, anchor="e",
+        C.create_text(Ancho - 18, 37, text=Cuenta, anchor="e",
                       fill=Pal["medio"], font=self._FuenteDato)
         linea(C, 18, 58, Ancho - 18, 58, Pal["borde"])
-        for Indice, Bloque in enumerate(Bloques):
-            FilaY = 58 + Indice * 36
-            Centro = FilaY + 18
-            if Indice:
-                linea(C, 18, FilaY, Ancho - 18, FilaY, Pal["borde"])
-            C.create_text(18, Centro, anchor="w",
-                          text=f"{Bloque['inicio']}–{Bloque['fin']}",
-                          fill=Pal["oro"], font=self._FuenteDato)
-            Color = Pal["texto"] if Bloque.get("alarma") else Pal["medio"]
-            C.create_text(112, Centro, anchor="w",
-                          text=Bloque["actividad"], fill=Color,
-                          font=self._FuenteCuerpo)
-            C.create_text(Ancho - 18, Centro, anchor="e",
-                          text=self._Duracion(Bloque["inicio"],
-                                              Bloque["fin"]),
-                          fill=Pal["bajo"], font=self._FuenteDato)
+        Y = 58
+        for Tipo, Dato, AltoItem in Elementos:
+            if Tipo == "seccion":
+                C.create_text(18, Y + 8, text=Dato, anchor="nw",
+                              fill=Pal["medio"], font=self._FuentePequena)
+            elif Tipo == "repeticion":
+                self._DibujarRepeticion(C, Dato, Y, Ancho, Pal)
+            elif Tipo == "fecha":
+                Fecha = datetime.date.fromisoformat(Dato)
+                C.create_text(18, Y + 5, text=FechaCorta(Fecha), anchor="nw",
+                              fill=Pal["medio"], font=self._FuentePequena)
+            elif Tipo == "bloque":
+                self._DibujarFilaPlan(C, Dato, Y, Ancho, Pal)
+            Y += AltoItem
         return C
+
+    def _DibujarFilaPlan(self, C, Bloque, Y, Ancho, Pal, CentroY=None):
+        Centro = Y + (18 if CentroY is None else CentroY)
+        try:
+            Horario = FormatearRango(Bloque["inicio"], Bloque["fin"])
+        except (KeyError, ValueError):
+            Horario = "{}–{}".format(Bloque.get("inicio", ""),
+                                     Bloque.get("fin", ""))
+        C.create_text(18, Centro, anchor="w", text=Horario,
+                      fill=Pal["oro"], font=self._FuenteDato)
+        Color = Pal["texto"] if Bloque.get("alarma") else Pal["medio"]
+        C.create_text(128, Centro, anchor="w",
+                      text=Bloque.get("actividad", ""), fill=Color,
+                      font=self._FuenteCuerpo)
+        C.create_text(Ancho - 18, Centro, anchor="e",
+                      text=self._Duracion(Bloque.get("inicio"),
+                                          Bloque.get("fin")),
+                      fill=Pal["bajo"], font=self._FuenteDato)
+
+    def _DibujarRepeticion(self, C, Rep, Y, Ancho, Pal):
+        try:
+            Horario = FormatearRango(Rep["inicio"], Rep["fin"])
+        except (KeyError, ValueError):
+            Horario = "{}–{}".format(Rep.get("inicio", ""),
+                                     Rep.get("fin", ""))
+        C.create_text(18, Y + 18, anchor="w", text=Horario,
+                      fill=Pal["oro"], font=self._FuenteDato)
+        Color = Pal["texto"] if Rep.get("alarma") else Pal["medio"]
+        C.create_text(128, Y + 18, anchor="w",
+                      text=Rep.get("actividad", ""), fill=Color,
+                      font=self._FuenteCuerpo)
+        C.create_text(Ancho - 18, Y + 18, anchor="e",
+                      text=self._Duracion(Rep.get("inicio"), Rep.get("fin")),
+                      fill=Pal["bajo"], font=self._FuenteDato)
+        Detalle = ""
+        try:
+            Desde = datetime.date.fromisoformat(Rep["fechas"][0])
+            Hasta = datetime.date.fromisoformat(Rep["fechas"][-1])
+            Veces = len(Rep.get("fechas", []))
+            Dias = self._DiasLegibles(Rep.get("dias", []))
+            Detalle = (f"{Dias} · {self._RangoCorto(Desde, Hasta)} · "
+                       f"{Veces} " + ("vez" if Veces == 1 else "veces"))
+        except (KeyError, IndexError, ValueError):
+            pass
+        if Detalle:
+            C.create_text(18, Y + 32, anchor="w", text=Detalle,
+                          fill=Pal["bajo"], font=self._FuentePequena)
 
     def _Duracion(self, Inicio, Fin):
         try:
             HoraInicio, MinutoInicio = map(int, Inicio.split(":"))
             HoraFin, MinutoFin = map(int, Fin.split(":"))
             Minutos = (HoraFin * 60 + MinutoFin) - (HoraInicio * 60 + MinutoInicio)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, AttributeError):
             return ""
         Horas, Resto = divmod(max(0, Minutos), 60)
         if Horas and Resto:
@@ -502,7 +789,7 @@ class VentanaPlanifica:
 
     def _CrearAcciones(self):
         Pal = self.Pal
-        Ancho = self.Ancho - 64 - 28
+        Ancho = self._AnchoTarjeta()
         Barra = Lienzo(self.Interior, width=Ancho, height=40, takefocus=0)
         Mitad = (Ancho - 12) / 2
         Ajustar = BotonCanvas(Barra, "Ajustar", 0, 0, Mitad, 40,
@@ -527,17 +814,30 @@ class VentanaPlanifica:
         self._Guardando = True
         self._Estado.configure(text="Guardando el plan…")
         try:
-            Ahora = self.Reloj()
-            Bloques = ValidarBloques(
-                self._Propuesta, self.Fecha, Ahora,
-                self.Calendario.EventosDelDia(self.Fecha))
+            Datos = self._Propuesta
+            Ocurrencias = Datos.get("ocurrencias") or []
+            Plan = ValidarPlan(
+                Ocurrencias, [], self.Fecha, self.FechaMax, self.Reloj(),
+                list(self.Calendario.Eventos))
         except ErrorPlanificacion as E:
             self._Guardando = False
             self._Estado.configure(text="")
-            self._AgregarAviso("No se pudo guardar: " + str(E), self.Pal["rojo"])
+            self._AgregarAviso("No se pudo guardar: " + str(E),
+                               self.Pal["rojo"])
             return
-        Eventos = CrearEventosPlan(Bloques, self.Fecha)
-        if not self.Calendario.AgregarEventos(Eventos, self.Fecha):
+        Eventos = CrearEventosPlan(Plan.get("ocurrencias") or [])
+        if not Eventos:
+            self._Guardando = False
+            self._Estado.configure(text="")
+            self._AgregarAviso("El plan no tiene horarios para guardar.",
+                               self.Pal["rojo"])
+            return
+        try:
+            FechaInicio = datetime.date.fromisoformat(
+                Plan["rango"]["desde"])
+        except (KeyError, TypeError, ValueError):
+            FechaInicio = self.Fecha
+        if not self.Calendario.AgregarEventos(Eventos, FechaInicio):
             self._Guardando = False
             self._Estado.configure(text="")
             self._AgregarAviso(
@@ -551,10 +851,19 @@ class VentanaPlanifica:
         self._LimpiarOpciones()
         self._AgregarMensajeUsuario("Me gusta")
         Alarmas = [E for E in Eventos if E.get("alarma")]
+        Fechas = sorted({E.get("fecha", "") for E in Alarmas})
         if Alarmas:
-            Mensaje = ("Listo. Creé " + ("1 alarma" if len(Alarmas) == 1
-                                            else f"{len(Alarmas)} alarmas") +
-                       " para hoy:")
+            Cantidad = ("1 alarma" if len(Alarmas) == 1
+                        else f"{len(Alarmas)} alarmas")
+            if len(Fechas) == 1:
+                Dia = datetime.date.fromisoformat(Fechas[0])
+                if Dia == self.Fecha:
+                    Destino = " para hoy"
+                else:
+                    Destino = " para el " + FechaCorta(Dia)
+            else:
+                Destino = f" en {len(Fechas)} días"
+            Mensaje = f"Listo. Creé {Cantidad}{Destino}:"
         else:
             Mensaje = "Listo. Guardé tu plan en tu Calendario."
         self._AgregarMensajeIA(Mensaje)
@@ -570,8 +879,14 @@ class VentanaPlanifica:
 
     def _TarjetaAlarmas(self, Alarmas):
         Pal = self.Pal
-        Ancho = self.Ancho - 64 - 28
-        Alto = 62 + len(Alarmas) * 40 + 47 + 8
+        Ancho = self._AnchoTarjeta()
+        Total = len(Alarmas)
+        Fechas = sorted({E.get("fecha", "") for E in Alarmas})
+        VariosDias = len(Fechas) > 1
+        Mostradas = Alarmas[:6]
+        Restantes = Total - len(Mostradas)
+        AltoFilas = len(Mostradas) * 40 + (20 if Restantes else 0)
+        Alto = 62 + AltoFilas + 47 + 8
         C = tk.Canvas(self.Interior, width=Ancho, height=Alto,
                       bg=Pal["fondo"], highlightthickness=0, bd=0)
         rect_redondeado(C, 1, 1, Ancho - 1, Alto - 1, 14,
@@ -579,23 +894,52 @@ class VentanaPlanifica:
         self._DibujarCheck(C, 30, 29, Pal)
         C.create_text(52, 15, text="Alarmas creadas", anchor="nw",
                       fill=Pal["texto"], font=self._FuenteTitulo)
-        Cantidad = ("1 alarma para hoy" if len(Alarmas) == 1
-                    else f"{len(Alarmas)} alarmas para hoy")
-        C.create_text(52, 38, text=Cantidad, anchor="nw",
+        if VariosDias:
+            Subtitulo = (f"1 alarma en {len(Fechas)} días"
+                         if Total == 1
+                         else f"{Total} alarmas en {len(Fechas)} días")
+        else:
+            if Fechas:
+                try:
+                    Dia = datetime.date.fromisoformat(Fechas[0])
+                    NombreDia = ("hoy" if Dia == self.Fecha
+                                 else "el " + FechaCorta(Dia))
+                except ValueError:
+                    NombreDia = "hoy"
+            else:
+                NombreDia = "hoy"
+            Subtitulo = (("1 alarma" if Total == 1 else f"{Total} alarmas")
+                         + " para " + NombreDia)
+        C.create_text(52, 38, text=Subtitulo, anchor="nw",
                       fill=Pal["bajo"], font=self._FuentePequena)
         linea(C, 18, 62, Ancho - 18, 62, Pal["borde"])
-        for Indice, Evento in enumerate(Alarmas):
+        for Indice, Evento in enumerate(Mostradas):
             FilaY = 62 + Indice * 40
             Centro = FilaY + 20
             self._DibujarCampana(C, 19, Centro - 8, Pal)
-            C.create_text(46, Centro, text=Evento.get("hora", ""),
-                          anchor="w", fill=Pal["oro"], font=self._FuenteDato)
-            C.create_text(133, Centro, text=Evento.get("titulo", ""),
+            Hora = str(Evento.get("hora", "") or "")
+            try:
+                HoraTexto = FormatearHora(Hora)
+            except ValueError:
+                HoraTexto = Hora
+            if VariosDias:
+                HoraTexto = self._DiaCortoTexto(Evento.get("fecha")) + " · " + HoraTexto
+                XTexto = 168
+            else:
+                XTexto = 133
+            C.create_text(46, Centro, text=HoraTexto, anchor="w",
+                          fill=Pal["oro"], font=self._FuenteDato)
+            C.create_text(XTexto, Centro, text=Evento.get("titulo", ""),
                           anchor="w", fill=Pal["texto"],
                           font=self._FuenteCuerpo)
             if Indice:
                 linea(C, 18, FilaY, Ancho - 18, FilaY, Pal["borde"])
-        Pie = 62 + len(Alarmas) * 40
+        Pie = 62 + len(Mostradas) * 40
+        if Restantes:
+            C.create_text(46, Pie + 10, anchor="w",
+                          text=f"… y {Restantes} alarmas más",
+                          fill=Pal["bajo"], font=self._FuentePequena)
+            Pie += 20
         linea(C, 18, Pie, Ancho - 18, Pie, Pal["borde"])
         C.create_text(18, Pie + 24, text="Plan guardado en tu Calendario",
                       anchor="w", fill=Pal["bajo"], font=self._FuentePequena)
@@ -638,35 +982,14 @@ class VentanaPlanifica:
             pass
 
     def _VincularRueda(self, Widget):
+        Eventos = (("<Button-4>", "<Button-5>") if sys.platform.startswith("linux")
+                   else ("<MouseWheel>",))
         try:
-            Widget.bind("<MouseWheel>", self._Rueda, add="+")
-            Widget.bind("<Button-4>", self._Rueda, add="+")
-            Widget.bind("<Button-5>", self._Rueda, add="+")
+            for Secuencia in Eventos:
+                Widget.bind(Secuencia, self._Rueda, add="+")
             for Hijo in Widget.winfo_children():
                 self._VincularRueda(Hijo)
         except (AttributeError, tk.TclError):
-            pass
-
-    def _Rueda(self, Evento):
-        Numero = getattr(Evento, "num", 0)
-        if Numero == 4:
-            Unidades = -1
-        elif Numero == 5:
-            Unidades = 1
-        else:
-            Unidades = -1 if getattr(Evento, "delta", 0) > 0 else 1
-        try:
-            self.Area.yview_scroll(Unidades, "units")
-        except tk.TclError:
-            pass
-        return "break"
-
-    def _AlFinal(self):
-        try:
-            self.Interior.update_idletasks()
-            self.Area.configure(scrollregion=self.Area.bbox("all"))
-            self.Area.yview_moveto(1.0)
-        except tk.TclError:
             pass
 
     def Cerrar(self):
