@@ -432,7 +432,9 @@ class VentanaPlanifica:
                       highlightthickness=0, bd=0)
         C.create_oval(0, 0, 25, 25, fill=Pal["superficie"],
                       outline=Pal["oro"], width=1)
-        C.create_text(13, 12, text="V", fill=Pal["oro"],
+        # El glifo de la V queda descentrado respecto a la caja tipográfica;
+        # se compensa para que se vea centrado dentro del círculo.
+        C.create_text(11.5, 13.0, text="V", fill=Pal["oro"],
                       font=self._FuenteMarca)
         C.pack(side="left", anchor="n", padx=(0, 8), pady=(2, 0))
         self._VincularRueda(C)
