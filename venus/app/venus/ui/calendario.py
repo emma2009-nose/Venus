@@ -11,6 +11,7 @@ from ..reminders import RevisarEventosCalendario
 from .acciones import MenuContexto, instalar_texto
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
+from .planifica import VentanaPlanifica
 
 Meses = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
          "agosto", "septiembre", "octubre", "noviembre", "diciembre")
@@ -32,6 +33,7 @@ class VentanaCalendario:
         self.Ruta = Path(DirDatos) / "calendario.json"
         self.Eventos = self._CargarEventos()
         self._TareaTick = None
+        self._Planifica = None
         self.Lienzo.pack(fill=tk.BOTH, expand=True)
         Hoy = datetime.date.today()
         self.Anio, self.Mes = Hoy.year, Hoy.month
@@ -175,6 +177,8 @@ class VentanaCalendario:
                       f"+{len(EventosDia) - 5} notas más", "dato", Pal["bajo"])
         BotonCanvas(C, "Nueva nota", 34, 780, 150, 38,
                     self._Nuevo, Variante="primario")
+        BotonCanvas(C, "Planifica", 198, 780, 150, 38,
+                    self._Planificar, Variante="secundario", ConFlecha=True)
 
     def _Boton(self, C, Etiqueta, X, Y, Ancho, Alto, Comando, Pal):
         Tag = f"calbtn:{Etiqueta}:{X}"
@@ -189,6 +193,13 @@ class VentanaCalendario:
 
     def _Nuevo(self):
         self._Formulario()
+
+    def _Planificar(self):
+        if (self._Planifica is not None
+                and self._Planifica.Ventana.winfo_exists()):
+            self._Planifica.Ventana.lift()
+            return
+        self._Planifica = VentanaPlanifica(self.Ventana)
 
     def _Editar(self, Id):
         Evento = next((E for E in self.Eventos if E.get("id") == Id), None)
@@ -325,6 +336,9 @@ class VentanaCalendario:
             except tk.TclError:
                 pass
             self._TareaTick = None
+        if self._Planifica is not None:
+            self._Planifica.Cerrar()
+            self._Planifica = None
         try:
             self.Ventana.destroy()
         except tk.TclError:
