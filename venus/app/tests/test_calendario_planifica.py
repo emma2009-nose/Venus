@@ -1,0 +1,62 @@
+"""Pruebas de los datos que Planifica añade al calendario."""
+import datetime
+
+from venus.ui.calendario import CombinarEvento, VentanaCalendario
+
+
+def _Evento():
+    return {
+        "id": "e1", "fecha": "2026-12-15", "titulo": "Estudiar",
+        "hora": "09:00", "hora_fin": "11:00", "nota": "",
+        "avisado": False, "alarma": True, "origen": "planifica",
+        "plan_id": "plan1",
+    }
+
+
+def test_editar_conserva_metadatos_del_plan():
+    Datos = CombinarEvento(
+        _Evento(), datetime.date(2026, 12, 15), "Estudiar más",
+        "09:00", "Con más detalle")
+    assert Datos["hora_fin"] == "11:00"
+    assert Datos["alarma"] is True
+    assert Datos["origen"] == "planifica"
+    assert Datos["plan_id"] == "plan1"
+
+
+def test_cambiar_hora_vuelve_a_habilitar_el_aviso():
+    Original = _Evento()
+    Original["avisado"] = True
+    Datos = CombinarEvento(
+        Original, datetime.date(2026, 12, 15), "Estudiar", "10:00", "")
+    assert Datos["avisado"] is False
+    assert Datos["hora_fin"] == "11:00"
+
+
+def test_texto_evento_muestra_rango_y_alarma():
+    assert VentanaCalendario._TextoEvento(_Evento()) == (
+        "09:00–11:00  ·  Estudiar  ·  alarma")
+    Original = _Evento()
+    Original["alarma"] = False
+    assert "alarma" not in VentanaCalendario._TextoEvento(Original)
+    SinHora = {"titulo": "Nota libre"}
+    assert VentanaCalendario._TextoEvento(SinHora) == "todo el día  ·  Nota libre"
+
+
+def test_agregar_eventos_conserva_los_existentes_y_no_duplica():
+    W = VentanaCalendario.__new__(VentanaCalendario)
+    Existente = {"id": "viejo", "fecha": "2026-12-15", "titulo": "Nota"}
+    Almacen = [dict(Existente)]
+    W.Eventos = []
+    W.Seleccion = datetime.date(2026, 12, 15)
+    W._CargarEventos = lambda: [dict(E) for E in Almacen]
+    def Guardar():
+        Almacen[:] = [dict(E) for E in W.Eventos]
+        return True
+    W._GuardarEventos = Guardar
+    W.Dibujar = lambda: None
+    Nuevo = {"id": "nuevo", "fecha": "2026-12-15", "titulo": "Plan"}
+    assert W.AgregarEventos([Nuevo]) is True
+    assert [E["id"] for E in W.Eventos] == ["viejo", "nuevo"]
+    assert W.AgregarEventos([Nuevo]) is True
+    assert [E["id"] for E in W.Eventos] == ["viejo", "nuevo"]
+    assert [E["id"] for E in Almacen] == ["viejo", "nuevo"]

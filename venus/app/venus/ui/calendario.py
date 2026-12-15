@@ -1,13 +1,11 @@
 import calendar
 import datetime
-import json
 import re
 import tkinter as tk
-from pathlib import Path
 from tkinter import messagebox
 
-from ..config import DirDatos
-from ..reminders import RevisarEventosCalendario
+from ..reminders import (GuardarEventosCalendario, LeerEventosCalendario,
+                         RevisarEventosCalendario, TieneAlarma)
 from .acciones import MenuContexto, instalar_texto
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
@@ -16,6 +14,23 @@ from .planifica import VentanaPlanifica
 Meses = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
          "agosto", "septiembre", "octubre", "noviembre", "diciembre")
 Dias = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
+
+
+def CombinarEvento(Original, Fecha, Titulo, Hora, Nota):
+    """Mezcla los campos del formulario con el evento sin perder metadatos."""
+    Antes = Original or {}
+    CambioDeHora = (Antes.get("fecha") != Fecha.isoformat()
+                    or str(Antes.get("hora", "")) != Hora)
+    Datos = dict(Antes)
+    Datos.update({
+        "id": Antes.get("id") or datetime.datetime.now().strftime("%s%f"),
+        "fecha": Fecha.isoformat(),
+        "titulo": Titulo, "hora": Hora,
+        "nota": Nota,
+        # Al editar, no se vuelve a avisar salvo que cambie la hora.
+        "avisado": bool(Antes.get("avisado", False)) and not CambioDeHora,
+    })
+    return Datos
 
 
 class VentanaCalendario:
@@ -30,7 +45,6 @@ class VentanaCalendario:
         except tk.TclError:
             pass
         self.Lienzo = Lienzo(self.Ventana, width=780, height=840)
-        self.Ruta = Path(DirDatos) / "calendario.json"
         self.Eventos = self._CargarEventos()
         self._TareaTick = None
         self._Planifica = None
@@ -52,20 +66,41 @@ class VentanaCalendario:
         self.Ventana.geometry(f"+{X}+{Y}")
 
     def _CargarEventos(self):
-        try:
-            Datos = json.loads(self.Ruta.read_text(encoding="utf-8"))
-            return [E for E in Datos if isinstance(E, dict)] if isinstance(Datos, list) else []
-        except (OSError, ValueError):
-            return []
+        return LeerEventosCalendario()
 
     def _GuardarEventos(self):
-        try:
-            self.Ruta.parent.mkdir(parents=True, exist_ok=True)
-            self.Ruta.write_text(
-                json.dumps(self.Eventos, ensure_ascii=False, indent=2),
-                encoding="utf-8")
-        except OSError:
-            pass
+        return GuardarEventosCalendario(self.Eventos)
+
+    def EventosDelDia(self, Fecha):
+        return sorted(
+            [E for E in self.Eventos if E.get("fecha") == Fecha.isoformat()],
+            key=lambda E: str(E.get("hora", "") or "99:99"))
+
+    def AgregarEventos(self, Nuevos, Fecha=None):
+        """Añade eventos y conserva los cambios hechos mientras tanto.
+
+        Se relee el archivo antes de mezclar para no pisar avisos ya marcados
+        por el ciclo de recordatorios. Devuelve True solo si se guardó bien.
+        """
+        Nuevos = [E for E in (Nuevos or []) if isinstance(E, dict)]
+        if not Nuevos:
+            return True
+        self.Eventos = self._CargarEventos()
+        Ids = {str(E.get("id")) for E in self.Eventos if E.get("id") is not None}
+        for Evento in Nuevos:
+            Id = Evento.get("id")
+            if Id is not None:
+                if str(Id) in Ids:
+                    continue
+                Ids.add(str(Id))
+            self.Eventos.append(Evento)
+        if not self._GuardarEventos():
+            return False
+        if Fecha is not None:
+            self.Seleccion = Fecha
+            self.Anio, self.Mes = Fecha.year, Fecha.month
+        self.Dibujar()
+        return True
 
     def _Tick(self):
         self._TareaTick = None
@@ -152,17 +187,14 @@ class VentanaCalendario:
               "pequeno", Pal["medio"])
         texto(C, 746, 610, "Hoy está marcado en dorado.", "pequeno",
               Pal["bajo"], "e")
-        EventosDia = sorted(
-            [E for E in self.Eventos if E.get("fecha") == self.Seleccion.isoformat()],
-            key=lambda E: E.get("hora", ""))
+        EventosDia = self.EventosDelDia(self.Seleccion)
         if not EventosDia:
             texto(C, 34, 638, "Sin notas este día.", "pequeno", Pal["bajo"])
         else:
             for Indice, Evento in enumerate(EventosDia[:5]):
                 Tag = f"evento:{Evento.get('id')}"
-                Texto = (f"{Evento.get('hora', '') or 'todo el día'}  ·  "
-                         f"{Evento.get('titulo', '')}")
-                texto(C, 34, 638 + Indice * 22, Texto, "dato", Pal["texto"],
+                texto(C, 34, 638 + Indice * 22,
+                      self._TextoEvento(Evento), "dato", Pal["texto"],
                       Tags=(Tag,))
                 C.tag_bind(Tag, "<Button-1>",
                            lambda E, Id=Evento.get("id"): self._Editar(Id))
@@ -179,6 +211,16 @@ class VentanaCalendario:
                     self._Nuevo, Variante="primario")
         BotonCanvas(C, "Planifica", 198, 780, 150, 38,
                     self._Planificar, Variante="secundario", ConFlecha=True)
+
+    @staticmethod
+    def _TextoEvento(Evento):
+        Hora = str(Evento.get("hora", "") or "")
+        Fin = str(Evento.get("hora_fin", "") or "")
+        Rango = f"{Hora}–{Fin}" if Hora and Fin else (Hora or "todo el día")
+        Texto = f"{Rango}  ·  {Evento.get('titulo', '')}"
+        if Hora and TieneAlarma(Evento):
+            Texto += "  ·  alarma"
+        return Texto
 
     def _Boton(self, C, Etiqueta, X, Y, Ancho, Alto, Comando, Pal):
         Tag = f"calbtn:{Etiqueta}:{X}"
@@ -199,7 +241,7 @@ class VentanaCalendario:
                 and self._Planifica.Ventana.winfo_exists()):
             self._Planifica.Ventana.lift()
             return
-        self._Planifica = VentanaPlanifica(self.Ventana)
+        self._Planifica = VentanaPlanifica(self)
 
     def _Editar(self, Id):
         Evento = next((E for E in self.Eventos if E.get("id") == Id), None)
@@ -247,17 +289,9 @@ class VentanaCalendario:
             if Hora:
                 H, M = Hora.split(":")
                 Hora = f"{int(H):02d}:{int(M):02d}"
-            Antes = (Evento or {})
-            CambioDeHora = (Antes.get("fecha") != self.Seleccion.isoformat()
-                            or str(Antes.get("hora", "")) != Hora)
-            Datos = {
-                "id": Antes.get("id") or datetime.datetime.now().strftime("%s%f"),
-                "fecha": self.Seleccion.isoformat(),
-                "titulo": Titulo, "hora": Hora,
-                "nota": Campos["nota"].get().strip(),
-                # Al editar, no se vuelve a avisar salvo que cambie la hora.
-                "avisado": bool(Antes.get("avisado", False)) and not CambioDeHora,
-            }
+            Datos = CombinarEvento(
+                Evento, self.Seleccion, Titulo, Hora,
+                Campos["nota"].get().strip())
             if Evento is None:
                 self.Eventos.append(Datos)
             else:

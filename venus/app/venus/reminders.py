@@ -33,6 +33,20 @@ def GuardarEventosCalendario(Eventos):
         return False
 
 
+def TieneAlarma(Evento):
+    """True si el evento debe avisar.
+
+    Los eventos anteriores a Planifica no tienen el campo ``alarma``: para
+    ellos se conserva el comportamiento de siempre (avisar si tienen hora).
+    """
+    if "alarma" not in Evento:
+        return True
+    Valor = Evento.get("alarma")
+    if isinstance(Valor, str):
+        return Valor.strip().lower() not in ("", "0", "false", "no", "off")
+    return bool(Valor)
+
+
 def RevisarEventosCalendario(Ahora=None):
     """Avisa de los eventos del calendario, aunque su ventana esté cerrada.
 
@@ -44,7 +58,7 @@ def RevisarEventosCalendario(Ahora=None):
     Eventos = LeerEventosCalendario()
     Pendientes = []
     for Evento in Eventos:
-        if Evento.get("avisado"):
+        if Evento.get("avisado") or not TieneAlarma(Evento):
             continue
         Fecha = str(Evento.get("fecha", "") or "")
         Hora = str(Evento.get("hora", "") or "")
