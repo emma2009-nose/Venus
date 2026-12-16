@@ -1,6 +1,7 @@
 """Adjuntos, visión e historial de Planifica."""
 import datetime
 import json
+import os
 
 import pytest
 
@@ -191,3 +192,49 @@ def test_historial_de_planificaciones_es_independiente(tmp_path):
         assert not BD.ExistePlanificacion(Id)
     finally:
         BD.Cerrar()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"),
+                    reason="necesita un servidor gráfico")
+def test_planifica_sigue_editable_despues_de_guardar():
+    import tkinter as tk
+    from venus.ui.planifica import VentanaPlanifica
+
+    try:
+        Raiz = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no se pudo abrir Tk")
+    Raiz.withdraw()
+
+    class CalendarioFalso:
+        def __init__(self):
+            self.Ventana = Raiz
+            self.BaseDatos = None
+            self.Eventos = []
+
+        def AgregarEventos(self, Eventos, _Fecha):
+            self.Eventos.extend(Eventos)
+            return True
+
+    Calendario = CalendarioFalso()
+    Plan = VentanaPlanifica(Calendario)
+    Plan.Ventana.withdraw()
+    try:
+        FechaPlan = Plan.Fecha + datetime.timedelta(days=1)
+        Datos = P.ValidarPlan([
+            {"fecha": FechaPlan.isoformat(), "inicio": "09:00",
+             "fin": "10:00", "actividad": "Estudiar", "alarma": False},
+        ], [], Plan.Fecha, Plan.FechaMax, Plan.Reloj(), [])
+        Plan._Propuesta = Datos
+        Plan._MeGusta()
+        Raiz.update_idletasks()
+        assert len(Calendario.Eventos) == 1
+        assert Plan._Aprobado is False
+        assert Plan._Ocupado is False
+        assert str(Plan.Entrada.cget("state")) == "normal"
+        assert Plan._Estado.cget("text").startswith("Plan guardado.")
+    finally:
+        try:
+            Plan.Cerrar()
+        finally:
+            Raiz.destroy()

@@ -1072,7 +1072,7 @@ class VentanaPlanifica:
                 self.Pal["rojo"])
             return
         self._Guardando = False
-        self._Aprobado = True
+        self._Aprobado = False
         self._Propuesta = None
         self._QuitarAcciones()
         self._LimpiarOpciones()
@@ -1098,12 +1098,13 @@ class VentanaPlanifica:
             Tarjeta = self._TarjetaAlarmas(Alarmas)
             Tarjeta.pack(padx=(64, 28), pady=(0, 12), anchor="w")
             self._VincularRueda(Tarjeta)
-        self._ActivarEntrada(False)
-        self._PonerMarcador("Plan guardado en tu Calendario.")
-        self.Entrada.configure(state="disabled")
-        self._Estado.configure(text="")
+        self._ActivarEntrada(True)
+        self._PonerMarcador("Escribe tu respuesta…")
+        self._Estado.configure(
+            text="Plan guardado. Puedes pedir otro o seguir ajustando.")
         self._GuardarConversacionAutomatica()
         self._AlFinal()
+        self._FocoEntrada()
 
     def _TarjetaAlarmas(self, Alarmas):
         Pal = self.Pal
