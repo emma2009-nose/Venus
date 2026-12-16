@@ -125,6 +125,12 @@ class VentanaCalendario:
         self._RefrescarNotas()
         return True
 
+    def Recargar(self):
+        """Relee el archivo y repinta la ventana sin cambiar de selección."""
+        self.Eventos = self._CargarEventos()
+        self.Dibujar()
+        self._RefrescarNotas()
+
     def _RefrescarNotas(self):
         Notas = getattr(self, "_Notas", None)
         if Notas is None:
@@ -260,7 +266,7 @@ class VentanaCalendario:
     def _TextoEvento(Evento):
         Hora = str(Evento.get("hora", "") or "")
         Fin = str(Evento.get("hora_fin", "") or "")
-        if Evento.get("origen") == "planifica" and Hora:
+        if Evento.get("origen") in ("planifica", "chat") and Hora:
             try:
                 Rango = (FormatearRango(Hora, Fin) if Fin
                          else FormatearHora(Hora))

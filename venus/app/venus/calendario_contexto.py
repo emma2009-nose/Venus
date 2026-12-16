@@ -42,7 +42,7 @@ def ContextoCalendario(Eventos=None, Ahora=None, Dias=DiasPorDefecto,
                   "informa que no pudiste consultarlo.\n"
                 + "[/CALENDARIO]")
     Detalle = EventosParaPrompt(
-        Eventos, Fecha, Hasta, MaxLineas=MaxLineas)
+        Eventos, Fecha, Hasta, MaxLineas=MaxLineas, ConId=True)
     DiasDespues = Dias - 1
     return (Cabecera
             + f"Eventos de hoy y los próximos {DiasDespues} días "
@@ -56,6 +56,34 @@ def ContextoCalendario(Eventos=None, Ahora=None, Dias=DiasPorDefecto,
             + f"Si te preguntan por una fecha fuera de este rango, aclara "
               f"que solo puedes ver desde {FechaCorta(Fecha)} hasta "
               f"{FechaCorta(Hasta)}.\n"
-            + "Si no aparecen eventos, dilo. No inventes eventos ni "
-              "modifiques el calendario.\n"
+            + "Si no aparecen eventos, dilo. No inventes eventos. No "
+              "modifiques el calendario por tu cuenta: para cambios usa el "
+              "bloque de acciones y la app te pedirá confirmación.\n"
+            + "ACCIONES DE CALENDARIO (solo si el usuario pide crear, "
+              "cambiar, mover o borrar eventos)\n"
+            + "Si el usuario pide un cambio, además de tu respuesta incluye "
+              "un único bloque con este formato exacto:\n"
+            + "[ACCIONES_CALENDARIO]\n"
+            + '{"acciones":['
+              '{"accion":"crear","fecha":"YYYY-MM-DD","inicio":"HH:MM",'
+              '"fin":"HH:MM","titulo":"...","nota":"","alarma":false},'
+              '{"accion":"editar","id":"ID","cambios":{"fecha":"YYYY-MM-DD",'
+              '"inicio":"HH:MM","fin":"HH:MM","titulo":"...","nota":"...",'
+              '"alarma":false}},'
+              '{"accion":"borrar","id":"ID"}'
+              ']}\n'
+            + "[/ACCIONES_CALENDARIO]\n"
+            + "Usa los ids que aparecen entre corchetes en los eventos. "
+              "No inventes ids. Para editar o borrar solo puedes usar "
+              "eventos de la lista; si no aparece, pregunta.\n"
+            + "Las horas pueden ir como 6:30 pm o 18:30. Inicio y fin "
+              "vacíos = todo el día; fin vacío = solo hora de inicio.\n"
+            + "Sí puedes proponer cambios en el calendario con este bloque; "
+              "la app pedirá confirmación al usuario. No digas que no tienes "
+              "herramientas para modificar el calendario.\n"
+            + "No afirmes que ya lo hiciste: la app mostrará una "
+              "confirmación al usuario y aplicará el cambio después.\n"
+            + "No uses recurrencias: por ahora solo eventos individuales.\n"
+            + "No incluyas este bloque si solo te preguntan o si no tienes "
+              "suficiente información; en ese caso, pregunta.\n"
             + "[/CALENDARIO]")

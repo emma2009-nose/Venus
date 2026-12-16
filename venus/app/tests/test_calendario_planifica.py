@@ -84,3 +84,21 @@ def test_eliminar_eventos_revierte_si_no_puede_guardar():
     W.Dibujar = lambda: None
     assert W.EliminarEventos(["a"]) is False
     assert [E["id"] for E in W.Eventos] == ["a", "b"]
+
+
+def test_texto_evento_chat_muestra_am_pm():
+    Evento = _Evento()
+    Evento["origen"] = "chat"
+    assert VentanaCalendario._TextoEvento(Evento).startswith(
+        "9:00–11:00 am")
+
+
+def test_recargar_relee_y_redibuja():
+    W = VentanaCalendario.__new__(VentanaCalendario)
+    Llamadas = []
+    W._CargarEventos = lambda: [{"id": "nuevo", "titulo": "Chat"}]
+    W.Dibujar = lambda: Llamadas.append("dibujar")
+    W._RefrescarNotas = lambda: Llamadas.append("notas")
+    W.Recargar()
+    assert W.Eventos == [{"id": "nuevo", "titulo": "Chat"}]
+    assert Llamadas == ["dibujar", "notas"]

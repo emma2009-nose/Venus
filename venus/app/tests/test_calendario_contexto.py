@@ -16,8 +16,8 @@ def _Escribir(Ruta, Eventos):
 def test_contexto_incluye_hoy_y_siete_dias(tmp_path, monkeypatch):
     Ruta = tmp_path / "calendario.json"
     _Escribir(Ruta, [
-        {"fecha": "2026-12-16", "hora": "09:45", "hora_fin": "10:30",
-         "titulo": "Trabajo"},
+        {"id": "evt-1", "fecha": "2026-12-16", "hora": "09:45",
+         "hora_fin": "10:30", "titulo": "Trabajo"},
         {"fecha": "2026-12-17", "hora": "", "titulo": "Cumpleaños"},
         {"fecha": "2026-12-23", "hora": "18:00", "hora_fin": "19:00",
          "titulo": "Dentista"},
@@ -34,6 +34,9 @@ def test_contexto_incluye_hoy_y_siete_dias(tmp_path, monkeypatch):
     assert "Fuera" not in Texto
     assert "Trabajo" in Texto.split("[/CALENDARIO]")[0]
     assert "no debes responder que no tienes acceso" in Texto
+    assert "[id: evt-1]" in Texto
+    assert "ACCIONES DE CALENDARIO" in Texto
+    assert "[ACCIONES_CALENDARIO]" in Texto
 
 
 def test_contexto_sin_eventos(tmp_path, monkeypatch):
@@ -94,3 +97,53 @@ def test_solo_normal_y_profesor_reciben_calendario(monkeypatch):
         "abre la terminal", "normal", False, True)
     assert "[CALENDARIO]" not in Inst._PreguntaConCalendario(
         "resumen especial", "normal", True, False)
+
+
+def test_contexto_incluye_el_protocolo_de_acciones():
+    Texto = ContextoCalendario(
+        Eventos=[], Ahora=datetime.datetime(2026, 12, 16, 9, 58))
+    assert "ACCIONES DE CALENDARIO" in Texto
+    assert '"accion":"crear"' in Texto
+    assert '"accion":"editar"' in Texto
+    assert '"accion":"borrar"' in Texto
+    assert "No afirmes que ya lo hiciste" in Texto
+    assert "No uses recurrencias" in Texto
+
+
+def _RespuestaConAccion():
+    return (
+        'Preparé el cambio.\n'
+        '[ACCIONES_CALENDARIO]\n'
+        '{"acciones":[{"accion":"borrar","id":"e1"}]}\n'
+        '[/ACCIONES_CALENDARIO]'
+    )
+
+
+def test_respuesta_de_normal_extrae_acciones():
+    from venus.ui.chat import VentanaMemoriza
+    Visible, Acciones, Error = VentanaMemoriza._SepararRespuestaCalendario(
+        _RespuestaConAccion(), True, False, "normal")
+    assert Visible == "Preparé el cambio."
+    assert Acciones == [{"accion": "borrar", "id": "e1"}]
+    assert Error == ""
+
+
+def test_respuesta_de_venus_no_extrae_acciones():
+    from venus.ui.chat import VentanaMemoriza
+    Texto = _RespuestaConAccion()
+    assert VentanaMemoriza._SepararRespuestaCalendario(
+        Texto, False, False, "venus") == (Texto, [], "")
+
+
+def test_respuesta_solo_de_acciones_tiene_texto_de_respaldo():
+    from venus.ui.chat import VentanaMemoriza
+    Texto = (
+        '[ACCIONES_CALENDARIO]\n'
+        '{"acciones":[{"accion":"borrar","id":"e1"}]}\n'
+        '[/ACCIONES_CALENDARIO]'
+    )
+    Visible, Acciones, Error = VentanaMemoriza._SepararRespuestaCalendario(
+        Texto, True, False, "profesor")
+    assert Visible == "Preparé estos cambios para tu calendario:"
+    assert Acciones == [{"accion": "borrar", "id": "e1"}]
+    assert Error == ""

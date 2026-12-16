@@ -589,12 +589,15 @@ def CrearEventosPlan(Bloques, Fecha=None, PlanId=None):
     return Eventos
 
 
-def EventosParaPrompt(Eventos, FechaBase, FechaMax, MaxLineas=120):
+def EventosParaPrompt(Eventos, FechaBase, FechaMax, MaxLineas=120,
+                      ConId=False):
     """Resumen legible de eventos para un prompt (lo usan Planifica y el chat)."""
-    return _EventosParaPrompt(Eventos, FechaBase, FechaMax, MaxLineas)
+    return _EventosParaPrompt(
+        Eventos, FechaBase, FechaMax, MaxLineas, ConId=ConId)
 
 
-def _EventosParaPrompt(Eventos, FechaBase, FechaMax, MaxLineas=120):
+def _EventosParaPrompt(Eventos, FechaBase, FechaMax, MaxLineas=120,
+                       ConId=False):
     Validados = []
     for Evento in Eventos or []:
         if not isinstance(Evento, dict):
@@ -621,8 +624,13 @@ def _EventosParaPrompt(Eventos, FechaBase, FechaMax, MaxLineas=120):
             Horario = FormatearHora(Hora) + " (sin fin; trátalo como una hora)"
         else:
             Horario = "todo el día"
-        Lineas.append(
+        Linea = (
             f"- {Fecha.isoformat()} ({FechaCorta(Fecha)}): {Horario} · {Titulo}")
+        if ConId:
+            Id = str(Evento.get("id") or "").strip()
+            if Id:
+                Linea += f" [id: {Id}]"
+        Lineas.append(Linea)
     Restantes = max(0, len(Validados) - MaxLineas)
     if Restantes:
         Lineas.append(f"- … y {Restantes} eventos más en la ventana.")

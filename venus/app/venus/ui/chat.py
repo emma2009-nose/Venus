@@ -19,6 +19,8 @@ from ia.codigo.prompt_especial import (
     ExisteEspecial, TextoEspecial, TextoRazonamiento2)
 from ia.codigo.clasificador import EsTecnico
 from .. import instrucciones
+from ..calendario_acciones import (AplicarAcciones, ErrorCalendario,
+                                   PrevisualizarAcciones, SepararAcciones)
 from ..calendario_contexto import ContextoCalendario as ConstruirContextoCalendario
 from ..config import (
     Apagado, BurbujaSistemaFondo, BurbujaUsuarioFondo, BurbujaVenusFondo,
@@ -2725,6 +2727,23 @@ class VentanaMemoriza:
             })
         return Resultado
 
+    @staticmethod
+    def _SepararRespuestaCalendario(Respuesta, ConCalendario, EsAviso, Modo):
+        """Procesa el bloque de acciones solo en respuestas de calendario."""
+        if not (ConCalendario and not EsAviso
+                and Modo in ("normal", "profesor")
+                and isinstance(Respuesta, str) and Respuesta.strip()):
+            return Respuesta, [], ""
+        Limpio, Acciones, Error = SepararAcciones(Respuesta)
+        if not Limpio.strip():
+            if Acciones:
+                Limpio = "Preparé estos cambios para tu calendario:"
+            elif Error:
+                Limpio = "No pude interpretar la propuesta de cambio."
+            else:
+                Limpio = "No hay cambios para aplicar."
+        return Limpio, Acciones, Error
+
     def _ContextoCalendario(self):
         try:
             return ConstruirContextoCalendario()
@@ -2856,6 +2875,7 @@ class VentanaMemoriza:
         Modo = "normal" if SoloP else self.Modo
         PreguntaConCalendario = self._PreguntaConCalendario(
             PreguntaIA, Modo, Especial, UsarTerminal)
+        ConCalendario = PreguntaConCalendario != PreguntaIA
         GenerarProf = (Modo == "profesor" and self.GenerarProfesor)
         CapturasIniciales = self._CapturasIniciales
         self._CapturasIniciales = 0
@@ -2874,6 +2894,8 @@ class VentanaMemoriza:
             EsAviso = False
             Respuesta = ""
             Razonamiento = ""
+            AccionesCalendario = []
+            ErrorAcciones = ""
             Autorizado = True
             if Cancelar.is_set() or Solicitud != self._Solicitud:
                 return
@@ -2979,6 +3001,16 @@ class VentanaMemoriza:
                     Respuesta, EsAviso = f"Error inesperado: {E}", True
             if Cancelar.is_set() or Solicitud != self._Solicitud:
                 return
+            if (ConCalendario and not EsAviso
+                    and Modo in ("normal", "profesor")
+                    and isinstance(Respuesta, str) and Respuesta.strip()):
+                Respuesta, AccionesCalendario, ErrorAcciones = (
+                    self._SepararRespuestaCalendario(
+                        Respuesta, True, False, Modo))
+                for Mensaje in reversed(self._HistorialIA or []):
+                    if Mensaje.get("role") == "assistant":
+                        Mensaje["content"] = Respuesta
+                        break
             if (self.MostrarRazonamiento and not EsAviso
                     and (Respuesta or "").strip()):
                 self._Progreso("Venus · preparando el razonamiento…")
@@ -2986,7 +3018,9 @@ class VentanaMemoriza:
             try:
                 self.VentanaPadre.after(
                     0, lambda: self.MostrarRespuesta(
-                        Respuesta, Razonamiento, EsAviso, Solicitud))
+                        Respuesta, Razonamiento, EsAviso, Solicitud,
+                        AccionesCalendario=AccionesCalendario,
+                        ErrorAcciones=ErrorAcciones))
             except (RuntimeError, tk.TclError):
                 logging.info("La app se cerró antes de recibir la respuesta")
 
@@ -3034,7 +3068,8 @@ class VentanaMemoriza:
         self._TareaProgreso = self.VentanaMemoriza.after(150, self._ProcesarProgreso)
 
     def MostrarRespuesta(self, Respuesta, Razonamiento="", EsAviso=False,
-                         Solicitud=None):
+                         Solicitud=None, AccionesCalendario=None,
+                         ErrorAcciones=""):
         if self.VentanaMemoriza is None or not self.VentanaMemoriza.winfo_exists():
             return
         if Solicitud is not None and Solicitud != self._Solicitud:
@@ -3053,6 +3088,9 @@ class VentanaMemoriza:
         else:
             self.AgregarTexto("Venus", Respuesta, Razonamiento)
             self._GuardarManualAuto(Respuesta)
+            if AccionesCalendario or ErrorAcciones:
+                self._ConfirmarAccionesCalendario(
+                    AccionesCalendario or [], ErrorAcciones)
             self._LeerRespuesta(Respuesta)
         self.BotonEnviar.config(state="normal")
         self.Compositor.habilitar(True)
@@ -3067,6 +3105,60 @@ class VentanaMemoriza:
             self.GuardarConversacionAutomatica()
         except Exception:
             logging.exception("No se pudo autoguardar la conversación")
+
+    def _ConfirmarAccionesCalendario(self, Acciones, ErrorAcciones=""):
+        if ErrorAcciones:
+            self.AgregarTexto("Sistema", ErrorAcciones)
+            return
+        try:
+            Vista = PrevisualizarAcciones(Acciones)
+        except ErrorCalendario as E:
+            self.AgregarTexto(
+                "Sistema", "No pude preparar el cambio en el calendario: " + str(E))
+            return
+        except Exception:
+            logging.exception("No se pudo preparar una acción de calendario")
+            self.AgregarTexto(
+                "Sistema", "No pude leer el calendario para preparar el cambio.")
+            return
+        Mensaje = ("¿Aplicar estos cambios en tu calendario?\n\n"
+                   + Vista.get("resumen", ""))
+        Avisos = Vista.get("avisos") or []
+        if Avisos:
+            Mensaje += "\n\nAvisos:\n" + "\n".join("- " + A for A in Avisos)
+        try:
+            Aceptar = messagebox.askyesno(
+                "Calendario", Mensaje, parent=self.VentanaMemoriza)
+        except tk.TclError:
+            return
+        if not Aceptar:
+            self.AgregarTexto("Sistema", "No se aplicaron los cambios.")
+            return
+        try:
+            Resultado = AplicarAcciones(Acciones)
+        except ErrorCalendario as E:
+            self.AgregarTexto(
+                "Sistema", "No se aplicaron los cambios: " + str(E))
+            return
+        except Exception:
+            logging.exception("No se pudieron aplicar acciones de calendario")
+            self.AgregarTexto(
+                "Sistema", "No se aplicaron los cambios por un error inesperado.")
+            return
+        self._RefrescarCalendario()
+        self.AgregarTexto(
+            "Sistema", "Listo. Apliqué estos cambios:\n"
+            + Resultado.get("resumen", ""))
+
+    def _RefrescarCalendario(self):
+        Calendario = getattr(self.VentanaPadre, "_Calendario", None)
+        if Calendario is None:
+            return
+        try:
+            if Calendario.Ventana.winfo_exists():
+                Calendario.Recargar()
+        except (AttributeError, tk.TclError):
+            logging.exception("No se pudo refrescar la ventana del calendario")
 
     def _EncolarPeticion(self, Texto, TextoIA=None, Visible=None, Limpiar=False,
                          SoloP=False, Adjuntos=None):

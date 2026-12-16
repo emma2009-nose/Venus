@@ -167,12 +167,13 @@ def TieneAccionJSON(Texto):
     return bool(_AccionJSON.search(Texto or ""))
 
 
-def QuitarAccionesJSON(Texto):
-    """Quita los objetos JSON de acción del agente que se filtran al chat.
+_BloqueAccionesCalendario = re.compile(
+    r"(\[ACCIONES_CALENDARIO\].*?(?:\[/ACCIONES_CALENDARIO\]|\Z))",
+    re.IGNORECASE | re.DOTALL,
+)
 
-    En algunos modos el modelo devuelve {"accion": ...} como texto. Eso es
-    una orden interna, no una respuesta: el usuario nunca debe verla.
-    """
+
+def _QuitarAccionesJSONSimple(Texto):
     if not Texto:
         return Texto
     while True:
@@ -186,6 +187,24 @@ def QuitarAccionesJSON(Texto):
             break
         Texto = (Texto[:Inicio] + Texto[Fin:]).strip()
     return Texto
+
+
+def QuitarAccionesJSON(Texto):
+    """Quita los objetos JSON de acción del agente que se filtran al chat.
+
+    En algunos modos el modelo devuelve {"accion": ...} como texto. Eso es
+    una orden interna, no una respuesta: el usuario nunca debe verla. El
+    bloque de acciones del calendario está marcado y lo procesa la consola
+    del chat; aquí se conserva intacto.
+    """
+    if not Texto:
+        return Texto
+    if not _BloqueAccionesCalendario.search(Texto):
+        return _QuitarAccionesJSONSimple(Texto)
+    Partes = _BloqueAccionesCalendario.split(Texto)
+    for Indice in range(0, len(Partes), 2):
+        Partes[Indice] = _QuitarAccionesJSONSimple(Partes[Indice])
+    return "".join(Partes)
 
 
 def LimpiarEtiquetas(Texto):
