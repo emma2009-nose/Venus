@@ -2,16 +2,19 @@ import json
 import logging
 import threading
 import tkinter as tk
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from tkinter import messagebox
 
 from .config import DirDatos, RutaArchivoBd
 from .database import BaseDatos
 from .system import CancelarTarea, EnviarNotificacion, ProgramarTarea
-from .times import ArmarAviso, FormatearHora
+from .times import ArmarAviso, FormatearHora, NormalizarHora
 
 RutaEventosCalendario = Path(DirDatos) / "calendario.json"
+RutaInicioAvisosCalendario = Path(DirDatos) / "calendario_avisos_inicio.json"
+DuracionAvisoSinFin = 60
+RecuperacionAvisos = timedelta(hours=2)
 
 
 def LeerEventosCalendarioConError():
@@ -52,10 +55,11 @@ def GuardarEventosCalendario(Eventos):
 
 
 def TieneAlarma(Evento):
-    """True si el evento debe avisar.
+    """Compatibilidad con el campo histórico ``alarma``.
 
-    Los eventos anteriores a Planifica no tienen el campo ``alarma``: para
-    ellos se conserva el comportamiento de siempre (avisar si tienen hora).
+    Los avisos del calendario ya no dependen de este campo: todos los eventos
+    con hora reciben avisos de inicio, fin y transiciones. Se conserva para
+    descripciones y datos anteriores.
     """
     if "alarma" not in Evento:
         return True
@@ -65,39 +69,165 @@ def TieneAlarma(Evento):
     return bool(Valor)
 
 
+def _GuardarInicioAvisos(Valor):
+    try:
+        RutaInicioAvisosCalendario.parent.mkdir(parents=True, exist_ok=True)
+        RutaInicioAvisosCalendario.write_text(
+            json.dumps({"inicio": Valor.isoformat()}, ensure_ascii=False),
+            encoding="utf-8")
+    except OSError:
+        logging.exception("No se pudo guardar el inicio de los avisos")
+
+
+def _InicioAvisos(Ahora):
+    """Primer momento que se notifica con el esquema nuevo.
+
+    La primera vez se fija en la instalación con una ventana de recuperación
+    para no disparar de golpe el historial completo del calendario.
+    """
+    try:
+        Texto = RutaInicioAvisosCalendario.read_text(encoding="utf-8")
+        Datos = json.loads(Texto)
+        return datetime.fromisoformat(str(Datos.get("inicio") or ""))
+    except FileNotFoundError:
+        Inicio = Ahora - RecuperacionAvisos
+        _GuardarInicioAvisos(Inicio)
+        return Inicio
+    except (OSError, ValueError, TypeError, AttributeError):
+        logging.warning("No se pudo leer el inicio de los avisos del calendario")
+        Inicio = Ahora - RecuperacionAvisos
+        _GuardarInicioAvisos(Inicio)
+        return Inicio
+
+
+def _HorarioEvento(Evento):
+    FechaTexto = str(Evento.get("fecha", "") or "")
+    HoraTexto = str(Evento.get("hora", "") or "")
+    if not FechaTexto or not HoraTexto:
+        return None
+    try:
+        Fecha = datetime.strptime(FechaTexto, "%Y-%m-%d").date()
+        _, Hora = NormalizarHora(HoraTexto)
+        Inicio = datetime.combine(
+            Fecha, datetime.strptime(Hora, "%H:%M").time())
+    except (TypeError, ValueError):
+        return None
+    Fin = Inicio + timedelta(minutes=DuracionAvisoSinFin)
+    FinTexto = str(Evento.get("hora_fin", "") or "")
+    if FinTexto:
+        try:
+            _, HoraFin = NormalizarHora(FinTexto)
+            Fin = datetime.combine(
+                Fecha, datetime.strptime(HoraFin, "%H:%M").time())
+        except (TypeError, ValueError):
+            pass
+    if Fin <= Inicio:
+        Fin = Inicio + timedelta(minutes=DuracionAvisoSinFin)
+    return Inicio, Fin
+
+
+def _AvisoInicioHecho(Evento):
+    if "avisado_inicio" in Evento:
+        return bool(Evento.get("avisado_inicio"))
+    # Compatibilidad con los eventos anteriores al esquema de transiciones.
+    return bool(Evento.get("avisado", False))
+
+
+def _AvisoFinHecho(Evento):
+    return bool(Evento.get("avisado_fin", False))
+
+
+def _Unicos(Eventos):
+    Vistos = set()
+    Salida = []
+    for Evento in Eventos:
+        Clave = id(Evento)
+        if Clave in Vistos:
+            continue
+        Vistos.add(Clave)
+        Salida.append(Evento)
+    return Salida
+
+
+def _NombreEvento(Evento):
+    return str(Evento.get("titulo") or "").strip() or "Nota"
+
+
+def _NombresEventos(Eventos):
+    Nombres = [_NombreEvento(Evento) for Evento in Eventos]
+    if not Nombres:
+        return ""
+    if len(Nombres) == 1:
+        return Nombres[0]
+    return ", ".join(Nombres[:-1]) + " y " + Nombres[-1]
+
+
+def _MensajeAviso(Fines, Inicios):
+    Partes = []
+    if Fines:
+        Partes.append("Fin de " + _NombresEventos(Fines))
+    if Inicios:
+        Partes.append("Inicio de " + _NombresEventos(Inicios))
+    Mensaje = " - ".join(Partes)
+    ConNota = [
+        (Evento, str(Evento.get("nota") or "").strip()[:300])
+        for Evento in _Unicos(Fines + Inicios)
+        if str(Evento.get("nota") or "").strip()
+    ]
+    if len(ConNota) == 1:
+        Mensaje += "\n" + ConNota[0][1]
+    elif ConNota:
+        Mensaje += "\n" + "\n".join(
+            f"{_NombreEvento(Evento)}: {Nota}"
+            for Evento, Nota in ConNota)
+    return Mensaje
+
+
+def _AvisosCalendario(Eventos, Ahora, InicioAvisos):
+    Grupos = {}
+    for Evento in Eventos:
+        Horario = _HorarioEvento(Evento)
+        if Horario is None:
+            continue
+        Inicio, Fin = Horario
+        Grupos.setdefault(Inicio, {"inicios": [], "fines": []})[
+            "inicios"].append(Evento)
+        Grupos.setdefault(Fin, {"inicios": [], "fines": []})[
+            "fines"].append(Evento)
+    Pendientes = []
+    for Momento in sorted(Grupos):
+        if Momento > Ahora or Momento < InicioAvisos:
+            continue
+        Grupo = Grupos[Momento]
+        Fines = [E for E in Grupo["fines"] if not _AvisoFinHecho(E)]
+        Inicios = [E for E in Grupo["inicios"] if not _AvisoInicioHecho(E)]
+        if not Fines and not Inicios:
+            continue
+        Mensaje = _MensajeAviso(Fines, Inicios)
+        Titulo = ("Venus · calendario "
+                  + FormatearHora(Momento.strftime("%H:%M")))
+        for Evento in Fines:
+            Evento["avisado_fin"] = True
+        for Evento in Inicios:
+            Evento["avisado_inicio"] = True
+            Evento["avisado"] = True
+        Pendientes.append((Titulo, Mensaje))
+    return Pendientes
+
+
 def RevisarEventosCalendario(Ahora=None):
     """Avisa de los eventos del calendario, aunque su ventana esté cerrada.
 
-    Antes los avisos solo se lanzaban mientras la ventana de Calendario estaba
-    abierta; ahora los revisa también el ciclo de recordatorios de la app.
-    Devuelve True si marcó algún evento como avisado.
+    Cada cadena de bloques pegados tiene un solo aviso por frontera:
+    «Fin de X - Inicio de Y». El primer bloque de la cadena recibe además su
+    aviso de inicio. Los eventos que no se tocan reciben su propio inicio y su
+    propio fin. Todos los eventos con hora participan, tengan o no el campo
+    ``alarma``.
     """
     Ahora = Ahora or datetime.now()
     Eventos = LeerEventosCalendario()
-    Pendientes = []
-    for Evento in Eventos:
-        if Evento.get("avisado") or not TieneAlarma(Evento):
-            continue
-        Fecha = str(Evento.get("fecha", "") or "")
-        Hora = str(Evento.get("hora", "") or "")
-        if not Fecha or not Hora:
-            continue
-        try:
-            Cuando = datetime.strptime(f"{Fecha} {Hora}", "%Y-%m-%d %H:%M")
-        except ValueError:
-            continue
-        if Cuando > Ahora:
-            continue
-        if Evento.get("origen") == "planifica":
-            Titulo = f"Venus · calendario {FormatearHora(Cuando.strftime('%H:%M'))}"
-        else:
-            Titulo = f"Venus · calendario {Cuando.strftime('%H:%M')}"
-        Mensaje = str(Evento.get("titulo") or "").strip() or "Tienes una nota."
-        Nota = str(Evento.get("nota") or "").strip()
-        if Nota:
-            Mensaje += "\n" + Nota[:300]
-        Evento["avisado"] = True
-        Pendientes.append((Titulo, Mensaje))
+    InicioAvisos = _InicioAvisos(Ahora)
+    Pendientes = _AvisosCalendario(Eventos, Ahora, InicioAvisos)
     if Pendientes:
         GuardarEventosCalendario(Eventos)
         # La notificación puede tardar (o quedarse colgada si el escritorio no

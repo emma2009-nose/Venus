@@ -680,7 +680,7 @@ class VentanaPlanifica:
                 Entrada["plan"] = {
                     Clave: Datos.get(Clave)
                     for Clave in ("bloques", "repeticiones", "ocurrencias",
-                                  "rango", "ambito")
+                                  "rango", "ambito", "reemplazar")
                 }
             self._Mensajes.append(Entrada)
         self._AlFinal()
@@ -872,6 +872,8 @@ class VentanaPlanifica:
             else:
                 Titulo = "Propuesta para la semana"
             Subtitulo = RangoEspanol(Desde, Hasta)
+        if Datos.get("reemplazar"):
+            Titulo += " (reemplazo)"
         return Titulo, Subtitulo
 
     def _RangoTarjetaCorto(self, Desde, Hasta):
@@ -880,18 +882,28 @@ class VentanaPlanifica:
         return (f"{Desde.day} {MesesCortos[Desde.month - 1]} {Desde.year}–"
                 f"{Hasta.day} {MesesCortos[Hasta.month - 1]} {Hasta.year}")
 
+    def _BloquesPlanEnRango(self, Plan):
+        Rango = Plan.get("rango") or {}
+        try:
+            Desde = datetime.date.fromisoformat(Rango["desde"])
+            Hasta = datetime.date.fromisoformat(Rango["hasta"])
+        except (KeyError, TypeError, ValueError):
+            return []
+        DesdeTexto, HastaTexto = Desde.isoformat(), Hasta.isoformat()
+        return [
+            Evento for Evento in (self.Calendario.Eventos or [])
+            if Evento.get("origen") == "planifica"
+            and DesdeTexto <= str(Evento.get("fecha", "") or "") <= HastaTexto
+        ]
+
     def _TarjetaPlan(self, Datos):
         Pal = self.Pal
         Ancho = self._AnchoTarjeta()
         Bloques = Datos.get("bloques") or []
         Reps = Datos.get("repeticiones") or []
         Ocurrencias = Datos.get("ocurrencias") or []
-        Alarmas = sum(1 for B in Ocurrencias if B.get("alarma"))
         Cuenta = ("1 bloque" if len(Ocurrencias) == 1
                   else f"{len(Ocurrencias)} bloques")
-        if Alarmas:
-            Cuenta += " · " + ("1 alarma" if Alarmas == 1
-                               else f"{Alarmas} alarmas")
         Titulo, Subtitulo = self._TituloPlan(Datos)
         Rango = Datos.get("rango") or {}
         try:
@@ -1039,13 +1051,14 @@ class VentanaPlanifica:
         self._Estado.configure(text="Guardando el plan…")
         try:
             Datos = self._Propuesta
+            Reemplazar = bool(Datos.get("reemplazar"))
             # Revalidar la propuesta original. La lista de ocurrencias ya está
             # expandida y no debe pasar otra vez por el tope de la respuesta
             # de la IA.
             Plan = ValidarPlan(
                 Datos.get("bloques") or [], Datos.get("repeticiones") or [],
                 self.Fecha, self.FechaMax, self.Reloj(),
-                list(self.Calendario.Eventos))
+                list(self.Calendario.Eventos), Reemplazar=Reemplazar)
         except ErrorPlanificacion as E:
             self._Guardando = False
             self._Estado.configure(text="")
@@ -1062,9 +1075,35 @@ class VentanaPlanifica:
         try:
             FechaInicio = datetime.date.fromisoformat(
                 Plan["rango"]["desde"])
+            FechaFin = datetime.date.fromisoformat(
+                Plan["rango"]["hasta"])
         except (KeyError, TypeError, ValueError):
             FechaInicio = self.Fecha
-        if not self.Calendario.AgregarEventos(Eventos, FechaInicio):
+            FechaFin = self.Fecha
+        Reemplazados = []
+        if Reemplazar:
+            Reemplazados = self._BloquesPlanEnRango(Plan)
+            if Reemplazados and not messagebox.askyesno(
+                    "Planifica",
+                    "Se reemplazarán "
+                    + ("1 bloque" if len(Reemplazados) == 1
+                       else f"{len(Reemplazados)} bloques")
+                    + " de Planifica del "
+                    + RangoEspanol(FechaInicio, FechaFin)
+                    + (" por 1 bloque nuevo." if len(Eventos) == 1
+                       else f" por {len(Eventos)} bloques nuevos.")
+                    + "\nSe conservarán los eventos manuales y los del chat."
+                    "\n\n¿Continuar?",
+                    parent=self.Ventana):
+                self._Guardando = False
+                self._Estado.configure(text="")
+                return
+        if Reemplazar:
+            Guardado = self.Calendario.ReemplazarEventosPlan(
+                Eventos, FechaInicio, FechaFin, FechaInicio)
+        else:
+            Guardado = self.Calendario.AgregarEventos(Eventos, FechaInicio)
+        if not Guardado:
             self._Guardando = False
             self._Estado.configure(text="")
             self._AgregarAviso(
@@ -1077,25 +1116,25 @@ class VentanaPlanifica:
         self._QuitarAcciones()
         self._LimpiarOpciones()
         self._AgregarMensajeUsuario("Me gusta")
-        Alarmas = [E for E in Eventos if E.get("alarma")]
-        Fechas = sorted({E.get("fecha", "") for E in Alarmas})
-        if Alarmas:
-            Cantidad = ("1 alarma" if len(Alarmas) == 1
-                        else f"{len(Alarmas)} alarmas")
-            if len(Fechas) == 1:
-                Dia = datetime.date.fromisoformat(Fechas[0])
-                if Dia == self.Fecha:
-                    Destino = " para hoy"
-                else:
-                    Destino = " para el " + FechaCorta(Dia)
-            else:
-                Destino = f" en {len(Fechas)} días"
-            Mensaje = f"Listo. Creé {Cantidad}{Destino}:"
+        Creados = list(Eventos)
+        Fechas = sorted({E.get("fecha", "") for E in Creados})
+        Cantidad = ("1 bloque" if len(Creados) == 1
+                    else f"{len(Creados)} bloques")
+        if len(Fechas) == 1:
+            Dia = datetime.date.fromisoformat(Fechas[0])
+            Destino = (" para hoy" if Dia == self.Fecha
+                       else " para el " + FechaCorta(Dia))
+        elif Fechas:
+            Destino = f" en {len(Fechas)} días"
         else:
-            Mensaje = "Listo. Guardé tu plan en tu Calendario."
+            Destino = ""
+        if Reemplazar:
+            Mensaje = f"Listo. Reemplacé tu rutina y creé {Cantidad}{Destino}:"
+        else:
+            Mensaje = f"Listo. Creé {Cantidad}{Destino}:"
         self._AgregarMensajeIA(Mensaje)
-        if Alarmas:
-            Tarjeta = self._TarjetaAlarmas(Alarmas)
+        if Creados:
+            Tarjeta = self._TarjetaAlarmas(Creados)
             Tarjeta.pack(padx=(64, 28), pady=(0, 12), anchor="w")
             self._VincularRueda(Tarjeta)
         self._ActivarEntrada(True)
@@ -1121,12 +1160,12 @@ class VentanaPlanifica:
         rect_redondeado(C, 1, 1, Ancho - 1, Alto - 1, 14,
                         Pal["superficie"], Pal["borde"], 1)
         self._DibujarCheck(C, 30, 29, Pal)
-        C.create_text(52, 15, text="Alarmas creadas", anchor="nw",
+        C.create_text(52, 15, text="Bloques creados", anchor="nw",
                       fill=Pal["texto"], font=self._FuenteTitulo)
         if VariosDias:
-            Subtitulo = (f"1 alarma en {len(Fechas)} días"
+            Subtitulo = (f"1 bloque en {len(Fechas)} días"
                          if Total == 1
-                         else f"{Total} alarmas en {len(Fechas)} días")
+                         else f"{Total} bloques en {len(Fechas)} días")
         else:
             if Fechas:
                 try:
@@ -1137,7 +1176,7 @@ class VentanaPlanifica:
                     NombreDia = "hoy"
             else:
                 NombreDia = "hoy"
-            Subtitulo = (("1 alarma" if Total == 1 else f"{Total} alarmas")
+            Subtitulo = (("1 bloque" if Total == 1 else f"{Total} bloques")
                          + " para " + NombreDia)
         C.create_text(52, 38, text=Subtitulo, anchor="nw",
                       fill=Pal["bajo"], font=self._FuentePequena)
@@ -1145,7 +1184,7 @@ class VentanaPlanifica:
         for Indice, Evento in enumerate(Mostradas):
             FilaY = 62 + Indice * 40
             Centro = FilaY + 20
-            self._DibujarCampana(C, 19, Centro - 8, Pal)
+            self._DibujarCheck(C, 20, Centro, Pal)
             Hora = str(Evento.get("hora", "") or "")
             try:
                 HoraTexto = FormatearHora(Hora)
@@ -1166,7 +1205,7 @@ class VentanaPlanifica:
         Pie = 62 + len(Mostradas) * 40
         if Restantes:
             C.create_text(46, Pie + 10, anchor="w",
-                          text=f"… y {Restantes} alarmas más",
+                          text=f"… y {Restantes} bloques más",
                           fill=Pal["bajo"], font=self._FuentePequena)
             Pie += 20
         linea(C, 18, Pie, Ancho - 18, Pie, Pal["borde"])

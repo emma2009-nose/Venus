@@ -258,3 +258,16 @@ def test_el_bloque_sobrevive_al_limpiador_de_respuestas():
     assert Error == ""
     assert Acciones == [{"accion": "borrar", "id": "e1"}]
     assert Visible == "Voy a prepararlo."
+
+
+def test_editar_horario_reinicia_ambos_avisos():
+    Evento = _Evento()
+    Evento.update({"avisado_inicio": True, "avisado_fin": True})
+    Resultado = C.PrepararAcciones([
+        {"accion": "editar", "id": "e1",
+         "cambios": {"inicio": "10:00", "fin": "11:00"}},
+    ], [Evento])
+    Nuevo = Resultado["eventos"][0]
+    assert Nuevo["avisado_inicio"] is False
+    assert Nuevo["avisado_fin"] is False
+    assert Nuevo["avisado"] is False

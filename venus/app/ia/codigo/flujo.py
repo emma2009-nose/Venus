@@ -96,7 +96,8 @@ class Orquestador:
                  AlFragmento=None, Instrucciones=None, Sesion=None,
                  Instantaneo=False, Terminal=False, Autorizacion=True,
                  Internet=True, Control=False, Acceso="escritura",
-                 CompartirCuadernos=False, Adjuntos=None):
+                 CompartirCuadernos=False, Adjuntos=None,
+                 ReglasSistema=None):
         if Modo == "ingles":
             Modo = "profesor"
             Ingles = True
@@ -131,6 +132,7 @@ class Orquestador:
         self.AlProgreso = AlProgreso
         self.AlFragmento = AlFragmento
         self.Instrucciones = (Instrucciones or "").strip()
+        self.ReglasSistema = (ReglasSistema or "").strip()
         self._Nodos = None
         self._Niveles = {}
         self.Cambios = []
@@ -588,6 +590,8 @@ class Orquestador:
                      "\"texto\":\"...\"}. Venus adjuntará una captura y "
                      "continuará. Si no la necesitas, responde normal o con "
                      "\"foto\": false.").strip()
+        if self.ReglasSistema and Rol == "P":
+            Texto = ((Texto or "") + "\n\n" + self.ReglasSistema).strip()
         return Texto or None
 
     @staticmethod
@@ -668,7 +672,7 @@ class Orquestador:
         return "\n\n".join(T for T in Textos if T.strip())
 
     def _MensajeWeb(self, Rol):
-        return "\n\n".join([
+        Partes = [
             "[CONTEXTO — QUIÉN ERES Y MODO VENUS]",
             f"Eres Venus (rol {Rol}), el asistente del usuario dentro de "
             f"Venus, un harness educativo de escritorio.\n"
@@ -677,9 +681,12 @@ class Orquestador:
             self._HabilidadesWeb(Rol),
             "[PROMPTS ACTIVOS]",
             self._PromptsActivosWeb(Rol),
-            "[PREGUNTA]",
-            (self.TextoActual or "").strip(),
-        ])
+        ]
+        if self.ReglasSistema and Rol == "P":
+            Partes.extend(["[REGLAS DEL SISTEMA — CALENDARIO]",
+                           self.ReglasSistema])
+        Partes.extend(["[PREGUNTA]", (self.TextoActual or "").strip()])
+        return "\n\n".join(Partes)
 
     @staticmethod
     def _JsonWeb(Texto):

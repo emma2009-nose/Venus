@@ -31,6 +31,11 @@ def CombinarEvento(Original, Fecha, Titulo, Hora, Nota):
         "nota": Nota,
         # Al editar, no se vuelve a avisar salvo que cambie la hora.
         "avisado": bool(Antes.get("avisado", False)) and not CambioDeHora,
+        "avisado_inicio": (
+            bool(Antes.get("avisado_inicio", Antes.get("avisado", False)))
+            and not CambioDeHora),
+        "avisado_fin": (
+            bool(Antes.get("avisado_fin", False)) and not CambioDeHora),
     })
     return Datos
 
@@ -100,6 +105,44 @@ class VentanaCalendario:
                 Ids.add(str(Id))
             self.Eventos.append(Evento)
         if not self._GuardarEventos():
+            return False
+        if Fecha is not None:
+            self.Seleccion = Fecha
+            self.Anio, self.Mes = Fecha.year, Fecha.month
+        self.Dibujar()
+        self._RefrescarNotas()
+        return True
+
+    def ReemplazarEventosPlan(self, Nuevos, Desde, Hasta, Fecha=None):
+        """Quita los bloques de Planifica del rango y agrega los nuevos.
+
+        Conserva los eventos manuales y los del chat. Si falla el guardado,
+        restaura la lista anterior para no dejar el calendario a medias.
+        """
+        Nuevos = [E for E in (Nuevos or []) if isinstance(E, dict)]
+        self.Eventos = self._CargarEventos()
+        Anteriores = list(self.Eventos)
+        DesdeTexto = (Desde.isoformat() if hasattr(Desde, "isoformat")
+                      else str(Desde or ""))
+        HastaTexto = (Hasta.isoformat() if hasattr(Hasta, "isoformat")
+                      else str(Hasta or ""))
+        self.Eventos = [
+            E for E in self.Eventos
+            if not (
+                E.get("origen") == "planifica"
+                and DesdeTexto <= str(E.get("fecha", "") or "") <= HastaTexto)
+        ]
+        Ids = {str(E.get("id")) for E in self.Eventos
+               if E.get("id") is not None}
+        for Evento in Nuevos:
+            Id = Evento.get("id")
+            if Id is not None:
+                if str(Id) in Ids:
+                    continue
+                Ids.add(str(Id))
+            self.Eventos.append(Evento)
+        if not self._GuardarEventos():
+            self.Eventos = Anteriores
             return False
         if Fecha is not None:
             self.Seleccion = Fecha

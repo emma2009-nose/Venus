@@ -21,7 +21,8 @@ from ia.codigo.clasificador import EsTecnico
 from .. import instrucciones
 from ..calendario_acciones import (AplicarAcciones, ErrorCalendario,
                                    PrevisualizarAcciones, SepararAcciones)
-from ..calendario_contexto import ContextoCalendario as ConstruirContextoCalendario
+from ..calendario_contexto import (ContextoCalendario as ConstruirContextoCalendario,
+                                    ReglasCalendario as ConstruirReglasCalendario)
 from ..config import (
     Apagado, BurbujaSistemaFondo, BurbujaUsuarioFondo, BurbujaVenusFondo,
     ColorTexto, ColorUsuario, ColorVenus,
@@ -2772,6 +2773,16 @@ class VentanaMemoriza:
             return PreguntaIA
         return PreguntaIA.rstrip() + "\n\n" + Contexto
 
+    def _ReglasCalendario(self, Modo, Especial, UsarTerminal):
+        """Reglas confiables de calendario; solo en los modos que lo reciben."""
+        if (Especial or UsarTerminal or Modo not in ("normal", "profesor")):
+            return ""
+        try:
+            return ConstruirReglasCalendario()
+        except Exception:
+            logging.exception("No se pudieron preparar las reglas del calendario")
+            return ""
+
     def Enviar(self, Texto=None, TextoIA=None, Visible=None, SoloP=False,
                Adjuntos=None):
         EsBoton = Texto is not None
@@ -2876,6 +2887,9 @@ class VentanaMemoriza:
         PreguntaConCalendario = self._PreguntaConCalendario(
             PreguntaIA, Modo, Especial, UsarTerminal)
         ConCalendario = PreguntaConCalendario != PreguntaIA
+        ReglasCalendario = (
+            self._ReglasCalendario(Modo, Especial, UsarTerminal)
+            if ConCalendario else "")
         GenerarProf = (Modo == "profesor" and self.GenerarProfesor)
         CapturasIniciales = self._CapturasIniciales
         self._CapturasIniciales = 0
@@ -2975,7 +2989,8 @@ class VentanaMemoriza:
                             Control=self.ControlEquipo,
                             Acceso=self.PermisoTerminal,
                             CompartirCuadernos=self.CompartirMemoria,
-                            Adjuntos=list(AdjuntosEnvio))
+                            Adjuntos=list(AdjuntosEnvio),
+                            ReglasSistema=ReglasCalendario)
                         Respuesta = OrquestadorObj.Preguntar(
                             PreguntaConCalendario)
                         if Cancelar.is_set() or Solicitud != self._Solicitud:

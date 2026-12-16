@@ -342,6 +342,8 @@ def _Crear(Datos, Eventos):
         "hora_fin": Fin,
         "nota": Nota,
         "avisado": False,
+        "avisado_inicio": False,
+        "avisado_fin": False,
         "alarma": Alarma,
         "origen": "chat",
     }
@@ -417,6 +419,8 @@ def _Editar(Datos, Eventos):
         or str(Nuevo.get("hora_fin", "") or "") != FinAntes)
     if CambioHorario:
         Nuevo["avisado"] = False
+        Nuevo["avisado_inicio"] = False
+        Nuevo["avisado_fin"] = False
     if not Partes:
         raise ErrorCalendario("La edición no cambia ningún dato del evento.")
 

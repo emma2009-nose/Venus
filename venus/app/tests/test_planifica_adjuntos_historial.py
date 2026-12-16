@@ -238,3 +238,76 @@ def test_planifica_sigue_editable_despues_de_guardar():
             Plan.Cerrar()
         finally:
             Raiz.destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"),
+                    reason="necesita un servidor gráfico")
+def test_planifica_pide_confirmacion_al_reemplazar(monkeypatch):
+    import tkinter as tk
+    import venus.ui.planifica as Modulo
+    from venus.ui.planifica import VentanaPlanifica
+
+    try:
+        Raiz = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no se pudo abrir Tk")
+    Raiz.withdraw()
+    FechaPlan = datetime.date.today() + datetime.timedelta(days=1)
+    FechaISO = FechaPlan.isoformat()
+
+    class CalendarioFalso:
+        def __init__(self):
+            self.Ventana = Raiz
+            self.BaseDatos = None
+            self.Eventos = [
+                {"id": "viejo", "fecha": FechaISO, "titulo": "Viejo",
+                 "hora": "09:00", "hora_fin": "10:00",
+                 "origen": "planifica"},
+                {"id": "manual", "fecha": FechaISO, "titulo": "Manual",
+                 "hora": "11:00", "hora_fin": "12:00", "origen": "manual"},
+            ]
+            self.Reemplazos = 0
+
+        def AgregarEventos(self, Eventos, _Fecha):
+            self.Eventos.extend(Eventos)
+            return True
+
+        def ReemplazarEventosPlan(self, Eventos, Desde, Hasta, Fecha=None):
+            self.Reemplazos += 1
+            self.Eventos = [
+                E for E in self.Eventos if not (
+                    E.get("origen") == "planifica"
+                    and Desde.isoformat() <= str(E.get("fecha") or "")
+                    <= Hasta.isoformat())
+            ] + list(Eventos)
+            return True
+
+    Calendario = CalendarioFalso()
+    Plan = VentanaPlanifica(Calendario)
+    Plan.Ventana.withdraw()
+    Preguntas = []
+    monkeypatch.setattr(
+        Modulo.messagebox, "askyesno",
+        lambda *A, **K: Preguntas.append(A[1]) or True)
+    try:
+        Datos = P.ValidarPlan([
+            {"fecha": FechaISO, "inicio": "09:00",
+             "fin": "10:00", "actividad": "Nuevo", "alarma": False},
+        ], [], Plan.Fecha, Plan.FechaMax, Plan.Reloj(),
+            list(Calendario.Eventos), Reemplazar=True)
+        Datos["reemplazar"] = True
+        Plan._Propuesta = Datos
+        Plan._MeGusta()
+        Raiz.update_idletasks()
+        assert Preguntas and "reemplazarán 1 bloque" in Preguntas[0]
+        assert Calendario.Reemplazos == 1
+        Ids = [E["id"] for E in Calendario.Eventos]
+        assert "manual" in Ids
+        assert "viejo" not in Ids
+        assert any(E.get("titulo") == "Nuevo" for E in Calendario.Eventos)
+        assert Plan._Aprobado is False
+    finally:
+        try:
+            Plan.Cerrar()
+        finally:
+            Raiz.destroy()

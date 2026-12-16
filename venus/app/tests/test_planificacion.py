@@ -190,8 +190,12 @@ def test_alarma_ausente_sigue_avisando():
     assert reminders.TieneAlarma({"alarma": "no"}) is False
 
 
-def test_revisar_eventos_respeta_alarma_y_no_repite(tmp_path, monkeypatch):
+def test_revisar_eventos_avisa_aunque_alarma_este_desactivada_y_no_repite(
+        tmp_path, monkeypatch):
     Ruta = tmp_path / "calendario.json"
+    Inicio = tmp_path / "avisos.json"
+    Inicio.write_text(
+        json.dumps({"inicio": "2026-12-15T09:00:00"}), encoding="utf-8")
     Eventos = [
         {"id": "viejo", "fecha": "2026-12-15", "titulo": "Viejo",
          "hora": "09:00", "avisado": False},
@@ -200,6 +204,7 @@ def test_revisar_eventos_respeta_alarma_y_no_repite(tmp_path, monkeypatch):
     ]
     Ruta.write_text(json.dumps(Eventos), encoding="utf-8")
     monkeypatch.setattr(reminders, "RutaEventosCalendario", Ruta)
+    monkeypatch.setattr(reminders, "RutaInicioAvisosCalendario", Inicio)
     monkeypatch.setattr(reminders.threading, "Thread", HiloInmediato)
     Avisos = []
     monkeypatch.setattr(reminders, "EnviarNotificacion",
@@ -207,11 +212,13 @@ def test_revisar_eventos_respeta_alarma_y_no_repite(tmp_path, monkeypatch):
     Ahora = datetime.datetime(2026, 12, 15, 9, 1)
     assert reminders.RevisarEventosCalendario(Ahora) is True
     assert len(Avisos) == 1
-    assert "Viejo" in Avisos[0][1]
+    assert Avisos[0][1] == "Inicio de Viejo y Sin alarma"
     assert reminders.RevisarEventosCalendario(Ahora) is False
     Datos = json.loads(Ruta.read_text(encoding="utf-8"))
     assert Datos[0]["avisado"] is True
-    assert Datos[1]["avisado"] is False
+    assert Datos[0]["avisado_inicio"] is True
+    assert Datos[1]["avisado"] is True
+    assert Datos[1]["avisado_inicio"] is True
 
 
 def test_validar_plan_multi_dia_ordena_y_calcula_rango():
@@ -352,11 +359,15 @@ def test_sesion_mes_con_repeticion():
 
 def test_revisar_evento_planifica_titulo_con_am_pm(tmp_path, monkeypatch):
     Ruta = tmp_path / "calendario.json"
+    Inicio = tmp_path / "avisos.json"
+    Inicio.write_text(
+        json.dumps({"inicio": "2026-12-15T18:30:00"}), encoding="utf-8")
     Eventos = [{"id": "p", "fecha": "2026-12-15", "titulo": "Cena",
                 "hora": "18:30", "avisado": False, "alarma": True,
                 "origen": "planifica"}]
     Ruta.write_text(json.dumps(Eventos), encoding="utf-8")
     monkeypatch.setattr(reminders, "RutaEventosCalendario", Ruta)
+    monkeypatch.setattr(reminders, "RutaInicioAvisosCalendario", Inicio)
     monkeypatch.setattr(reminders.threading, "Thread", HiloInmediato)
     Avisos = []
     monkeypatch.setattr(reminders, "EnviarNotificacion",
@@ -409,3 +420,96 @@ def test_sesion_infiere_ambito_cuando_la_ia_no_lo_indica():
     })])
     Datos = S.Responder("Planifica dos días")
     assert Datos["ambito"] == "semana"
+
+
+def test_interpretar_respuesta_lee_reemplazar():
+    Datos = P.InterpretarRespuesta(json.dumps({
+        "mensaje": "Listo",
+        "reemplazar": True,
+        "bloques": [],
+    }))
+    assert Datos["reemplazar"] is True
+
+
+def test_validar_plan_con_reemplazo_ignora_planifica_pero_no_manuales():
+    Fecha = datetime.date(2026, 12, 16)
+    PlanEvento = {"fecha": "2026-12-16", "titulo": "Viejo",
+                  "hora": "09:00", "hora_fin": "10:00",
+                  "origen": "planifica"}
+    Manual = {"fecha": "2026-12-16", "titulo": "Manual",
+              "hora": "09:00", "hora_fin": "10:00", "origen": "manual"}
+    Nuevo = [{"fecha": "2026-12-16", "inicio": "09:00", "fin": "10:00",
+              "actividad": "Nuevo", "alarma": False}]
+    with pytest.raises(P.ErrorPlanificacion):
+        P.ValidarPlan(Nuevo, [], Fecha, Fecha, Ahora=datetime.datetime(2026, 12, 15, 8),
+                      Eventos=[PlanEvento], Reemplazar=False)
+    assert P.ValidarPlan(Nuevo, [], Fecha, Fecha,
+                         Ahora=datetime.datetime(2026, 12, 15, 8),
+                         Eventos=[PlanEvento], Reemplazar=True)["rango"] == {
+        "desde": "2026-12-16", "hasta": "2026-12-16"}
+    with pytest.raises(P.ErrorPlanificacion):
+        P.ValidarPlan(Nuevo, [], Fecha, Fecha,
+                      Ahora=datetime.datetime(2026, 12, 15, 8),
+                      Eventos=[Manual], Reemplazar=True)
+
+
+def test_planifica_prompt_pide_rutina_completa_al_reemplazar():
+    S = P.SesionPlanificacion("Emma", Fecha=datetime.date(2026, 12, 16),
+                              Eventos=[], Reloj=lambda: datetime.datetime(2026, 12, 16, 8, 0))
+    Texto = S._Instruccion()
+    assert '"reemplazar": false' in Texto
+    assert 'marca "reemplazar": true' in Texto
+    assert "COMPLETO" in Texto
+    assert "No le pidas al usuario que borre" in Texto
+
+
+def test_sesion_acepta_plan_de_reemplazo():
+    Evento = {"fecha": "2026-12-16", "titulo": "Viejo",
+              "hora": "09:00", "hora_fin": "10:00",
+              "origen": "planifica", "alarma": False}
+    S = _Sesion([json.dumps({
+        "mensaje": "Rutina nueva",
+        "reemplazar": True,
+        "bloques": [{"fecha": "2026-12-16", "inicio": "09:00",
+                     "fin": "10:00", "actividad": "Nuevo", "alarma": False}],
+    })], eventos=[Evento])
+    Datos = S.Responder("Revisa lo que tengo y adáptalo")
+    assert Datos["reemplazar"] is True
+    assert Datos["bloques"][0]["actividad"] == "Nuevo"
+    assert S.Historial[-1]["role"] == "assistant"
+    assert json.loads(S.Historial[-1]["content"])["reemplazar"] is True
+
+
+def test_eventos_para_prompt_marca_origen_planifica_y_usuario():
+    Eventos = [
+        {"fecha": "2026-12-16", "titulo": "Plan", "hora": "09:00",
+         "hora_fin": "10:00", "origen": "planifica"},
+        {"fecha": "2026-12-16", "titulo": "Mío", "hora": "11:00",
+         "hora_fin": "12:00", "origen": "manual"},
+    ]
+    Texto = P.EventosParaPrompt(
+        Eventos, datetime.date(2026, 12, 16),
+        datetime.date(2026, 12, 16), ConOrigen=True)
+    assert "Plan [planifica]" in Texto
+    assert "Mío [usuario]" in Texto
+
+
+def test_interpretar_respuesta_acepta_plan_sin_mensaje():
+    Datos = P.InterpretarRespuesta(json.dumps({
+        "reemplazar": True,
+        "bloques": [{"fecha": "2026-12-17", "inicio": "09:00",
+                     "fin": "10:00", "actividad": "Nuevo",
+                     "alarma": False}],
+    }))
+    assert Datos["mensaje"]
+    assert Datos["reemplazar"] is True
+    assert len(Datos["bloques"]) == 1
+
+
+def test_interpretar_respuesta_sin_mensaje_ni_plan_sigue_fallando():
+    with pytest.raises(P.ErrorPlanificacion):
+        P.InterpretarRespuesta(json.dumps({"mensaje": "", "bloques": []}))
+
+
+def test_planifica_tiene_limite_de_salida_9000():
+    assert P.MaxTokensPlanifica == 9000

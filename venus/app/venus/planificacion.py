@@ -25,6 +25,7 @@ MaxOcurrencias = 2000
 MaxPorDia = 32
 MaxRepeticiones = 40
 DuracionEventoSinFin = 60
+MaxTokensPlanifica = 9000
 MaxHistorial = 20
 Ambitos = ("dia", "semana", "mes")
 
@@ -152,7 +153,15 @@ def InterpretarRespuesta(Texto):
     Datos = ExtraerJson(Texto)
     Mensaje = Datos.get("mensaje")
     if not isinstance(Mensaje, str) or not Mensaje.strip():
-        raise ErrorPlanificacion("La IA no escribió un mensaje para ti.")
+        if Datos.get("bloques") or Datos.get("repeticiones"):
+            logging.warning("Planifica recibió un plan sin mensaje")
+            if _LeerBooleano(Datos.get("reemplazar")):
+                Mensaje = ("Listo. Revisé tu rutina y preparé la versión "
+                           "completa para reemplazarla.")
+            else:
+                Mensaje = "Listo. Preparé esta propuesta para tu calendario."
+        else:
+            raise ErrorPlanificacion("La IA no escribió un mensaje para ti.")
     Bloques = Datos.get("bloques", [])
     if Bloques is None:
         Bloques = []
@@ -170,6 +179,7 @@ def InterpretarRespuesta(Texto):
         "bloques": Bloques,
         "repeticiones": Repeticiones,
         "ambito": _LeerAmbito(Datos.get("ambito")),
+        "reemplazar": _LeerBooleano(Datos.get("reemplazar")),
     }
 
 
@@ -184,6 +194,16 @@ def _LeerHora(Valor, Campo):
             "6:30 pm o 18:30.")
 
 
+
+
+def _LeerBooleano(Valor):
+    if isinstance(Valor, bool):
+        return Valor
+    if isinstance(Valor, (int, float)):
+        return bool(Valor)
+    if isinstance(Valor, str):
+        return Valor.strip().lower() in ("true", "1", "sí", "si", "yes")
+    return False
 
 
 def _LeerAlarma(Valor, Actividad):
@@ -438,7 +458,7 @@ def ValidarBloques(Bloques, Fecha, Ahora=None, Eventos=None):
 
 
 def ValidarPlan(Bloques, Repeticiones, FechaBase, FechaMax, Ahora=None,
-                Eventos=None):
+                Eventos=None, Reemplazar=False):
     """Valida un plan de varios días y expande sus repeticiones."""
     if not isinstance(Bloques, list):
         raise ErrorPlanificacion("La lista de bloques no tiene el formato pedido.")
@@ -529,6 +549,11 @@ def ValidarPlan(Bloques, Repeticiones, FechaBase, FechaMax, Ahora=None,
     for Evento in Eventos or []:
         if not isinstance(Evento, dict):
             continue
+        # En un reemplazo se eliminarán los bloques de Planifica del rango;
+        # por eso no deben bloquear la validación de la rutina nueva. Los
+        # eventos manuales y los del chat se conservan y sí se comprueban.
+        if Reemplazar and Evento.get("origen") == "planifica":
+            continue
         FechaTexto = str(Evento.get("fecha", "") or "")
         if FechaTexto not in PorFecha:
             continue
@@ -582,6 +607,8 @@ def CrearEventosPlan(Bloques, Fecha=None, PlanId=None):
             "hora_fin": Bloque["fin"],
             "nota": "",
             "avisado": False,
+            "avisado_inicio": False,
+            "avisado_fin": False,
             "alarma": bool(Bloque["alarma"]),
             "origen": "planifica",
             "plan_id": PlanId,
@@ -590,14 +617,15 @@ def CrearEventosPlan(Bloques, Fecha=None, PlanId=None):
 
 
 def EventosParaPrompt(Eventos, FechaBase, FechaMax, MaxLineas=120,
-                      ConId=False):
+                      ConId=False, ConOrigen=False):
     """Resumen legible de eventos para un prompt (lo usan Planifica y el chat)."""
     return _EventosParaPrompt(
-        Eventos, FechaBase, FechaMax, MaxLineas, ConId=ConId)
+        Eventos, FechaBase, FechaMax, MaxLineas, ConId=ConId,
+        ConOrigen=ConOrigen)
 
 
 def _EventosParaPrompt(Eventos, FechaBase, FechaMax, MaxLineas=120,
-                       ConId=False):
+                       ConId=False, ConOrigen=False):
     Validados = []
     for Evento in Eventos or []:
         if not isinstance(Evento, dict):
@@ -630,6 +658,10 @@ def _EventosParaPrompt(Eventos, FechaBase, FechaMax, MaxLineas=120,
             Id = str(Evento.get("id") or "").strip()
             if Id:
                 Linea += f" [id: {Id}]"
+        if ConOrigen:
+            Origen = str(Evento.get("origen", "") or "")
+            Linea += (" [planifica]" if Origen == "planifica"
+                      else " [usuario]")
         Lineas.append(Linea)
     Restantes = max(0, len(Validados) - MaxLineas)
     if Restantes:
@@ -726,6 +758,10 @@ class MotorIA:
                 "Cambia a una IA con visión o adjunta solo documentos.")
         try:
             from ia.codigo.ai import ErrorIAConfiguracion
+            MaximoSalida = max(
+                MaxTokensPlanifica,
+                int(getattr(self._Nodo, "MaxTokens", MaxTokensPlanifica)
+                    or MaxTokensPlanifica))
             if EsWeb:
                 try:
                     self._Nodo.Motor.Directo = True
@@ -734,12 +770,13 @@ class MotorIA:
                 MensajesNodo = [self._MensajeWeb(M) for M in Mensajes]
                 Rutas = [A.get("r") for A in Adjuntos if A.get("r")]
                 return self._Nodo.Completar(
-                    MensajesNodo, MaxTokens=4000, SistemaExtra=Instruccion,
+                    MensajesNodo, MaxTokens=MaximoSalida,
+                    SistemaExtra=Instruccion,
                     IgnorarPrompts=True,
                     Adjuntos=(Rutas if (Rutas and AdmiteImagenes) else None))
             return self._Nodo.Completar(
                 self._MensajesConImagenes(Mensajes),
-                MaxTokens=4000, SistemaExtra=Instruccion,
+                MaxTokens=MaximoSalida, SistemaExtra=Instruccion,
                 IgnorarPrompts=True)
         except ErrorPlanificacion:
             raise
@@ -812,7 +849,7 @@ class SesionPlanificacion:
         MesSiguiente = (self.Fecha.replace(day=1)
                         + datetime.timedelta(days=32)).replace(day=1)
         Ocupados = _EventosParaPrompt(
-            self._Eventos(), self.Fecha, self.FechaMax)
+            self._Eventos(), self.Fecha, self.FechaMax, ConOrigen=True)
         return f"""Eres el planificador personal de Venus. Ayudas al usuario a
 organizar su día, su semana o su mes conversando en español, con calma y sin
 rodeos.
@@ -833,6 +870,8 @@ REGLAS
   semana o este mes.
 - "Hoy" significa {FechaCorta(self.Fecha)}. "Esta semana" significa de hoy
   al domingo. "Este mes" significa de hoy al último día del mes actual.
+- "Entre semana" significa de lunes a viernes; no es lo mismo que elegir el
+  ámbito "semana".
 - Para una semana, entrega juntos los bloques de todos los días: no preguntes
   día por día ni pidas que se planifique de a poco.
 - Para un mes, propone una rutina semanal con "repeticiones" y usa "bloques"
@@ -864,6 +903,7 @@ alrededor. El objeto tiene esta forma:
 {{"mensaje": "texto corto para el usuario",
   "opciones": ["respuesta rápida opcional", "..."],
   "ambito": "dia",
+  "reemplazar": false,
   "bloques": [
     {{"fecha": "YYYY-MM-DD", "inicio": "6:30 pm", "fin": "7:10 pm",
       "actividad": "texto", "alarma": true}}
@@ -883,7 +923,19 @@ Si ya tienes suficiente información, devuelve el plan completo, ordenado y
 con "opciones": [].
 Los bloques deben ser realistas, sin solapes y dentro de la ventana indicada.
 No dupliques actividades que ya estén en su calendario. Usa el formato de 12
-horas con am/pm en todo lo que ve el usuario."""
+horas con am/pm en todo lo que ve el usuario.
+- Si el usuario pide revisar, adaptar, actualizar o reemplazar su rutina
+  existente, devuelve el plan COMPLETO del ámbito y marca "reemplazar": true.
+  Incluye todos los bloques que deben quedar, tanto los que conservas como los
+  nuevos. La app reemplazará solo los bloques de Planifica de ese rango y
+  conservará los eventos manuales y del chat. No le pidas al usuario que borre
+  bloques a mano.
+- Si el usuario solo pide agregar bloques nuevos sin reemplazar su rutina,
+  deja "reemplazar": false y devuelve solo los bloques nuevos.
+- Con "reemplazar": true no omitas bloques que no cambian: si no aparecen en el
+  plan, la app los quitaría. Los eventos marcados [planifica] son los que se
+  reemplazan; los marcados [usuario] se conservan y no debes incluirlos en el
+  plan."""
 
     def _MensajesBase(self):
         return [dict(Mensaje) for Mensaje in self.Historial[-MaxHistorial:]]
@@ -907,7 +959,8 @@ horas con am/pm en todo lo que ve el usuario."""
                 if Datos["bloques"] or Datos["repeticiones"]:
                     Plan = ValidarPlan(
                         Datos["bloques"], Datos["repeticiones"], self.Fecha,
-                        self.FechaMax, self.Reloj(), self._Eventos())
+                        self.FechaMax, self.Reloj(), self._Eventos(),
+                        Reemplazar=Datos.get("reemplazar", False))
                     Datos.update(Plan)
                     Datos["ambito"] = self._Ambito(Datos, Plan)
                 else:
@@ -922,8 +975,9 @@ horas con am/pm en todo lo que ve el usuario."""
                 if Intento == 0:
                     Correccion = (
                         Bruto if isinstance(Bruto, str) else "",
-                        f"Tu respuesta anterior no sirvió: {E} Corrígela y "
-                        "responde otra vez SOLO con el JSON pedido.",
+                        f"Tu respuesta anterior no sirvió: {E} Corrígela, "
+                        "incluye siempre el campo 'mensaje' y responde otra "
+                        "vez SOLO con el JSON pedido.",
                     )
                     continue
                 raise
@@ -947,7 +1001,7 @@ horas con am/pm en todo lo que ve el usuario."""
         ParaHistorial = {
             Clave: Datos.get(Clave)
             for Clave in ("mensaje", "opciones", "ambito", "bloques",
-                          "repeticiones")
+                          "repeticiones", "reemplazar")
         }
         self.Historial.append({
             "role": "assistant",

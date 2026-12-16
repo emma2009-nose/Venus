@@ -267,3 +267,11 @@ def test_negritas_de_ingles_sobreviven_al_texto_plano():
         assert "prompt de inglés activo" in Texto or "negrita" in Texto
     O = F.Orquestador("normal", Ingles=True, PromptIngles=True, NivelIngles=2)
     assert "si el usuario pide texto plano" in O._SufijoIdioma().lower()
+
+
+def test_reglas_sistema_van_en_el_sistema_solo_para_p(monkeypatch):
+    O = F.Orquestador("normal", ReglasSistema="REGLA-CALENDARIO")
+    monkeypatch.setattr(F.compositor, "Sistema", lambda *A, **K: "BASE")
+    Sistema = O._SistemaExtra("P", Nivel="apiGratis")
+    assert "REGLA-CALENDARIO" in Sistema
+    assert "REGLA-CALENDARIO" not in O._SistemaExtra("C", Nivel="apiGratis")

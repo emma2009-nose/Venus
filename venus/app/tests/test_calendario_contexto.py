@@ -5,7 +5,7 @@ import json
 import pytest
 
 from venus import reminders
-from venus.calendario_contexto import ContextoCalendario
+from venus.calendario_contexto import ContextoCalendario, ReglasCalendario
 from venus.ui.chat import VentanaMemoriza
 
 
@@ -33,10 +33,9 @@ def test_contexto_incluye_hoy_y_siete_dias(tmp_path, monkeypatch):
     assert "6:00–7:00 pm · Dentista" in Texto
     assert "Fuera" not in Texto
     assert "Trabajo" in Texto.split("[/CALENDARIO]")[0]
-    assert "no debes responder que no tienes acceso" in Texto
     assert "[id: evt-1]" in Texto
-    assert "ACCIONES DE CALENDARIO" in Texto
-    assert "[ACCIONES_CALENDARIO]" in Texto
+    assert "ACCIONES DE CALENDARIO" not in Texto
+    assert "[ACCIONES_CALENDARIO]" not in Texto
 
 
 def test_contexto_sin_eventos(tmp_path, monkeypatch):
@@ -97,17 +96,25 @@ def test_solo_normal_y_profesor_reciben_calendario(monkeypatch):
         "abre la terminal", "normal", False, True)
     assert "[CALENDARIO]" not in Inst._PreguntaConCalendario(
         "resumen especial", "normal", True, False)
+    assert "REGLAS DEL CALENDARIO" in Inst._ReglasCalendario(
+        "normal", False, False)
+    assert "REGLAS DEL CALENDARIO" in Inst._ReglasCalendario(
+        "profesor", False, False)
+    assert Inst._ReglasCalendario("venus", False, False) == ""
+    assert Inst._ReglasCalendario("normal", True, False) == ""
+    assert Inst._ReglasCalendario("normal", False, True) == ""
 
 
-def test_contexto_incluye_el_protocolo_de_acciones():
-    Texto = ContextoCalendario(
-        Eventos=[], Ahora=datetime.datetime(2026, 12, 16, 9, 58))
+def test_reglas_de_calendario_van_aparte_de_los_datos():
+    Texto = ReglasCalendario()
     assert "ACCIONES DE CALENDARIO" in Texto
     assert '"accion":"crear"' in Texto
     assert '"accion":"editar"' in Texto
     assert '"accion":"borrar"' in Texto
     assert "No afirmes que ya lo hiciste" in Texto
     assert "No uses recurrencias" in Texto
+    assert "No digas que no tienes acceso" in Texto
+    assert "versiones antiguas de Venus" in Texto
 
 
 def _RespuestaConAccion():

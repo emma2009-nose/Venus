@@ -102,3 +102,58 @@ def test_recargar_relee_y_redibuja():
     W.Recargar()
     assert W.Eventos == [{"id": "nuevo", "titulo": "Chat"}]
     assert Llamadas == ["dibujar", "notas"]
+
+
+def test_editar_conserva_avisos_y_cambiar_hora_los_reinicia():
+    Original = _Evento()
+    Original.update({"avisado_inicio": True, "avisado_fin": True})
+    Conservado = CombinarEvento(
+        Original, datetime.date(2026, 12, 15), "Estudiar más",
+        "09:00", "Con más detalle")
+    assert Conservado["avisado_inicio"] is True
+    assert Conservado["avisado_fin"] is True
+    Reiniciado = CombinarEvento(
+        Original, datetime.date(2026, 12, 15), "Estudiar", "10:00", "")
+    assert Reiniciado["avisado_inicio"] is False
+    assert Reiniciado["avisado_fin"] is False
+
+
+def test_reemplazar_eventos_plan_conserva_manual_y_fuera_de_rango():
+    W = VentanaCalendario.__new__(VentanaCalendario)
+    Almacen = [
+        {"id": "manual", "fecha": "2026-12-17", "titulo": "Manual"},
+        {"id": "viejo", "fecha": "2026-12-17", "titulo": "Viejo",
+         "origen": "planifica"},
+        {"id": "fuera", "fecha": "2027-01-02", "titulo": "Fuera",
+         "origen": "planifica"},
+    ]
+    W.Eventos = []
+    W._CargarEventos = lambda: [dict(E) for E in Almacen]
+    def Guardar():
+        Almacen[:] = [dict(E) for E in W.Eventos]
+        return True
+    W._GuardarEventos = Guardar
+    W.Dibujar = lambda: None
+    W._RefrescarNotas = lambda: None
+    Nuevo = {"id": "nuevo", "fecha": "2026-12-17", "titulo": "Nuevo",
+             "origen": "planifica"}
+    assert W.ReemplazarEventosPlan(
+        [Nuevo], datetime.date(2026, 12, 17),
+        datetime.date(2026, 12, 31), datetime.date(2026, 12, 17))
+    assert [E["id"] for E in Almacen] == ["manual", "fuera", "nuevo"]
+
+
+def test_reemplazar_eventos_plan_restaura_si_falla_el_guardado():
+    W = VentanaCalendario.__new__(VentanaCalendario)
+    Almacen = [{"id": "viejo", "fecha": "2026-12-17", "titulo": "Viejo",
+                "origen": "planifica"}]
+    W.Eventos = []
+    W._CargarEventos = lambda: [dict(E) for E in Almacen]
+    W._GuardarEventos = lambda: False
+    W.Dibujar = lambda: None
+    W._RefrescarNotas = lambda: None
+    assert W.ReemplazarEventosPlan(
+        [{"id": "nuevo", "fecha": "2026-12-17", "titulo": "Nuevo"}],
+        datetime.date(2026, 12, 17), datetime.date(2026, 12, 31),
+        datetime.date(2026, 12, 17)) is False
+    assert [E["id"] for E in W.Eventos] == ["viejo"]
