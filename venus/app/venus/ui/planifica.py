@@ -1,18 +1,28 @@
 import datetime
+import json
 import logging
 import sys
 import threading
 import tkinter as tk
 import tkinter.font as tkfont
+from pathlib import Path
+from tkinter import messagebox
 
 from .. import state
+from ..adjuntos_planifica import (CopiarAdjunto, DatosAdjunto,
+                                  EsDocumento, EsImagen,
+                                  ExtensionesCompatibles, ExtensionesDocumento,
+                                  ExtensionesImagen, TextoDocumentos)
 from ..config import NombrePredeterminado
 from ..planificacion import (CrearEventosPlan, ErrorPlanificacion, FechaCorta,
                              FechaEspanol, FechaMaxima, RangoEspanol,
                              SesionPlanificacion, ValidarPlan)
 from ..times import FormatearHora, FormatearRango
+from .barra_adjuntos import BarraAdjuntos
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import _puntos_redondeados, linea, rect_redondeado, texto
+from .selector_archivos import ElegirArchivos
+from .tarjeta_adjunto import TarjetaAdjunto
 
 MaxLineasEntrada = 6
 DiasLargos = ("lunes", "martes", "miércoles", "jueves", "viernes",
@@ -22,14 +32,35 @@ MesesCortos = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago",
                "sep", "oct", "nov", "dic")
 
 
+class _HistorialPlanificacionesBD:
+    """Adaptador para reutilizar VentanaHistorial con planificaciones."""
+
+    def __init__(self, BaseDatos):
+        self.BaseDatos = BaseDatos
+
+    def ListarConversaciones(self):
+        return self.BaseDatos.ListarPlanificaciones()
+
+    def ObtenerConversacion(self, IdConv):
+        return self.BaseDatos.ObtenerPlanificacion(IdConv)
+
+    def RenombrarConversacion(self, IdConv, Titulo):
+        self.BaseDatos.RenombrarPlanificacion(IdConv, Titulo)
+
+    def EliminarConversacion(self, IdConv):
+        self.BaseDatos.EliminarPlanificacion(IdConv)
+
+
 class VentanaPlanifica:
     """Chat pequeño que arma el plan del día, la semana o el mes."""
 
     Ancho = 560
     Alto = 700
 
-    def __init__(self, Calendario):
+    def __init__(self, Calendario, CargarId=None):
         self.Calendario = Calendario
+        self.BaseDatos = getattr(Calendario, "BaseDatos", None)
+        self._CargarId = CargarId
         self.Ventana = tk.Toplevel(Calendario.Ventana)
         self.Ventana.title("Planifica")
         self.Pal = tokens.Paleta()
@@ -48,6 +79,9 @@ class VentanaPlanifica:
         self._Propuesta = None
         self._BarraAcciones = None
         self._FilasOpciones = []
+        self._Mensajes = []
+        self._AdjuntosPendientes = []
+        self._IdConversacion = None
         self._Marcador = True
         self._AutoAbajo = True
         self._AnchoChatActual = self.Ancho - 12
@@ -82,8 +116,11 @@ class VentanaPlanifica:
             Reloj=self.Reloj,
         )
         self._Construir()
-        self._AgregarMensajeIA(self.Sesion.SaludoInicial())
-        self._Opciones(self.Sesion.OpcionesIniciales())
+        if CargarId is not None and self.BaseDatos is not None:
+            self._CargarPlanificacion(CargarId)
+        else:
+            self._AgregarMensajeIA(self.Sesion.SaludoInicial())
+            self._Opciones(self.Sesion.OpcionesIniciales())
         self.Ventana.protocol("WM_DELETE_WINDOW", self.Cerrar)
         self._Centrar()
         self.Ventana.after(120, self._FocoEntrada)
@@ -100,9 +137,16 @@ class VentanaPlanifica:
         texto(C, 29, 59, "Hoy · " + self._FechaCorta, "pequeno",
               Pal["medio"])
         AnchoCerrar = tokens.AnchoTexto(C, "Cerrar", "pequeno")
-        Enlace(C, "Cerrar", self.Ancho - 28 - AnchoCerrar, 30, self.Cerrar,
+        XCerrar = self.Ancho - 28 - AnchoCerrar
+        Enlace(C, "Cerrar", XCerrar, 30, self.Cerrar,
                Rol="pequeno", Color=Pal["medio"], ColorHover=Pal["oro"],
                ColorLinea=Pal["oro"], LineaSiempre=False)
+        if self.BaseDatos is not None:
+            AnchoHistorial = tokens.AnchoTexto(C, "Historial", "pequeno")
+            Enlace(C, "Historial", XCerrar - 18 - AnchoHistorial, 30,
+                   self._AbrirHistorial, Rol="pequeno",
+                   Color=Pal["medio"], ColorHover=Pal["oro"],
+                   ColorLinea=Pal["oro"], LineaSiempre=False)
         linea(C, 28, 94, self.Ancho - 28, 94, Pal["borde"])
 
         self._Pie = tk.Frame(self.Ventana, bg=Pal["fondo"])
@@ -113,6 +157,9 @@ class VentanaPlanifica:
             self._Pie, text="", anchor="w", bg=Pal["fondo"],
             fg=Pal["medio"], font=self._FuentePequena)
         self._Estado.pack(fill="x", padx=(28, 28), pady=(5, 0))
+        self.BarraAdjuntos = BarraAdjuntos(
+            self._Pie, AlQuitar=self._QuitarAdjunto)
+        self.BarraAdjuntos.pack(fill="x", padx=(28, 28))
         self._FilaEntrada = tk.Frame(self._Pie, bg=Pal["fondo"])
         self._FilaEntrada.pack(fill="x", padx=(28, 28), pady=(1, 16))
         self.Entrada = tk.Text(
@@ -128,6 +175,14 @@ class VentanaPlanifica:
             highlightthickness=0, bd=0, cursor="hand2")
         self._BotonEnviar.pack(side="right", padx=(10, 0))
         self._BotonEnviar.bind("<Button-1>", lambda E: self._Enviar())
+        self._BotonAdjuntar = tk.Canvas(
+            self._FilaEntrada, width=36, height=40, bg=Pal["fondo"],
+            highlightthickness=0, bd=0, cursor="hand2")
+        self._BotonAdjuntar.pack(side="right", padx=(6, 0))
+        self._BotonAdjuntar.bind("<Button-1>", lambda E: self._ElegirAdjuntos())
+        self._BotonAdjuntar.bind("<Enter>", self._EntrarAdjuntar)
+        self._BotonAdjuntar.bind("<Leave>", self._SalirAdjuntar)
+        self._PintarAdjuntar(False)
         self.Entrada.bind("<Return>", self._EnviarPorEnter)
         self.Entrada.bind("<Shift-Return>", self._SaltoDeLinea)
         self.Entrada.bind("<KeyPress>", self._AlEscribirEntrada, add="+")
@@ -280,6 +335,107 @@ class VentanaPlanifica:
         elif not self._Ocupado:
             self._PonerMarcador("Escribe tu respuesta…")
 
+    # ------------------------------------------------------------ adjuntos
+    def _PintarAdjuntar(self, Activo=False):
+        C = getattr(self, "_BotonAdjuntar", None)
+        if C is None:
+            return
+        Pal = self.Pal
+        if self._Ocupado or self._Aprobado or self._Guardando:
+            Color = Pal["borde"]
+            Icono = Pal["bajo"]
+        else:
+            Color = Pal["oro"] if Activo else Pal["bordeFuerte"]
+            Icono = Pal["oro"] if Activo else Pal["medio"]
+        try:
+            C.delete("all")
+            C.create_oval(4, 4, 35, 35, fill="", outline=Color, width=1)
+            C.create_line(13, 19.5, 26, 19.5, fill=Icono, width=1.6)
+            C.create_line(19.5, 13, 19.5, 26, fill=Icono, width=1.6)
+        except tk.TclError:
+            pass
+
+    def _EntrarAdjuntar(self, _Evento=None):
+        self._PintarAdjuntar(True)
+
+    def _SalirAdjuntar(self, _Evento=None):
+        self._PintarAdjuntar(False)
+
+    def _ElegirAdjuntos(self):
+        if self._Ocupado or self._Aprobado or self._Guardando:
+            return
+        PatronesDocumento = " ".join(
+            "*" + Sufijo for Sufijo in sorted(ExtensionesDocumento))
+        PatronesImagen = " ".join(
+            "*" + Sufijo for Sufijo in ExtensionesImagen)
+        Filtros = [
+            ("Todos compatibles", " ".join(
+                "*" + Sufijo for Sufijo in ExtensionesCompatibles)),
+            ("Imágenes", PatronesImagen),
+            ("Documentos", PatronesDocumento),
+        ]
+        try:
+            Rutas = ElegirArchivos(
+                self.Ventana, "Adjuntar a Planifica", Filtros)
+        except Exception:
+            logging.exception("No se pudo abrir el selector de adjuntos")
+            return
+        if Rutas:
+            self._AdjuntarRutas(Rutas)
+        self._FocoEntrada()
+
+    def _AdjuntarRutas(self, Rutas):
+        Rechazados = []
+        Errores = []
+        for Ruta in Rutas or []:
+            Origen = Path(Ruta)
+            if not Origen.is_file() or not (
+                    EsDocumento(Origen) or EsImagen(Origen)):
+                Rechazados.append(Origen.name or str(Ruta))
+                continue
+            try:
+                Destino = CopiarAdjunto(Origen)
+            except Exception as E:
+                logging.exception("No se pudo adjuntar %s", Origen)
+                Errores.append(f"{Origen.name}: {E}")
+                continue
+            Dato = DatosAdjunto(Destino, Nombre=Origen.name)
+            self._AdjuntosPendientes.append(Dato)
+            self.BarraAdjuntos.Agregar(
+                Dato["n"], Dato["r"], Dato["t"], Dato["s"])
+        if Rechazados:
+            messagebox.showwarning(
+                "Adjuntos",
+                "Formato no compatible: " + ", ".join(Rechazados) +
+                ".\nSe admiten imágenes, PDF, TXT, MD, CSV, JSON, HTML, "
+                "DOCX, XLSX, PPTX, ODT, EPUB y MM.",
+                parent=self.Ventana)
+        if Errores:
+            messagebox.showerror(
+                "Adjuntos",
+                "No se pudieron adjuntar:\n" + "\n".join(Errores),
+                parent=self.Ventana)
+        if self._AdjuntosPendientes:
+            self._AlFinal()
+
+    def _QuitarAdjunto(self, Indice):
+        try:
+            self._AdjuntosPendientes.pop(int(Indice))
+        except (IndexError, TypeError, ValueError):
+            pass
+        try:
+            self.BarraAdjuntos.Quitar(Indice)
+        except tk.TclError:
+            pass
+
+    def _LimpiarAdjuntos(self):
+        self._AdjuntosPendientes.clear()
+        try:
+            self.BarraAdjuntos.Limpiar()
+        except (AttributeError, tk.TclError):
+            pass
+        self._PintarAdjuntar(False)
+
     def _PonerMarcador(self, Texto):
         if self.Entrada is None:
             return
@@ -347,6 +503,7 @@ class VentanaPlanifica:
             if not self._Marcador:
                 self.Entrada.configure(fg=self.Pal["bajo"])
         self._Ocupado = not Activo
+        self._PintarAdjuntar(False)
 
     def _EnviarPorEnter(self, _Evento=None):
         self._Enviar()
@@ -365,22 +522,50 @@ class VentanaPlanifica:
         if self._Ocupado or self._Aprobado or self._Guardando:
             return "break"
         if self._Marcador:
-            return "break"
-        Texto = self.Entrada.get("1.0", "end-1c").strip()
-        if not Texto:
+            Texto = ""
+        else:
+            Texto = self.Entrada.get("1.0", "end-1c").strip()
+        if not Texto and not self._AdjuntosPendientes:
             return "break"
         self._EnviarTexto(Texto)
         return "break"
 
-    def _EnviarTexto(self, Texto):
+    def _EnviarTexto(self, Texto, Adjuntos=None):
         Texto = (Texto or "").strip()
-        if not Texto or self._Ocupado or self._Aprobado or self._Guardando:
+        Adjuntos = (list(self._AdjuntosPendientes) if Adjuntos is None
+                    else [dict(A) for A in (Adjuntos or [])
+                          if isinstance(A, dict)])
+        if not Texto and not Adjuntos:
+            return
+        if self._Ocupado or self._Aprobado or self._Guardando:
             return
         self._LimpiarOpciones()
         self._QuitarAcciones()
         self._Propuesta = None
         self._PonerMarcador("Escribe tu respuesta…")
-        self._AgregarMensajeUsuario(Texto)
+        self._AgregarMensajeUsuario(Texto, Adjuntos)
+        self._LimpiarAdjuntos()
+        TextoIA = Texto
+        RutasDocumento = [A.get("r") for A in Adjuntos
+                          if EsDocumento(A.get("r"))]
+        try:
+            Contexto = TextoDocumentos(RutasDocumento)
+        except Exception:
+            logging.exception("No se pudieron leer los documentos adjuntos")
+            Contexto = ""
+        if Contexto:
+            TextoIA = ((TextoIA + "\n\n") if TextoIA else "") + \
+                "[ARCHIVOS ADJUNTOS]\n" + Contexto
+        if not TextoIA:
+            HayImagen = any(EsImagen(A.get("r")) for A in Adjuntos)
+            HayDocumento = bool(RutasDocumento)
+            if HayImagen and HayDocumento:
+                TextoIA = ("Mira los archivos e imágenes adjuntos y "
+                           "ayúdame a planificar.")
+            elif HayImagen:
+                TextoIA = "Mira las imágenes adjuntas y ayúdame a planificar."
+            else:
+                TextoIA = "Revisa los archivos adjuntos y ayúdame a planificar."
         self._Solicitud += 1
         Solicitud = self._Solicitud
         self._ActivarEntrada(False)
@@ -388,7 +573,7 @@ class VentanaPlanifica:
 
         def Tarea():
             try:
-                Datos = self.Sesion.Responder(Texto)
+                Datos = self.Sesion.Responder(TextoIA, Adjuntos=Adjuntos)
                 Resultado = (True, Datos)
             except ErrorPlanificacion as E:
                 Resultado = (False, str(E))
@@ -417,6 +602,7 @@ class VentanaPlanifica:
             self._FocoEntrada()
             return
         self._MostrarRespuesta(Dato)
+        self._GuardarConversacionAutomatica()
         self._FocoEntrada()
 
     # -------------------------------------------------------------- mensajes
@@ -481,19 +667,55 @@ class VentanaPlanifica:
                 Lineas.append(Actual)
         return Lineas or [""]
 
-    def _AgregarMensajeIA(self, Texto):
+    def _AgregarMensajeIA(self, Texto, Datos=None, Registrar=True):
         Fila = self._NuevaFila()
         self._Avatar(Fila)
         Burbuja = self._Burbuja(Texto, True, Fila)
         Burbuja.pack(side="left")
         self._VincularRueda(Burbuja)
+        if Registrar:
+            Entrada = {"rol": "ia", "texto": Texto}
+            if Datos and (Datos.get("bloques") or Datos.get("repeticiones")
+                          or Datos.get("ocurrencias")):
+                Entrada["plan"] = {
+                    Clave: Datos.get(Clave)
+                    for Clave in ("bloques", "repeticiones", "ocurrencias",
+                                  "rango", "ambito")
+                }
+            self._Mensajes.append(Entrada)
         self._AlFinal()
 
-    def _AgregarMensajeUsuario(self, Texto):
+    def _AgregarMensajeUsuario(self, Texto, Adjuntos=None, Registrar=True):
+        Texto = (Texto or "").strip()
+        Adjuntos = [dict(A) for A in (Adjuntos or [])
+                    if isinstance(A, dict)]
+        if not Texto and not Adjuntos:
+            return
         Fila = self._NuevaFila()
-        Burbuja = self._Burbuja(Texto, False, Fila)
-        Burbuja.pack(side="right")
-        self._VincularRueda(Burbuja)
+        Pal = self.Pal
+        Contenedor = tk.Frame(Fila, bg=Pal["fondo"])
+        Contenedor.pack(side="right", anchor="e")
+        if Texto:
+            Burbuja = self._Burbuja(Texto, False, Contenedor)
+            Burbuja.pack(anchor="e")
+            self._VincularRueda(Burbuja)
+        for Dato in Adjuntos:
+            Ruta = Dato.get("r") or Dato.get("n") or ""
+            Tarjeta = TarjetaAdjunto(
+                Contenedor,
+                Nombre=Dato.get("n") or Path(str(Ruta)).name,
+                Ruta=Ruta,
+                Tipo=Dato.get("t") or Path(str(Ruta)).suffix,
+                Tamano=Dato.get("s") or 0,
+            )
+            Tarjeta.pack(anchor="e", pady=(4, 0))
+            self._VincularRueda(Tarjeta)
+        self._VincularRueda(Contenedor)
+        if Registrar:
+            Entrada = {"rol": "user", "texto": Texto}
+            if Adjuntos:
+                Entrada["adjuntos"] = Adjuntos
+            self._Mensajes.append(Entrada)
         self._AlFinal()
 
     def _AgregarAviso(self, Texto, Color=None):
@@ -570,7 +792,7 @@ class VentanaPlanifica:
         self._LimpiarAcciones()
 
     def _MostrarRespuesta(self, Datos):
-        self._AgregarMensajeIA(Datos["mensaje"])
+        self._AgregarMensajeIA(Datos["mensaje"], Datos=Datos)
         if (Datos.get("bloques") or Datos.get("repeticiones")
                 or Datos.get("ocurrencias")):
             self._Propuesta = Datos
@@ -817,9 +1039,12 @@ class VentanaPlanifica:
         self._Estado.configure(text="Guardando el plan…")
         try:
             Datos = self._Propuesta
-            Ocurrencias = Datos.get("ocurrencias") or []
+            # Revalidar la propuesta original. La lista de ocurrencias ya está
+            # expandida y no debe pasar otra vez por el tope de la respuesta
+            # de la IA.
             Plan = ValidarPlan(
-                Ocurrencias, [], self.Fecha, self.FechaMax, self.Reloj(),
+                Datos.get("bloques") or [], Datos.get("repeticiones") or [],
+                self.Fecha, self.FechaMax, self.Reloj(),
                 list(self.Calendario.Eventos))
         except ErrorPlanificacion as E:
             self._Guardando = False
@@ -877,6 +1102,7 @@ class VentanaPlanifica:
         self._PonerMarcador("Plan guardado en tu Calendario.")
         self.Entrada.configure(state="disabled")
         self._Estado.configure(text="")
+        self._GuardarConversacionAutomatica()
         self._AlFinal()
 
     def _TarjetaAlarmas(self, Alarmas):
@@ -994,7 +1220,163 @@ class VentanaPlanifica:
         except (AttributeError, tk.TclError):
             pass
 
+    # ------------------------------------------------------------- historial
+    def _RecortarTitulo(self, Texto):
+        Texto = " ".join(str(Texto or "").split())
+        if len(Texto) > 64:
+            Texto = Texto[:64].rsplit(" ", 1)[0].rstrip(" -:;,.…")
+            Texto += "…"
+        return Texto[:1].upper() + Texto[1:] if Texto else "Planificación"
+
+    def _TituloConversacion(self):
+        for Entrada in self._Mensajes:
+            if Entrada.get("rol") != "user":
+                continue
+            Texto = self._RecortarTitulo(Entrada.get("texto") or "")
+            if (Entrada.get("texto") or "").strip():
+                return Texto
+            Adjuntos = Entrada.get("adjuntos") or []
+            if Adjuntos:
+                Nombre = str(Adjuntos[0].get("n") or "archivo")
+                return self._RecortarTitulo("Planifica con " + Nombre)
+        return "Planificación " + self._FechaCorta
+
+    def _TituloLibre(self, Titulo):
+        if self.BaseDatos is None:
+            return Titulo
+        try:
+            Existentes = {Fila[1] for Fila in
+                          self.BaseDatos.ListarPlanificaciones()}
+        except Exception:
+            return Titulo
+        if Titulo not in Existentes:
+            return Titulo
+        Numero = 2
+        while f"{Titulo} ({Numero})" in Existentes:
+            Numero += 1
+        return f"{Titulo} ({Numero})"
+
+    def _ContenidoConversacion(self):
+        return json.dumps({
+            "version": 1,
+            "historial": self.Sesion.Historial,
+            "mensajes": self._Mensajes,
+        }, ensure_ascii=False)
+
+    def _GuardarConversacionAutomatica(self):
+        if self.BaseDatos is None:
+            return
+        if not any(M.get("rol") == "user" for M in self._Mensajes):
+            return
+        Contenido = self._ContenidoConversacion()
+        try:
+            if self._IdConversacion is not None and not (
+                    self.BaseDatos.ExistePlanificacion(self._IdConversacion)):
+                self._IdConversacion = None
+            if self._IdConversacion is None:
+                Titulo = self._TituloLibre(self._TituloConversacion())
+                self._IdConversacion = self.BaseDatos.GuardarPlanificacion(
+                    Titulo, Contenido)
+            else:
+                self.BaseDatos.ActualizarPlanificacion(
+                    self._IdConversacion, Contenido)
+        except Exception:
+            logging.exception("No se pudo guardar la planificación")
+
+    def _AbrirHistorial(self):
+        if (self._Ocupado and not self._Aprobado) or self._Guardando:
+            messagebox.showinfo(
+                "Historial", "Espera a que Venus termine de responder.",
+                parent=self.Ventana)
+            return
+        if self.BaseDatos is None:
+            return
+        self._GuardarConversacionAutomatica()
+        try:
+            from .chat import VentanaHistorial
+            VentanaHistorial(
+                self.Ventana, _HistorialPlanificacionesBD(self.BaseDatos),
+                AlAbrir=self._CargarPlanificacion,
+                IdActual=self._IdConversacion,
+                Titulo="Historial de planificaciones",
+                Subtitulo="Planificaciones guardadas en este equipo.",
+                TituloRenombrar="Renombrar planificación",
+                TextoRenombrar="Nuevo nombre de la planificación:",
+                TextoVacio="Todavía no hay planificaciones guardadas.")
+        except Exception:
+            logging.exception("No se pudo abrir el historial de planificaciones")
+
+    def _CargarPlanificacion(self, IdConv):
+        if (self._Ocupado and not self._Aprobado) or self._Guardando:
+            messagebox.showinfo(
+                "Historial", "Espera a que Venus termine de responder.",
+                parent=self.Ventana)
+            return
+        if self.BaseDatos is None:
+            return
+        Contenido = self.BaseDatos.ObtenerPlanificacion(IdConv)
+        if not Contenido:
+            messagebox.showerror(
+                "Historial", "No se encontró esa planificación.",
+                parent=self.Ventana)
+            return
+        try:
+            Datos = json.loads(Contenido)
+            if not isinstance(Datos, dict):
+                raise ValueError("formato")
+            Mensajes = Datos.get("mensajes") or []
+            Historial = Datos.get("historial") or []
+            if not isinstance(Mensajes, list) or not isinstance(Historial, list):
+                raise ValueError("listas")
+        except Exception:
+            logging.exception("No se pudo abrir la planificación %s", IdConv)
+            messagebox.showerror(
+                "Historial", "Esa planificación está dañada y no se pudo abrir.",
+                parent=self.Ventana)
+            return
+        self._Solicitud += 1
+        self._LimpiarOpciones()
+        self._QuitarAcciones()
+        for Hijo in list(self.Interior.winfo_children()):
+            try:
+                Hijo.destroy()
+            except tk.TclError:
+                pass
+        tk.Frame(self.Interior, bg=self.Pal["fondo"], height=14).pack(fill="x")
+        self._Mensajes = [dict(M) for M in Mensajes if isinstance(M, dict)]
+        self._Propuesta = None
+        self._Aprobado = False
+        self._Guardando = False
+        self._Estado.configure(text="")
+        self._LimpiarAdjuntos()
+        self.Sesion.Historial = [dict(M) for M in Historial
+                                 if isinstance(M, dict)]
+        self._IdConversacion = IdConv
+        self._ActivarEntrada(True)
+        self._PonerMarcador("Escribe tu respuesta…")
+        for Entrada in self._Mensajes:
+            Rol = Entrada.get("rol")
+            if Rol == "user":
+                self._AgregarMensajeUsuario(
+                    Entrada.get("texto") or "",
+                    Entrada.get("adjuntos") or [], Registrar=False)
+            elif Rol == "ia":
+                DatosPlan = Entrada.get("plan")
+                self._AgregarMensajeIA(
+                    Entrada.get("texto") or "", Datos=DatosPlan,
+                    Registrar=False)
+                if DatosPlan and (DatosPlan.get("bloques")
+                                  or DatosPlan.get("repeticiones")
+                                  or DatosPlan.get("ocurrencias")):
+                    Tarjeta = self._TarjetaPlan(DatosPlan)
+                    Tarjeta.pack(padx=(64, 28), pady=(0, 10), anchor="w")
+                    self._VincularRueda(Tarjeta)
+        self._AlFinal()
+        self._FocoEntrada()
+
     def Cerrar(self):
+        if not self._Cerrado:
+            self._GuardarConversacionAutomatica()
         self._Cerrado = True
         self._Solicitud += 1
         try:

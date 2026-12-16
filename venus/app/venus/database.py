@@ -42,6 +42,14 @@ class BaseDatos:
             )
         """)
         self._Escribir("""
+            CREATE TABLE IF NOT EXISTS conversaciones_planifica (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                titulo TEXT NOT NULL,
+                contenido TEXT NOT NULL,
+                creado TEXT NOT NULL
+            )
+        """)
+        self._Escribir("""
             CREATE TABLE IF NOT EXISTS avisos (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 nota_id INTEGER NOT NULL REFERENCES notas_calendario(id) ON DELETE CASCADE,
@@ -159,6 +167,40 @@ class BaseDatos:
 
     def EliminarConversacion(self, IdConv):
         self._Escribir("DELETE FROM conversaciones WHERE id = ?", (IdConv,))
+
+    def GuardarPlanificacion(self, Titulo, Contenido):
+        return self._Escribir(
+            "INSERT INTO conversaciones_planifica (titulo, contenido, creado) "
+            "VALUES (?, ?, ?)", (Titulo, Contenido, self._Ahora()))
+
+    def ActualizarPlanificacion(self, IdConv, Contenido):
+        self._Escribir(
+            "UPDATE conversaciones_planifica SET contenido = ? WHERE id = ?",
+            (Contenido, IdConv))
+
+    def ListarPlanificaciones(self):
+        return self._Leer(
+            "SELECT id, titulo, creado FROM conversaciones_planifica "
+            "ORDER BY id DESC")
+
+    def ObtenerPlanificacion(self, IdConv):
+        Filas = self._Leer(
+            "SELECT contenido FROM conversaciones_planifica WHERE id = ?",
+            (IdConv,))
+        return Filas[0][0] if Filas else None
+
+    def RenombrarPlanificacion(self, IdConv, Titulo):
+        self._Escribir(
+            "UPDATE conversaciones_planifica SET titulo = ? WHERE id = ?",
+            (Titulo, IdConv))
+
+    def EliminarPlanificacion(self, IdConv):
+        self._Escribir(
+            "DELETE FROM conversaciones_planifica WHERE id = ?", (IdConv,))
+
+    def ExistePlanificacion(self, IdConv):
+        return bool(self._Leer(
+            "SELECT 1 FROM conversaciones_planifica WHERE id = ?", (IdConv,)))
 
     def Cerrar(self):
         with self.Candado:

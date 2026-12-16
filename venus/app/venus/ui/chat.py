@@ -3624,11 +3624,21 @@ class VentanaHistorial:
     consola con esa conversación.
     """
 
-    def __init__(self, Padre, BaseDatos, AlAbrir=None, IdActual=None):
+    def __init__(self, Padre, BaseDatos, AlAbrir=None, IdActual=None,
+                 Titulo="Historial",
+                 Subtitulo="Conversaciones guardadas en este equipo.",
+                 TituloRenombrar="Renombrar chat",
+                 TextoRenombrar="Nuevo nombre del chat:",
+                 TextoVacio="Todavía no hay conversaciones guardadas."):
         self.Padre = Padre
         self.BaseDatos = BaseDatos
         self.AlAbrir = AlAbrir
         self.IdActual = IdActual
+        self.Titulo = Titulo
+        self.Subtitulo = Subtitulo
+        self.TituloRenombrar = TituloRenombrar
+        self.TextoRenombrar = TextoRenombrar
+        self.TextoVacio = TextoVacio
         self.Ventana = None
         self._Mostrar()
 
@@ -3638,7 +3648,7 @@ class VentanaHistorial:
             # el historial (antes salía una ventana sin chat detrás).
             return
         self.Ventana = Ventana = tk.Toplevel(self.Padre)
-        Ventana.title("Historial")
+        Ventana.title(self.Titulo)
         Ventana.geometry("820x620")
         Ventana.minsize(820, 620)
         Ventana.configure(bg=Fondo)
@@ -3649,8 +3659,8 @@ class VentanaHistorial:
         C = Lienzo(Ventana, width=820, height=620)
         C.pack(fill=tk.BOTH, expand=True)
         Pal = tokens.Paleta()
-        texto(C, 28, 24, "Historial", "tituloGrande", Pal["texto"])
-        texto(C, 28, 60, "Conversaciones guardadas en este equipo.",
+        texto(C, 28, 24, self.Titulo, "tituloGrande", Pal["texto"])
+        texto(C, 28, 60, self.Subtitulo,
               "pequeno", Pal["medio"])
         Enlace(C, "Cerrar", 760, 30, Ventana.destroy, Rol="pequeno",
                Color=Pal["medio"], ColorHover=Pal["oro"],
@@ -3722,7 +3732,7 @@ class VentanaHistorial:
             Titulo = next((T for I, T, _C in self.BaseDatos.ListarConversaciones()
                            if I == Ids[0]), "")
             Nuevo = PedirTextoDialogo(
-                Ventana, "Renombrar chat", "Nuevo nombre del chat:",
+                Ventana, self.TituloRenombrar, self.TextoRenombrar,
                 Inicial=Titulo)
             if Nuevo is None:
                 return
@@ -3773,7 +3783,7 @@ class VentanaHistorial:
             Estado["convs"] = Conversaciones
             if not Conversaciones:
                 Lista.create_text(
-                    380, 180, text="Todavía no hay conversaciones guardadas.",
+                    380, 180, text=self.TextoVacio,
                     fill=Pal["bajo"], font=tokens.Fuente("cuerpo"),
                     tags=("vacio",))
                 Lista.configure(scrollregion=(0, 0, 760, 410))

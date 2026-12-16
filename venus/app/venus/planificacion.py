@@ -12,6 +12,7 @@ import re
 import unicodedata
 import uuid
 
+from .adjuntos_planifica import DataUrlImagen, EsImagen
 from .times import FormatearHora, FormatearRango, NormalizarHora
 
 Meses = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
@@ -20,8 +21,8 @@ Dias = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado",
         "domingo")
 
 MaxBloques = 80
-MaxOcurrencias = 400
-MaxPorDia = 16
+MaxOcurrencias = 2000
+MaxPorDia = 32
 MaxRepeticiones = 40
 DuracionEventoSinFin = 60
 MaxHistorial = 20
@@ -653,19 +654,82 @@ class MotorIA:
             raise ErrorPlanificacion(
                 "No pude preparar la IA del planificador. Revisa su configuración.")
 
-    def Llamar(self, Mensajes, Instruccion):
+    @staticmethod
+    def _MensajeWeb(Mensaje):
+        return {"role": Mensaje.get("role", "user"),
+                "content": Mensaje.get("content", "")}
+
+    @staticmethod
+    def _ImagenesDe(Mensaje):
+        return [A for A in (Mensaje.get("adjuntos") or [])
+                if isinstance(A, dict) and EsImagen(A.get("r"))]
+
+    def _MensajesConImagenes(self, Mensajes):
+        """Convierte los adjuntos de imagen en partes multimodal.
+
+        Los documentos no necesitan convertirse: su texto ya viene añadido
+        al mensaje del usuario que los adjuntó.
+        """
+        Salida = []
+        for Mensaje in Mensajes:
+            Imagenes = self._ImagenesDe(Mensaje)
+            if not Imagenes:
+                Salida.append({
+                    "role": Mensaje.get("role", "user"),
+                    "content": Mensaje.get("content", ""),
+                })
+                continue
+            Partes = []
+            Texto = Mensaje.get("content")
+            if isinstance(Texto, str) and Texto.strip():
+                Partes.append({"type": "text", "text": Texto})
+            for Adjunto in Imagenes:
+                Nombre = Adjunto.get("n") or Adjunto.get("r") or "imagen"
+                try:
+                    Url = DataUrlImagen(Adjunto.get("r"))
+                except OSError as E:
+                    raise ErrorPlanificacion(
+                        f"No se pudo leer la imagen «{Nombre}»: {E}") from E
+                Partes.append({"type": "image_url",
+                               "image_url": {"url": Url}})
+            Salida.append({
+                "role": Mensaje.get("role", "user"),
+                "content": Partes,
+            })
+        return Salida
+
+    def Llamar(self, Mensajes, Instruccion, Adjuntos=None):
         self._Preparar()
+        Adjuntos = [dict(A) for A in (Adjuntos or [])
+                    if isinstance(A, dict)]
+        Imagenes = [A for A in Adjuntos if EsImagen(A.get("r"))]
+        for Mensaje in Mensajes:
+            Imagenes.extend(self._ImagenesDe(Mensaje))
+        EsWeb = bool(getattr(self._Nodo, "EsWeb", False))
+        AdmiteImagenes = bool(getattr(self._Nodo, "AdmiteImagenes", False))
+        if Imagenes and not AdmiteImagenes:
+            raise ErrorPlanificacion(
+                "La IA configurada para Planifica no admite imágenes. "
+                "Cambia a una IA con visión o adjunta solo documentos.")
         try:
             from ia.codigo.ai import ErrorIAConfiguracion
-            if getattr(self._Nodo, "EsWeb", False):
+            if EsWeb:
                 try:
                     self._Nodo.Motor.Directo = True
                 except Exception:
                     pass
+                MensajesNodo = [self._MensajeWeb(M) for M in Mensajes]
+                Rutas = [A.get("r") for A in Adjuntos if A.get("r")]
+                return self._Nodo.Completar(
+                    MensajesNodo, MaxTokens=4000, SistemaExtra=Instruccion,
+                    IgnorarPrompts=True,
+                    Adjuntos=(Rutas if (Rutas and AdmiteImagenes) else None))
             return self._Nodo.Completar(
-                [dict(Mensaje) for Mensaje in Mensajes],
+                self._MensajesConImagenes(Mensajes),
                 MaxTokens=4000, SistemaExtra=Instruccion,
                 IgnorarPrompts=True)
+        except ErrorPlanificacion:
+            raise
         except ErrorIAConfiguracion as E:
             raise ErrorPlanificacion(str(E)) from E
         except Exception as E:
@@ -766,6 +830,8 @@ REGLAS
 - No inventes actividades que el usuario no haya mencionado. Sí puedes
   proponer descansos, comidas o traslados, pero deben quedar como bloques
   sugeridos.
+- Si el usuario adjunta imágenes, archivos o documentos, úsalos como
+  contexto para planificar. No inventes datos que no aparezcan en ellos.
 - No propongas fechas pasadas, días fuera de la ventana ni horas que ya
   pasaron hoy. No solapes bloques entre sí ni con los eventos del calendario.
 - Si algo no cabe, dilo y propone alternativas en vez de forzar horarios.
@@ -809,7 +875,7 @@ horas con am/pm en todo lo que ve el usuario."""
     def _MensajesBase(self):
         return [dict(Mensaje) for Mensaje in self.Historial[-MaxHistorial:]]
 
-    def _PedirRespuesta(self):
+    def _PedirRespuesta(self, Adjuntos=None):
         Base = self._MensajesBase()
         Correccion = None
         for Intento in range(2):
@@ -818,7 +884,11 @@ horas con am/pm en todo lo que ve el usuario."""
                 Anterior, TextoCorreccion = Correccion
                 Mensajes.append({"role": "assistant", "content": Anterior})
                 Mensajes.append({"role": "user", "content": TextoCorreccion})
-            Bruto = self._LlamarIA(Mensajes, self._Instruccion())
+            if self._Motor is not None:
+                Bruto = self._Motor.Llamar(
+                    Mensajes, self._Instruccion(), Adjuntos=Adjuntos)
+            else:
+                Bruto = self._LlamarIA(Mensajes, self._Instruccion())
             try:
                 Datos = InterpretarRespuesta(Bruto)
                 if Datos["bloques"] or Datos["repeticiones"]:
@@ -850,12 +920,17 @@ horas con am/pm en todo lo que ve el usuario."""
             return
         self.Historial = [self.Historial[0]] + self.Historial[-(MaxHistorial - 1):]
 
-    def Responder(self, Texto):
+    def Responder(self, Texto, Adjuntos=None):
         Texto = (Texto or "").strip()
-        if not Texto:
+        Adjuntos = [dict(A) for A in (Adjuntos or [])
+                    if isinstance(A, dict)]
+        if not Texto and not Adjuntos:
             raise ErrorPlanificacion("Escribe lo que quieres contarle a Venus.")
-        self.Historial.append({"role": "user", "content": Texto})
-        Datos = self._PedirRespuesta()
+        Mensaje = {"role": "user", "content": Texto}
+        if Adjuntos:
+            Mensaje["adjuntos"] = Adjuntos
+        self.Historial.append(Mensaje)
+        Datos = self._PedirRespuesta(Adjuntos)
         ParaHistorial = {
             Clave: Datos.get(Clave)
             for Clave in ("mensaje", "opciones", "ambito", "bloques",

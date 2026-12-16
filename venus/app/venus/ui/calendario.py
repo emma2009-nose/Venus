@@ -37,6 +37,8 @@ def CombinarEvento(Original, Fecha, Titulo, Hora, Nota):
 
 class VentanaCalendario:
     def __init__(self, VentanaPadre):
+        self.VentanaPadre = VentanaPadre
+        self.BaseDatos = getattr(VentanaPadre, "BaseDatos", None)
         self.Ventana = tk.Toplevel(VentanaPadre)
         self.Ventana.title("Calendario")
         self.Ventana.configure(bg=tokens.Paleta()["fondo"])
