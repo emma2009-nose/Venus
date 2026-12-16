@@ -14,12 +14,30 @@ from .times import ArmarAviso, FormatearHora
 RutaEventosCalendario = Path(DirDatos) / "calendario.json"
 
 
-def LeerEventosCalendario():
+def LeerEventosCalendarioConError():
+    """Devuelve (eventos, error). Un archivo ausente es «sin eventos»."""
     try:
-        Datos = json.loads(RutaEventosCalendario.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    return [E for E in Datos if isinstance(E, dict)] if isinstance(Datos, list) else []
+        Texto = RutaEventosCalendario.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [], ""
+    except OSError:
+        logging.exception("No se pudo leer el archivo del calendario")
+        return [], "No se pudo leer el archivo del calendario."
+    if not Texto.strip():
+        return [], ""
+    try:
+        Datos = json.loads(Texto)
+    except ValueError:
+        logging.warning("El archivo del calendario está dañado")
+        return [], "El archivo del calendario está dañado."
+    if not isinstance(Datos, list):
+        logging.warning("El archivo del calendario no tiene una lista de eventos")
+        return [], "El archivo del calendario tiene un formato inesperado."
+    return [E for E in Datos if isinstance(E, dict)], ""
+
+
+def LeerEventosCalendario():
+    return LeerEventosCalendarioConError()[0]
 
 
 def GuardarEventosCalendario(Eventos):

@@ -589,6 +589,11 @@ def CrearEventosPlan(Bloques, Fecha=None, PlanId=None):
     return Eventos
 
 
+def EventosParaPrompt(Eventos, FechaBase, FechaMax, MaxLineas=120):
+    """Resumen legible de eventos para un prompt (lo usan Planifica y el chat)."""
+    return _EventosParaPrompt(Eventos, FechaBase, FechaMax, MaxLineas)
+
+
 def _EventosParaPrompt(Eventos, FechaBase, FechaMax, MaxLineas=120):
     Validados = []
     for Evento in Eventos or []:

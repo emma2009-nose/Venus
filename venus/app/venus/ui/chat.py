@@ -19,6 +19,7 @@ from ia.codigo.prompt_especial import (
     ExisteEspecial, TextoEspecial, TextoRazonamiento2)
 from ia.codigo.clasificador import EsTecnico
 from .. import instrucciones
+from ..calendario_contexto import ContextoCalendario as ConstruirContextoCalendario
 from ..config import (
     Apagado, BurbujaSistemaFondo, BurbujaUsuarioFondo, BurbujaVenusFondo,
     ColorTexto, ColorUsuario, ColorVenus,
@@ -2724,6 +2725,34 @@ class VentanaMemoriza:
             })
         return Resultado
 
+    def _ContextoCalendario(self):
+        try:
+            return ConstruirContextoCalendario()
+        except Exception:
+            logging.exception("No se pudo preparar el contexto del calendario")
+            return (
+                "[CALENDARIO — CONTEXTO AUTOMÁTICO]\n"
+                "No se pudo leer el calendario.\n"
+                "No inventes eventos. Si te preguntan por su calendario, "
+                "informa que no pudiste consultarlo.\n"
+                "[/CALENDARIO]"
+            )
+
+    def _PreguntaConCalendario(self, PreguntaIA, Modo, Especial,
+                               UsarTerminal):
+        """Añade el calendario solo al prompt que va a la IA.
+
+        Se llama después de clasificar la tarea: el bloque no influye en si
+        la pregunta va al terminal, al agente o al chat normal. No se muestra
+        en la burbuja ni se guarda en el historial visible.
+        """
+        if Especial or UsarTerminal or Modo not in ("normal", "profesor"):
+            return PreguntaIA
+        Contexto = self._ContextoCalendario()
+        if not Contexto:
+            return PreguntaIA
+        return PreguntaIA.rstrip() + "\n\n" + Contexto
+
     def Enviar(self, Texto=None, TextoIA=None, Visible=None, SoloP=False,
                Adjuntos=None):
         EsBoton = Texto is not None
@@ -2825,6 +2854,8 @@ class VentanaMemoriza:
         self._IniciarProgreso()
 
         Modo = "normal" if SoloP else self.Modo
+        PreguntaConCalendario = self._PreguntaConCalendario(
+            PreguntaIA, Modo, Especial, UsarTerminal)
         GenerarProf = (Modo == "profesor" and self.GenerarProfesor)
         CapturasIniciales = self._CapturasIniciales
         self._CapturasIniciales = 0
@@ -2923,7 +2954,8 @@ class VentanaMemoriza:
                             Acceso=self.PermisoTerminal,
                             CompartirCuadernos=self.CompartirMemoria,
                             Adjuntos=list(AdjuntosEnvio))
-                        Respuesta = OrquestadorObj.Preguntar(PreguntaIA)
+                        Respuesta = OrquestadorObj.Preguntar(
+                            PreguntaConCalendario)
                         if Cancelar.is_set() or Solicitud != self._Solicitud:
                             return
                         self._HistorialIA = OrquestadorObj.Historial
@@ -2931,6 +2963,14 @@ class VentanaMemoriza:
                             for Mensaje in reversed(self._HistorialIA):
                                 if Mensaje.get("role") == "user":
                                     Mensaje["content"] = PreguntaUsuario
+                                    break
+                        elif PreguntaConCalendario != PreguntaIA:
+                            # La IA ya respondió con el calendario; el
+                            # historial guarda el mensaje limpio. La próxima
+                            # consulta recibe un calendario fresco.
+                            for Mensaje in reversed(self._HistorialIA):
+                                if Mensaje.get("role") == "user":
+                                    Mensaje["content"] = PreguntaIA
                                     break
                 except ErrorConfiguracion as E:
                     Respuesta, EsAviso = str(E), True
