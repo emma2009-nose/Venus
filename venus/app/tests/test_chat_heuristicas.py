@@ -16,6 +16,54 @@ def test_chat_normal_no_va_a_terminal():
     assert not VentanaMemoriza._PareceTareaDeTerminal("escríbeme un poema")
 
 
+def _VentanaVenus(historial=None, ultimo="", modo="venus", terminal=True):
+    Inst = VentanaMemoriza.__new__(VentanaMemoriza)
+    Inst.Modo = modo
+    Inst.TerminalActiva = terminal
+    Inst._UltimoAgente = ultimo
+    Inst._HistorialIA = list(historial or [])
+    return Inst
+
+
+def test_continua_reanuda_agente_tras_ejecucion_web():
+    Historial = [
+        {"role": "user", "content": "arregla el proyecto"},
+        {"role": "assistant",
+         "content": "[VENUS EJECUTÓ]\n$ ls -la\nminisearch\n"},
+    ]
+    Inst = _VentanaVenus(Historial)
+    assert Inst._ContinuaAgenteVenus("continua")
+    assert Inst._ContinuaAgenteVenus("sigue")
+    assert Inst._ContinuaAgenteVenus("hazlo")
+
+
+def test_continua_reanuda_agente_con_resumen_en_memoria():
+    Inst = _VentanaVenus([], ultimo="Objetivo: arregla el proyecto")
+    assert Inst._ContinuaAgenteVenus("continua")
+
+
+def test_continua_sin_contexto_no_fuerza_agente():
+    Inst = _VentanaVenus([
+        {"role": "user", "content": "hola"},
+        {"role": "assistant", "content": "Hola, ¿en qué te ayudo?"},
+    ])
+    assert not Inst._ContinuaAgenteVenus("continua")
+
+
+def test_seguimiento_no_es_continuacion_de_agente():
+    Inst = _VentanaVenus([], ultimo="Objetivo: arregla el proyecto")
+    assert not Inst._ContinuaAgenteVenus("¿qué hiciste?")
+
+
+def test_continua_solo_en_venus_con_terminal():
+    Historial = [{"role": "assistant",
+                  "content": "[VENUS EJECUTÓ]\n$ pwd\n/home/emmanuel"}]
+    assert not _VentanaVenus(Historial, modo="normal")._ContinuaAgenteVenus(
+        "continua")
+    assert not _VentanaVenus(Historial, terminal=False)._ContinuaAgenteVenus(
+        "continua")
+
+
 def test_boton_crear_clase_sin_mensaje_previo_envia_prompt():
     Inst = VentanaMemoriza.__new__(VentanaMemoriza)
     Inst._UltimoMensajeIA = lambda: ""

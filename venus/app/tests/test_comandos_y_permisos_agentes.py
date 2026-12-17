@@ -211,6 +211,7 @@ def test_agente_venus_corrige_json_roto_y_ejecuta_marcador(
     Agente = AV.AgenteVenus(Terminal=True, Acceso="completo")
     assert Agente._Bucle("crea el proyecto") == "ok"
     assert Vistos == [(Comando, True)]
+    assert "ACCIÓN terminal: hecho" in Nodo.Mensajes[-1]["content"][-1]["text"]
 
 
 def test_agente_venus_web_no_ejecuta_json_sin_bloque(monkeypatch, espacio):

@@ -686,6 +686,33 @@ class VentanaMemoriza:
         return (bool(self._RegistroTerminal) and len(Texto.split()) <= 6
                 and any(C in Texto for C in self._CONTINUAR))
 
+    def _ActividadTerminalReciente(self):
+        """True si el último turno del asistente vino de una ejecución."""
+        for Mensaje in reversed((self._HistorialIA or [])[-8:]):
+            if Mensaje.get("role") != "assistant":
+                continue
+            Texto = str(Mensaje.get("content") or "")
+            return any(Marca in Texto for Marca in (
+                "[VENUS EJECUTÓ]", "[NO EJECUTADO", "[ERROR AL EJECUTAR]",
+                "[BLOQUEADO", "COMANDO:", "Acción terminal"))
+        return False
+
+    def _ContinuaAgenteVenus(self, Pregunta):
+        """«continua» en Modo Venus debe reanudar el bucle del agente.
+
+        Reutiliza AgenteVenus, que ya devuelve la salida del comando a la IA
+        web. Es un seguimiento de tarea, no una pregunta para el Orquestador.
+        """
+        if self.Modo != "venus" or not self.TerminalActiva:
+            return False
+        Texto = (Pregunta or "").lower().strip()
+        if not Texto or len(Texto.split()) > 6:
+            return False
+        if not any(C in Texto for C in self._CONTINUAR):
+            return False
+        return bool(getattr(self, "_UltimoAgente", "")) \
+            or self._ActividadTerminalReciente()
+
     def _PareceSeguimientoTerminal(self, Pregunta):
         Texto = (Pregunta or "").lower()
         return (bool(self._RegistroTerminal)
@@ -2820,9 +2847,11 @@ class VentanaMemoriza:
             return
         # Si es un seguimiento de lo que hizo el agente, P recibe el resumen
         # de esa ejecución; si no, no tendría ni idea de qué responder.
+        ContinuarAgente = self._ContinuaAgenteVenus(Pregunta)
         if (TextoIA is None and self.Modo == "venus" and self._UltimoAgente
                 and not self._PareceTareaDeEquipo(Pregunta)
-                and not self._PareceTareaDeTerminal(Pregunta)):
+                and not self._PareceTareaDeTerminal(Pregunta)
+                and not ContinuarAgente):
             TextoIA = ("[ÚLTIMA EJECUCIÓN DEL AGENTE]\n"
                        + self._UltimoAgente
                        + "\n\n[PREGUNTA DEL USUARIO]\n" + Pregunta)
@@ -2862,7 +2891,8 @@ class VentanaMemoriza:
         UsarAgente = (not Especial and self.Modo == "venus"
                       and not UsarTerminal
                       and (EsTerminal or EsVisual
-                           or self._PareceTareaDeEquipo(PreguntaIA)))
+                           or self._PareceTareaDeEquipo(PreguntaIA)
+                           or ContinuarAgente))
         # Permiso de pantalla perezoso: el agente pide visión solo si la IA
         # responde {"accion":"pedir_vision"} o intenta usar el ratón.
         if not EsBoton:
