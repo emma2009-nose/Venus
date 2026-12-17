@@ -25,7 +25,9 @@ El usuario no debe verlas: son andamiaje interno.
 
 5. TEXTO PLANO
 Sin firmar. Sin separadores "---". Sin bloques de código envolviendo la
-respuesta entera. Markdown solo si el usuario o el paso lo piden.
+respuesta entera, salvo que el contrato de la tarea pida uno (por ejemplo,
+el JSON de acción o el comando de terminal). Markdown solo si el usuario o el
+paso lo piden.
 
 6. SI FALTA ALGO
 Una línea diciendo qué falta y qué sí puedes entregar. No rellenes el hueco.

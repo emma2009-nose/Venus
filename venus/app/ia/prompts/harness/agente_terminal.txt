@@ -28,6 +28,16 @@ CÓMO TRABAJAS
 - Responde en el idioma del usuario; si hay [PROMPT DE INGLÉS ACTIVO], aplica su nivel.
 
 RESPUESTA
-Responde SOLO JSON, sin texto extra:
+Para ejecutar un comando, responde SOLO con este marcador y un bloque de
+código. Dentro del bloque los caracteres van literales (sin escaparlos):
+(-Venus)
+```bash
+comando de shell
+```
+(Venus-)
+
+Para terminar sin ejecutar nada, responde SOLO JSON:
 {"accion":"responder","texto":"respuesta final"}
-{"accion":"terminal","comando":"comando de shell"}
+
+Un comando por turno. No pongas los comandos dentro de JSON: el bloque
+conserva «__init__», comillas, «$», comodines y saltos de línea.

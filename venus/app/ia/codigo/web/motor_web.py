@@ -108,17 +108,52 @@ def AdaptadorGenerico(Sitio=""):
     }
 
 
+#: DeepSeek (dic-2026): DeepThink dibuja el razonamiento como un .ds-markdown
+#: dentro de .ds-think-content, y la respuesta final es otro .ds-markdown con
+#: la clase .ds-assistant-message-main-content. Un adaptador viejo que use
+#: «.ds-markdown» a secas también captura el razonamiento y Venus se queda con
+#: una respuesta parcial (sin el comando). Además, el botón para parar es un
+#: div[role=button], no un <button>, así que el selector estrecho no detectaba
+#: que la web seguía generando.
+_DEEPSEEK_RESPUESTA = ".ds-markdown.ds-assistant-message-main-content"
+
+#: Selectores de «detener» que se añaden a los del adaptador. Varios chats
+#: usan div[role=button] (DeepSeek, entre otros); el del JSON puede ser viejo.
+_DETENER_EXTRA = (
+    "[role=\"button\"][aria-label*=\"Stop\" i], "
+    "[role=\"button\"][aria-label*=\"Detener\" i], "
+    "button[aria-label*=\"Stop\" i], "
+    "button[aria-label*=\"Detener\" i], "
+    ".ds-icon-stop")
+
+
+def SelectorDetener(Adaptador):
+    """Selector combinado para saber si la web sigue generando."""
+    Base = str((Adaptador or {}).get("detener") or "").strip()
+    if not Base:
+        return _DETENER_EXTRA
+    return f"{Base}, {_DETENER_EXTRA}"
+
+
 def CargarAdaptador(Sitio):
     """Carga el JSON de selectores del sitio (usuario primero, luego empaquetado)."""
     Sitio = (Sitio or "").strip()
     if not Sitio:
         return {}
+    Datos = {}
     for Carpeta in (CarpetaAdaptadores(), CarpetaAdaptadoresEmpaquetados()):
         Datos = _LeerJson(Carpeta / f"{Sitio}.json")
         if Datos:
-            return Datos
-    # Sin adaptador propio: se intenta con los selectores genéricos.
-    return AdaptadorGenerico(Sitio)
+            break
+    if not Datos:
+        # Sin adaptador propio: se intenta con los selectores genéricos.
+        Datos = AdaptadorGenerico(Sitio)
+    if Sitio == "deepseek":
+        # Un adaptador viejo del usuario no debe tapar la corrección: el
+        # .ds-markdown a secas coincide con el bloque de razonamiento.
+        Datos = dict(Datos)
+        Datos["respuesta"] = _DEEPSEEK_RESPUESTA
+    return Datos
 
 
 def _DominiosDe(Url):

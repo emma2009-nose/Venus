@@ -931,6 +931,13 @@ def _MatarProceso(Proceso):
 # Permisos de terminal: Solo lectura / Escritura en el espacio de trabajo /
 # Acceso completo. El modo "Solo lectura" se impone aquí, en el código: la IA
 # no puede saltárselo aunque lo intente.
+#
+# REGLA DE VENUS (no cambiar sin pedirlo):
+# - Con "Acceso completo" activo, Venus NUNCA debe pedir confirmación para
+#   ejecutar un comando.
+# - Con "Escritura en el espacio de trabajo" activo, Venus NUNCA debe pedir
+#   confirmación mientras el comando permanezca dentro del espacio de trabajo;
+#   SOLO debe pedir confirmación cuando el comando salga de ese espacio.
 # ---------------------------------------------------------------------------
 
 NIVELES_PERMISO = ("lectura", "escritura", "completo")
@@ -1523,6 +1530,23 @@ def FueraDelEspacio(Comando, Espacio=None):
             continue
         return True
     return False
+
+
+def RequiereConfirmacionTerminal(Comando, Nivel="escritura"):
+    """¿Venus debe pedir confirmación para ejecutar este comando?
+
+    La regla vive aquí para que todos los caminos (AgenteVenus,
+    AgenteTerminal y el flujo web) decidan igual:
+    - Acceso completo: nunca se pide confirmación.
+    - Escritura en el espacio de trabajo: se pide SOLO si el comando sale del
+      espacio de trabajo.
+    - Solo lectura: no se pide confirmación; los comandos que no leen se
+      bloquean antes de llegar aquí.
+    """
+    Nivel = Nivel if Nivel in NIVELES_PERMISO else "escritura"
+    if Nivel in ("lectura", "completo"):
+        return False
+    return FueraDelEspacio(Comando)
 
 
 def EsComandoDanino(Comando):

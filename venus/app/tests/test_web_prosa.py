@@ -63,13 +63,13 @@ def test_json_web_sigue_funcionando(monkeypatch):
 
 
 def test_marcador_terminal_web_es_accion(monkeypatch):
-    Nodo = NodoFalso("TERMINAL: pwd")
+    Nodo = NodoFalso("(-Venus)\n```bash\npwd\n```\n(Venus-)")
 
     def Completar(Mensajes, **K):
         Nodo.Llamadas += 1
         Nodo.Mensajes.extend(Mensajes)
         if Nodo.Llamadas == 1:
-            return "TERMINAL: pwd"
+            return "(-Venus)\n```bash\npwd\n```\n(Venus-)"
         return '{"accion":"responder","texto":"/home/emmanuel"}'
 
     Nodo.Completar = Completar

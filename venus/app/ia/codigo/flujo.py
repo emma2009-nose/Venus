@@ -97,7 +97,7 @@ class Orquestador:
                  Instantaneo=False, Terminal=False, Autorizacion=True,
                  Internet=True, Control=False, Acceso="escritura",
                  CompartirCuadernos=False, Adjuntos=None,
-                 ReglasSistema=None):
+                 ReglasSistema=None, Confirmar=None):
         if Modo == "ingles":
             Modo = "profesor"
             Ingles = True
@@ -131,6 +131,7 @@ class Orquestador:
         self.Traza = []
         self.AlProgreso = AlProgreso
         self.AlFragmento = AlFragmento
+        self.Confirmar = Confirmar
         self.Instrucciones = (Instrucciones or "").strip()
         self.ReglasSistema = (ReglasSistema or "").strip()
         self._Nodos = None
@@ -638,13 +639,20 @@ class Orquestador:
             "- Permisos activos en terminal: " + "; ".join(Permisos) + ".",
             f"- Modo de acceso de terminal: {Acceso}.",
             f"- {Shell}: disponible en el escritorio del usuario. Si la "
-            f"terminal está activada, escribe el comando que quieras ejecutar "
-            "entre marcadores exactos: (-Venus)comando(Venus-). Usa un "
-            f"comando simple y típico de {Shell}, en texto plano: sin LaTeX, "
-            "sin fórmulas, sin `$` de matemáticas y sin bloques de código. "
-            "Venus lo pega en la terminal y devuelve la salida. Si está "
-            "desactivada, no prometas ejecutarlos. No mezcles bash y "
-            "PowerShell.",
+            f"terminal está activada, para ejecutar un comando usa "
+            "EXACTAMENTE este formato, con el comando dentro de un bloque de "
+            "código:\n"
+            "(-Venus)\n"
+            "```bash\n"
+            f"<comando de {Shell}>\n"
+            "```\n"
+            "(Venus-)\n"
+            "No pongas el comando en la misma línea de los marcadores ni en "
+            "texto plano: el render Markdown de la web borra «__» y la "
+            "indentación. Dentro del bloque los caracteres van literales: "
+            "«__», comillas, «$», comodines y saltos de línea. Venus lo pega "
+            "en la terminal y devuelve la salida. Si está desactivada, no "
+            "prometas ejecutarlos. No mezcles bash y PowerShell.",
             "- Responder en el idioma del usuario y con el formato pedido.",
             "- No inventar hechos; marcar lo comprobado, lo razonado y lo supuesto.",
             "- Seguridad, legalidad y verdad por encima de todo.",
@@ -761,6 +769,47 @@ class Orquestador:
             return str(Datos2["texto"]).strip()
         return Segunda or (str(Texto).strip() if Texto else Salida)
 
+    def _AsegurarBloqueComandosWeb(self, Nodo, Salida, MaxTokens):
+        """Pide a la web que repita un comando que no vino en bloque.
+
+        Un comando sin cerca de código pudo perder «__» o la indentación al
+        pasar por Markdown. No se ejecuta esa primera respuesta: se pide una
+        corrección y, si insiste, _ProcesarMarcadoresWeb la deja bloqueada.
+        """
+        for _Intento in range(2):
+            if not contrato.MarcadoresWebSinBloque(Salida):
+                break
+            self._Avisar("Venus · pidiendo el comando en bloque de código…")
+            Aviso = (
+                "[FORMATO] Tu respuesta anterior intentó ejecutar un comando "
+                "fuera de un bloque de código. Repite SOLO ese comando, sin "
+                "cambiar su contenido, con este formato exacto:\n"
+                "(-Venus)\n"
+                "```bash\n"
+                "<comando>\n"
+                "```\n"
+                "(Venus-)\n"
+                "El bloque es obligatorio: sin él la web borra «__» y la "
+                "indentación. No lo pongas en texto plano ni en la misma "
+                "línea de los marcadores.")
+            try:
+                Motor = getattr(Nodo, "Motor", None)
+                if Motor is not None:
+                    Motor.Directo = True
+                Nueva = Nodo.Completar(
+                    [{"role": "user", "content": Aviso}],
+                    MaxTokens=MaxTokens, SistemaExtra=None,
+                    IgnorarPrompts=True)
+            except Exception as Error:
+                logging.exception("No se pudo corregir el comando web")
+                self.Cambios.append(
+                    f"[AVISO] No se pudo pedir el comando en bloque: {Error}")
+                break
+            if not Nueva:
+                break
+            Salida = Nueva
+        return Salida
+
     def _ProcesarMarcadoresWeb(self, Texto):
         """Ejecuta (-Venus)comando(Venus-) o «TERMINAL: comando»."""
         if not Texto:
@@ -779,21 +828,33 @@ class Orquestador:
         from . import control
 
         def Reemplazo(M):
-            Comando = (M.group(1) or "").strip()
+            Contenido = M.group(1) or ""
+            Comando = contrato.DesenvolverComando(Contenido)
             if not Comando:
                 return "[COMANDO VACÍO]"
+            if not contrato.TieneBloqueCodigo(Contenido):
+                return ("[NO EJECUTADO: el comando no vino en un bloque de "
+                        "código; sin él la web puede borrar «__» y la "
+                        "indentación.]\n"
+                        f"$ {Comando}")
             if (self.Acceso == "lectura"
                     and not control.EsComandoLectura(Comando)):
                 return (f"[BLOQUEADO: acceso solo lectura]\n$ {Comando}")
-            if (self.Acceso == "escritura"
-                    and control.FueraDelEspacio(Comando)):
-                return (f"[BLOQUEADO: fuera del espacio de trabajo]\n"
-                        f"$ {Comando}")
-            if control.EsComandoDanino(Comando):
-                return (f"[BLOQUEADO: comando riesgoso; ejecútalo tú]\n"
-                        f"$ {Comando}")
+            # REGLA DE VENUS: en Acceso completo nunca se pide confirmación;
+            # en Escritura solo se pide si el comando sale del espacio.
+            if control.RequiereConfirmacionTerminal(Comando, self.Acceso):
+                if not callable(self.Confirmar):
+                    return ("[BLOQUEADO: fuera del espacio de trabajo; exige "
+                            f"confirmación]\n$ {Comando}")
+                if not self.Confirmar(
+                        "Venus quiere ejecutar fuera del espacio de trabajo:",
+                        [{"tipo": "terminal", "comando": Comando,
+                          "peligroso": True}]):
+                    return (f"[CANCELADO: el usuario no autorizó]\n$ {Comando}")
             try:
-                Salida = control.EjecutarTerminal(Comando, Autorizado=False)
+                # Ya pasó la política de permisos; incluye los comandos
+                # dañinos dentro del espacio o con Acceso completo.
+                Salida = control.EjecutarTerminal(Comando, Autorizado=True)
             except Exception as E:
                 return f"[ERROR AL EJECUTAR]\n$ {Comando}\n{E}"
             return (f"[VENUS EJECUTÓ]\n$ {Comando}\n"
@@ -837,6 +898,9 @@ class Orquestador:
             return ""
         if Rol == "P":
             self._AdjuntosPendientes = []
+            if self.Terminal:
+                Salida = self._AsegurarBloqueComandosWeb(
+                    Nodo, Salida, MaxTokens)
             Salida = self._ProcesarMarcadoresWeb(Salida)
         if self._VenusWeb and Rol == "P":
             Salida = self._AtenderFotoWeb(

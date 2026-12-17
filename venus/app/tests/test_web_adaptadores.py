@@ -1,6 +1,8 @@
 """Adaptadores web específicos y fallback universal."""
+import json
+
 from ia.codigo.web.motor_web import (AdaptadorGenerico, CargarAdaptador,
-                                    SitioDeUrl)
+                                    SelectorDetener, SitioDeUrl)
 
 
 def test_chatgpt_tiene_adaptador():
@@ -28,3 +30,20 @@ def test_generico_declara_subida():
     assert A.get("subir")
     assert A.get("subir_archivos")
     assert A.get("adjuntar")
+
+
+def test_deepseek_ignora_adaptador_viejo(monkeypatch, tmp_path):
+    """«.ds-markdown» a secas también lee el razonamiento de DeepThink."""
+    from ia.codigo.web import motor_web
+
+    (tmp_path / "deepseek.json").write_text(
+        json.dumps({
+            "sitio": "deepseek",
+            "respuesta": ".ds-markdown",
+            "detener": "button[aria-label*=\"Stop\"]",
+        }),
+        encoding="utf-8")
+    monkeypatch.setattr(motor_web, "CarpetaAdaptadores", lambda: tmp_path)
+    A = motor_web.CargarAdaptador("deepseek")
+    assert A["respuesta"] == ".ds-markdown.ds-assistant-message-main-content"
+    assert "role=\"button\"" in SelectorDetener(A)

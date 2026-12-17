@@ -1,2 +1,3 @@
-PERMISOS: ACCESO COMPLETO. Los comandos dañinos siguen pidiendo permiso al
-usuario.
+PERMISOS: ACCESO COMPLETO. Ejecuta cualquier comando sin pedir confirmación,
+incluidos los comandos dañinos. sudo sigue bloqueado porque necesita
+contraseña.

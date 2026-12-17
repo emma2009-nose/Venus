@@ -21,13 +21,16 @@ RAIZ = Path(__file__).resolve().parent
 
 #: DeepSeek mete el razonamiento dentro de .ds-markdown. Al leer la respuesta
 #: hay que quitar ese bloque o el agente recibe el "Thought" en vez del JSON.
+#: El selector de respuesta de DeepSeek ya apunta a la respuesta final
+#: (.ds-assistant-message-main-content); esto sigue siendo una red de
+#: seguridad para las variantes que anidan el razonamiento en el mismo nodo.
 EXCLUIR_TEXTO = (".ds-think-content, [class*=\"think-content\"], "
                  "[class*=\"reasoning-content\"]")
 sys.path.insert(0, str(RAIZ))
 
 from ia.codigo.web.motor_web import (
-    CargarAdaptador, SitioDeUrl, LeerCookiesFirefox, _DominiosDe,
-    SubirAdjuntos, ErrorWeb)
+    CargarAdaptador, SelectorDetener, SitioDeUrl, LeerCookiesFirefox,
+    _DominiosDe, SubirAdjuntos, ErrorWeb)
 from ia.codigo.web import navegadores, navegador_real
 from ia.codigo import vision
 from ia.codigo.web import captura
@@ -148,11 +151,13 @@ _JS_TEXTO = r"""
         if (!c.closest('pre')) envolver(c, '`');
     });
     copia.querySelectorAll('pre').forEach(pre => {
-        const frag = document.createDocumentFragment();
-        frag.appendChild(document.createTextNode('\n```\n'));
-        while (pre.firstChild) frag.appendChild(pre.firstChild);
-        frag.appendChild(document.createTextNode('\n```\n'));
-        pre.replaceWith(frag);
+        // El bloque tiene que seguir siendo un <pre>: si las vallas se
+        // meten como texto normal, innerText colapsa sus saltos de línea y
+        // el comando queda como «``` ls -la ```» en vez de un bloque válido.
+        const bloque = document.createElement('pre');
+        bloque.textContent = '```\n' +
+            (pre.innerText || pre.textContent || '') + '\n```';
+        pre.replaceWith(bloque);
     });
 
     const caja = document.createElement('div');
@@ -547,12 +552,11 @@ def main():
                         Emitido = Actual
                         UltimoCambio = time.monotonic()
                     Generando = False
-                    if A.get("detener"):
-                        try:
-                            Det = Pagina.locator(A["detener"])
-                            Generando = Det.count() > 0 and Det.first.is_visible()
-                        except Exception:
-                            Generando = False
+                    try:
+                        Det = Pagina.locator(SelectorDetener(A))
+                        Generando = Det.count() > 0 and Det.first.is_visible()
+                    except Exception:
+                        Generando = False
                     # Vía rápida: texto estable y sin botón «detener». Respaldo:
                     # el botón puede quedarse visible al terminar (DeepSeek) o
                     # la respuesta puede pausar (Claude/Gemini); se espera más.

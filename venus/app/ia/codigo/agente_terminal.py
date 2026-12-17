@@ -1,10 +1,9 @@
-import json
 import logging
 import re
 import time
 
-from . import biblioteca, control, limites, metricas
-from .contratos import REGLAS_TERMINAL
+from . import biblioteca, contrato, control, limites, metricas
+from .contratos import CONTRATO_LOCAL, REGLAS_TERMINAL
 from .ai import ErrorIA, NodoIA
 from .proveedores import CargarTodas
 from .prompt_ingles import TextoIngles
@@ -37,57 +36,75 @@ CÓMO TRABAJAS
 - Responde en español; no mezcles inglés salvo que el usuario lo pida.
 
 RESPUESTA
-Responde SOLO JSON, sin texto extra:
+Para ejecutar un comando, responde SOLO con este marcador y un bloque de
+código (dentro del bloque los caracteres van literales, sin escaparlos):
+(-Venus)
+```bash
+comando de shell
+```
+(Venus-)
+
+Para terminar sin ejecutar nada, responde SOLO JSON:
 {"accion":"responder","texto":"respuesta final"}
-{"accion":"terminal","comando":"comando de shell"}
+
+Un comando por turno. No uses JSON para los comandos: el bloque conserva
+guiones bajos (__init__), comillas, `$`, comodines y saltos de línea.
 """
 
 #: Instrucción extra cuando P es una IA web. El chat de la web no respeta los
 #: mensajes de sistema y contesta en prosa: el contrato se repite al final.
+#: El render Markdown de la web convierte «__...__» en negrita y estropea
+#: comandos como «__init__.py»; por eso los comandos van en bloque de código.
 CONTRATO_WEB = (
-    "\n\n[MODO WEB — RESPONDE SOLO JSON]\n"
+    "\n\n[MODO WEB — FORMATO DE RESPUESTA]\n"
     "El chat de la web no admite mensajes de sistema: obedece esta regla al "
-    "pie de la letra. Devuelve ÚNICAMENTE un objeto JSON, sin markdown, sin "
-    "explicaciones y sin texto antes ni después:\n"
-    '{"accion":"terminal","comando":"comando de shell"}\n'
+    "pie de la letra. El render Markdown de la web puede convertir «__» en "
+    "negrita; por eso NUNCA pongas un comando dentro de JSON ni de prosa.\n"
+    "Para ejecutar un comando responde SOLO con este marcador y un bloque "
+    "de código (sin escapar los caracteres):\n"
+    "(-Venus)\n"
+    "```bash\n"
+    "comando de shell\n"
+    "```\n"
+    "(Venus-)\n"
+    "Si ya terminaste, responde SOLO JSON dentro de un bloque de código:\n"
+    "```json\n"
     '{"accion":"responder","texto":"respuesta final"}\n'
-    "Si la respuesta no es JSON válido, Venus no puede ejecutarla."
+    "```\n"
+    "Un comando por turno. El bloque de código protege «__», «*», comillas, "
+    "«$» y saltos de línea; no los escapes a JSON."
 )
 
-_MARCADOR = re.compile(r"\(-Venus\)(.*?)\(Venus-\)", re.DOTALL)
 _BLOQUE = re.compile("\x60{3}[ \t]*[A-Za-z0-9_+-]*[ \t]*\n(.*?)\x60{3}",
                      re.DOTALL)
 _LINEA = re.compile(r"^[ \t]*(?:\$|>|comando[ \t]*:)[ \t]*(.+)$",
                     re.IGNORECASE | re.MULTILINE)
-_COMANDO_JSON = re.compile(r'"comando"\s*:\s*"((?:[^"\\]|\\.)*)"')
-
-
-def _DecodificarCadena(Texto):
-    try:
-        return json.loads('"' + Texto + '"')
-    except ValueError:
-        return Texto
 
 
 def ComandoDeTexto(Texto):
-    """Comando que quería ejecutar una respuesta en prosa (IA web).
+    """Comando que quería ejecutar una respuesta sin JSON válido.
 
-    El chat web no siempre obedece el contrato JSON: contesta en prosa y deja
-    el comando dentro. Se aceptan el marcador de Venus, un bloque de código,
-    una línea tipo «$ comando» o el trozo JSON «"comando": "..."».
+    Se acepta, por orden: el marcador de Venus (con o sin bloque de código),
+    un JSON de acción VÁLIDO, un bloque de código o una línea tipo
+    «$ comando». Si hay un JSON de acción roto (por ejemplo, comillas sin
+    escapar), no se extrae nada: ejecutar un fragmento sería peor que pedir
+    una corrección al modelo.
     """
     Texto = (Texto or "").strip()
     if not Texto:
         return ""
-    Coincidencia = _MARCADOR.search(Texto)
-    if Coincidencia:
-        return Coincidencia.group(1).strip()
-    Coincidencia = _COMANDO_JSON.search(Texto)
-    if Coincidencia:
-        return _DecodificarCadena(Coincidencia.group(1)).strip()
+    Comando = contrato.ComandoDeMarcador(Texto)
+    if Comando:
+        return Comando
+    Datos = contrato.ExtraerJson(Texto)
+    if (isinstance(Datos, dict)
+            and str(Datos.get("accion", "")).lower() == "terminal"):
+        return str(Datos.get("comando", "")).strip()
+    if contrato.PareceAccionJSON(Texto):
+        return ""
     Coincidencia = _BLOQUE.search(Texto)
     if Coincidencia:
-        return Coincidencia.group(1).strip()
+        return contrato.DesenvolverComando(Coincidencia.group(1))
     Coincidencia = _LINEA.search(Texto)
     if Coincidencia:
         return Coincidencia.group(1).strip()
@@ -136,11 +153,11 @@ class AgenteTerminal:
         self.AlProgreso = AlProgreso
         self.Confirmar = Confirmar
         self.InstruccionesChat = (Instrucciones or "").strip()
-        # lectura | escritura | completo (solo aplica con SoloPeligrosos).
+        # lectura | escritura | completo. La regla de confirmación vive en
+        # control.RequiereConfirmacionTerminal.
         self.Permisos = (Permisos if Permisos in control.NIVELES_PERMISO
                          else "escritura")
-        # True (Normal y Profesor): los comandos normales se ejecutan sin
-        # preguntar y solo los dañinos piden autorización.
+        # Se conserva por compatibilidad de las llamadas existentes.
         self.SoloPeligrosos = bool(SoloPeligrosos)
         self.Parar = Parar
         self.Ingles = bool(Ingles)
@@ -171,8 +188,6 @@ class AgenteTerminal:
                 pass
 
     def _LineaPermisos(self):
-        if not self.SoloPeligrosos:
-            return ""
         DesdeBiblioteca = biblioteca.PromptPermisoTerminal(
             self.Permisos, limites.varianteDe(self.Nivel))
         if DesdeBiblioteca:
@@ -184,43 +199,31 @@ class AgenteTerminal:
                     "al usuario qué haría falta y que cambie el permiso.\n")
         if self.Permisos == "escritura":
             return ("\nPERMISOS: ESCRITURA EN EL ESPACIO DE TRABAJO. Puedes "
-                    "crear y modificar dentro de la carpeta de trabajo; "
-                    "fuera de ella y para comandos dañinos se pide permiso "
-                    "al usuario.\n")
-        return ("\nPERMISOS: ACCESO COMPLETO. Ejecuta sin pedir confirmación. "
-                "sudo sigue bloqueado porque necesita contraseña.\n")
+                    "crear y modificar dentro de la carpeta de trabajo. Solo "
+                    "se pide confirmación si el comando sale de ese espacio.\n")
+        return ("\nPERMISOS: ACCESO COMPLETO. Ejecuta sin pedir confirmación, "
+                "incluso comandos dañinos. sudo sigue bloqueado porque "
+                "necesita contraseña.\n")
 
     def _Parado(self):
         return callable(self.Parar) and self.Parar()
 
     @staticmethod
     def _Json(Texto):
-        """Extrae el primer objeto JSON con clave «accion»."""
-        for Base in (Texto or "", (Texto or "").replace("\\'", "'")):
-            for Indice, Caracter in enumerate(Base):
-                if Caracter != "{":
-                    continue
-                try:
-                    Datos, _ = json.JSONDecoder().raw_decode(Base[Indice:])
-                except ValueError:
-                    continue
-                if isinstance(Datos, dict) and "accion" in Datos:
-                    return Datos
-        return None
+        """Extrae el primer objeto JSON de acción con tolerancia razonable."""
+        return contrato.ExtraerJson(Texto)
 
     def _AccionDeRespaldo(self, Salida):
-        """Acción deducida de una respuesta en prosa (típico de IA web).
+        """Acción deducida de un marcador o bloque (web y API/local).
 
-        Solo se aplica a P web: el chat de la web contesta en prosa y deja el
-        comando dentro del texto. Se registra el texto crudo para diagnosticar.
+        El marcador con bloque de código es el camino fiable para comandos
+        con comillas, «__», comodines o saltos. Se registra el texto crudo.
         """
-        if not getattr(self.Nodo, "EsWeb", False):
-            return None
-        logging.warning("AgenteTerminal web: respuesta sin JSON: %s",
+        logging.warning("AgenteTerminal: respuesta sin JSON: %s",
                         (Salida or "")[:600])
         Comando = ComandoDeTexto(Salida)
         if Comando:
-            self._Avisar("Venus · usando el comando que respondió la web…")
+            self._Avisar("Venus · usando el comando del marcador…")
             return {"accion": "terminal", "comando": Comando}
         return None
 
@@ -271,7 +274,8 @@ class AgenteTerminal:
             if getattr(self.Nodo, "EsWeb", False):
                 Prefijo = (Prefijo or "") + CONTRATO_WEB
             else:
-                Prefijo = (Prefijo or "") + "\n\n" + REGLAS_TERMINAL
+                Prefijo = ((Prefijo or "") + "\n\n" + REGLAS_TERMINAL
+                           + "\n\n" + CONTRATO_LOCAL)
             Ventana = limites.turnosHistorial(self.Nivel) * 2
             Piezas = [
                 ("OBJETIVO", Objetivo, 100),
@@ -299,26 +303,56 @@ class AgenteTerminal:
             except ErrorIA as Error:
                 return f"Venus no pudo responder: {Error}"
             Salida = Salida if isinstance(Salida, str) else str(Salida or "")
-            Datos = self._Json(Salida)
+            Datos = None
+            # Un marcador explícito que ocupa toda la respuesta manda sobre
+            # cualquier JSON que el propio comando pueda contener.
+            Comando = contrato.ComandoExplicito(Salida)
+            if Comando:
+                Datos = {"accion": "terminal", "comando": Comando}
+            else:
+                Datos = self._Json(Salida)
+                if Datos is None:
+                    Datos = self._AccionDeRespaldo(Salida)
+            if (Datos is not None
+                    and getattr(self.Nodo, "EsWeb", False)
+                    and not contrato.TieneBloqueCodigo(Salida)
+                    and contrato.AccionTieneTerminal(Datos)):
+                # La web pudo borrar «__» o la indentación al renderizar el
+                # comando como texto. Se pide de nuevo dentro de un bloque.
+                Datos = None
             if Datos is None:
-                Datos = self._AccionDeRespaldo(Salida)
-            if Datos is None:
-                if (getattr(self.Nodo, "EsWeb", False)
-                        and self._Correcciones < 2):
-                    # La IA web contestó en prosa: se le pide el JSON otra vez.
+                if self._Correcciones < 2:
                     self._Correcciones += 1
-                    Historial.append(
-                        "FORMATO: tu respuesta anterior no fue JSON válido. "
-                        "Responde SOLO con un objeto JSON de acción, por "
-                        'ejemplo {"accion":"terminal","comando":"ls -la"}. '
-                        "Nada de prosa ni markdown.")
+                    if getattr(self.Nodo, "EsWeb", False):
+                        Aviso = (
+                            "FORMATO: tu respuesta anterior no se pudo leer "
+                            "como una acción válida. Para un comando responde "
+                            "SOLO con (-Venus), un bloque de código con el "
+                            "comando y (Venus-). No pongas el comando en JSON "
+                            "ni fuera de un bloque de código. Si no es un "
+                            "comando, responde SOLO con JSON válido dentro de "
+                            "un bloque ```json```. Nada de prosa.")
+                    else:
+                        Aviso = (
+                            "FORMATO: tu respuesta anterior no se pudo leer "
+                            "como JSON válido. Si es un comando, responde "
+                            "SOLO con (-Venus), un bloque de código con el "
+                            "comando y (Venus-); así las comillas, «__», «$» "
+                            "y los saltos no se escapan mal. Si no es un "
+                            "comando, responde SOLO con JSON válido. Nada de "
+                            "prosa.")
+                    Historial.append(Aviso)
+                    self._Avisar("Venus · corrigiendo el formato…")
                     continue
-                return Salida.strip() or "Venus no devolvió una acción válida."
+                return ("Venus no pudo interpretar la respuesta de la IA como "
+                        "un comando o una respuesta válida. Inténtalo de nuevo.")
+            # Si hubo una corrección, este turno ya quedó limpio.
+            self._Correcciones = 0
             Accion = str(Datos.get("accion", "")).lower()
             if Accion == "responder":
                 TextoRespuesta = str(Datos.get("texto", "")).strip()
                 Afirma = _AfirmaHaberActuado(TextoRespuesta)
-                EnLectura = (self.SoloPeligrosos and self.Permisos == "lectura"
+                EnLectura = (self.Permisos == "lectura"
                              and "lectura" in TextoRespuesta.lower())
                 if (self.Comandos == 0 and self._Nudges < 2 and not EnLectura
                         and (_PareceConsejo(TextoRespuesta) or Afirma
@@ -346,10 +380,11 @@ class AgenteTerminal:
                 if Comando.lower().startswith("sudo "):
                     # sudo no puede pedir contraseña aquí; pkexec sí.
                     Comando = "pkexec " + Comando[5:].lstrip()
+                # REGLA DE VENUS: con Acceso completo NUNCA se pide
+                # confirmación; con Escritura SOLO se pide si el comando sale
+                # del espacio de trabajo. La decisión vive en control.
                 Autorizado = False
-                if self.SoloPeligrosos and self.Permisos == "completo":
-                    Autorizado = True
-                elif self.SoloPeligrosos and self.Permisos == "lectura":
+                if self.Permisos == "lectura":
                     if not control.EsComandoLectura(Comando):
                         self._Avisar("Venus · bloqueado (solo lectura)")
                         Historial.append(
@@ -358,44 +393,22 @@ class AgenteTerminal:
                             "Usa solo comandos de lectura o explica al "
                             "usuario qué habría que hacer.")
                         continue
-                elif self.SoloPeligrosos:
-                    Fuera = (self.Permisos == "escritura"
-                             and control.FueraDelEspacio(Comando))
-                    if Fuera and not control.EsComandoDanino(Comando):
-                        if not callable(self.Confirmar):
-                            return ("Este comando toca archivos fuera del "
-                                    "espacio de trabajo y exige confirmación.")
-                        if not self.Confirmar(
-                                "Venus quiere modificar algo fuera del "
-                                "espacio de trabajo:",
-                                [{"tipo": "terminal", "comando": Comando,
-                                  "peligroso": True}]):
-                            return "Comando cancelado por el usuario."
-                    if control.EsComandoDanino(Comando):
-                        if not callable(self.Confirmar):
-                            return ("Este comando puede ser dañino y exige "
-                                    "confirmación del usuario. Activa el "
-                                    "diálogo de confirmación e inténtalo "
-                                    "de nuevo.")
-                        if not self.Confirmar(
-                                "Venus quiere ejecutar un comando que puede "
-                                "ser dañino:",
-                                [{"tipo": "terminal", "comando": Comando,
-                                  "peligroso": True}]):
-                            return "Comando cancelado por el usuario."
-                        Autorizado = True
-                else:
+                elif control.RequiereConfirmacionTerminal(
+                        Comando, self.Permisos):
                     if not callable(self.Confirmar):
-                        return ("La terminal exige confirmación del usuario. "
-                                "Activa el diálogo de confirmación e inténtalo de nuevo.")
-                    Peligroso = (control.EsComandoDanino(Comando)
-                                 or control.TocaRutaProtegida(Comando))
+                        return ("Este comando sale del espacio de trabajo y "
+                                "exige confirmación.")
                     if not self.Confirmar(
-                            "Venus quiere ejecutar en la terminal:",
+                            "Venus quiere ejecutar fuera del espacio de "
+                            "trabajo:",
                             [{"tipo": "terminal", "comando": Comando,
-                              "peligroso": Peligroso}]):
+                              "peligroso": True}]):
                         return "Comando cancelado por el usuario."
-                    Autorizado = Peligroso
+                    Autorizado = True
+                else:
+                    # Acceso completo, o escritura dentro del espacio: los
+                    # comandos dañinos también se ejecutan sin diálogo.
+                    Autorizado = True
                 self._Avisar("Venus · ejecutando en terminal…")
                 Resultado = control.EjecutarTerminal(Comando, Autorizado=Autorizado)
                 self.Comandos += 1

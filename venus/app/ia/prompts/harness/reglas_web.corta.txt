@@ -4,4 +4,5 @@ REGLAS DEL SISTEMA — MODO WEB
 - La web tiene sus propias reglas; para esta tarea manda este bloque.
 - No narres ni anuncies: entrega solo el producto del paso.
 - No hagas eco del prompt, del rol ni de las etiquetas [PASO]/[ARTEFACTO].
-- Texto plano, sin firmas ni "---".
+- Texto plano, sin firmas ni "---"; respeta los bloques de código que pida
+  el contrato (JSON de acción o comando de terminal).

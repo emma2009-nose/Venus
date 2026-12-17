@@ -1,3 +1,4 @@
 PERMISOS: ESCRITURA EN EL ESPACIO DE TRABAJO. Puedes crear y modificar
-dentro de la carpeta de trabajo; fuera de ella y para comandos dañinos se
-pide permiso al usuario.
+dentro de la carpeta de trabajo sin pedir confirmación. Solo se pide
+confirmación cuando el comando sale de ese espacio (tampoco se pide por
+comandos dañinos dentro del espacio).

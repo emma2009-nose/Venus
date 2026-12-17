@@ -205,7 +205,7 @@ def test_marcador_venus_ejecuta_y_reemplaza(monkeypatch):
 
     monkeypatch.setattr(control, "EjecutarTerminal", Falso)
     O = F.Orquestador("normal", Terminal=True, Acceso="completo")
-    Texto = "Mira:\n(-Venus)ls -la(Venus-)\nListo."
+    Texto = ("Mira:\n(-Venus)\n```bash\nls -la\n```\n(Venus-)\nListo.")
     Salida = O._ProcesarMarcadoresWeb(Texto)
     assert Visto["comando"] == "ls -la"
     assert "salida-de-prueba" in Salida
@@ -225,7 +225,8 @@ def test_marcador_venus_bloquea_si_es_lectura(monkeypatch):
                         lambda *A, **K: (_ for _ in ()).throw(
                             AssertionError("no debía ejecutar")))
     O = F.Orquestador("normal", Terminal=True, Acceso="lectura")
-    Salida = O._ProcesarMarcadoresWeb("(-Venus)rm -rf /tmp/x(Venus-)")
+    Salida = O._ProcesarMarcadoresWeb(
+        "(-Venus)\n```bash\nrm -rf /tmp/x\n```\n(Venus-)")
     assert "BLOQUEADO" in Salida
     assert "solo lectura" in Salida
 
@@ -233,8 +234,93 @@ def test_marcador_venus_bloquea_si_es_lectura(monkeypatch):
 def test_habilidades_web_explican_el_marcador():
     O = F.Orquestador("normal", Terminal=True)
     H = O._HabilidadesWeb("P")
-    assert "(-Venus)comando(Venus-)" in H
+    assert "(-Venus)" in H
+    assert "```bash" in H
+    assert "bloque de código" in H
     assert "texto plano" in H
+
+
+class _NodoWebNormal:
+    Proveedor = SimpleNamespace(Id=4, Tipo="web", ChatWeb="",
+                                ChatUrlWeb="")
+    ModeloActivo = "modelo"
+
+    def __init__(self, Respuestas):
+        self.Motor = SimpleNamespace(Directo=False)
+        self.Respuestas = list(Respuestas)
+        self.Llamadas = []
+
+    def Completar(self, Mensajes, MaxTokens=None, SistemaExtra=None,
+                  IgnorarPrompts=True, AlFragmento=None, Adjuntos=None):
+        self.Llamadas.append(Mensajes[-1]["content"])
+        return self.Respuestas.pop(0)
+
+
+def _LlamarNormalWeb(monkeypatch, Nodo):
+    monkeypatch.setattr(F.metricas, "registrar", lambda *A, **K: None)
+    monkeypatch.setattr(F, "Anotar", lambda *A, **K: None)
+    O = F.Orquestador("normal", Terminal=True, Acceso="completo")
+    O._Avisar = lambda M: None
+    O._Niveles = {"P": "apiGratis"}
+    O._Reparto = {"P": "corta"}
+    O._Familia = None
+    O.TextoActual = "hola"
+    O._Nodos = {"P": Nodo}
+    return O, O._Llamar("P", "NORMAL_RESPUESTA",
+                        {"prefijo": ["PREFIJO"],
+                         "piezas": [("PEDIDO", "hola")]})
+
+
+def test_web_normal_reintenta_comando_sin_bloque(monkeypatch):
+    from ia.codigo import control
+    Ejecutados = []
+    monkeypatch.setattr(
+        control, "EjecutarTerminal",
+        lambda Comando, Autorizado=False: (
+            Ejecutados.append((Comando, Autorizado)) or "ok"))
+    Nodo = _NodoWebNormal([
+        "(-Venus)rm -rf /tmp/x(Venus-)",
+        "(-Venus)\n```bash\nls\n```\n(Venus-)",
+    ])
+    _O, Salida = _LlamarNormalWeb(monkeypatch, Nodo)
+    assert Ejecutados == [("ls", True)]
+    assert "VENUS EJECUTÓ" in Salida
+    assert len(Nodo.Llamadas) == 2
+    assert "bloque de código" in Nodo.Llamadas[-1]
+
+
+def test_web_normal_ignora_cabecera_de_bloque(monkeypatch):
+    from ia.codigo import control
+    Ejecutados = []
+    monkeypatch.setattr(
+        control, "EjecutarTerminal",
+        lambda Comando, Autorizado=False: (
+            Ejecutados.append((Comando, Autorizado)) or "ok"))
+    Nodo = _NodoWebNormal([
+        "(-Venus)\n\nbash\nCopy\nDownload\n```bash\n"
+        "cd /tmp && echo __init__\n```\n(Venus-)",
+    ])
+    _O, Salida = _LlamarNormalWeb(monkeypatch, Nodo)
+    assert Ejecutados == [("cd /tmp && echo __init__", True)]
+    assert "VENUS EJECUTÓ" in Salida
+    assert len(Nodo.Llamadas) == 1
+
+
+def test_web_normal_bloquea_si_siguen_sin_bloque(monkeypatch):
+    from ia.codigo import control
+    Ejecutados = []
+    monkeypatch.setattr(
+        control, "EjecutarTerminal",
+        lambda Comando, Autorizado=False: Ejecutados.append(Comando) or "ok")
+    Nodo = _NodoWebNormal([
+        "(-Venus)ls(Venus-)",
+        "(-Venus)ls(Venus-)",
+        "(-Venus)ls(Venus-)",
+    ])
+    _O, Salida = _LlamarNormalWeb(monkeypatch, Nodo)
+    assert Ejecutados == []
+    assert "NO EJECUTADO" in Salida
+    assert len(Nodo.Llamadas) == 3
 
 
 def test_sufijo_idioma_respeta_nivel():

@@ -1372,14 +1372,22 @@ class VentanaMemoriza:
     def _Confirmar(self, Resumen, Acciones):
         if self._PararVenus.is_set():
             return False
-        # En Venus, y cuando el usuario pidió la terminal explícitamente,
-        # los comandos de terminal se ejecutan sin diálogo. Un comando marcado
-        # como dañino (Normal y Profesor) siempre pregunta.
-        Peligroso = any(A.get("peligroso") for A in (Acciones or [])
-                        if isinstance(A, dict))
-        if (not Peligroso and _SoloTerminal(Acciones)
-                and (self.Modo == "venus" or self._TerminalExplicita)):
-            return True
+        # REGLA DE VENUS: con Acceso completo nunca se pide confirmación; con
+        # Escritura solo se pide si el comando sale del espacio de trabajo.
+        # La última palabra es de la política común, aunque un llamador
+        # antiguo intente mostrar el diálogo.
+        Terminales = [A for A in (Acciones or []) if isinstance(A, dict)]
+        if _SoloTerminal(Terminales):
+            if self.PermisoTerminal == "lectura":
+                if not all(Controlador.EsComandoLectura(
+                        A.get("comando", "")) for A in Terminales):
+                    return False
+                return True
+            if all(not Controlador.RequiereConfirmacionTerminal(
+                    A.get("comando", ""), self.PermisoTerminal)
+                    for A in Terminales):
+                return True
+        Peligroso = any(A.get("peligroso") for A in Terminales)
         Detalle = "\n".join(
             f"· {A.get('tipo')}: {A.get('comando') or A.get('texto') or A.get('tecla') or ''}"
             for A in Acciones if isinstance(A, dict))
@@ -2990,7 +2998,8 @@ class VentanaMemoriza:
                             Acceso=self.PermisoTerminal,
                             CompartirCuadernos=self.CompartirMemoria,
                             Adjuntos=list(AdjuntosEnvio),
-                            ReglasSistema=ReglasCalendario)
+                            ReglasSistema=ReglasCalendario,
+                            Confirmar=self._Confirmar)
                         Respuesta = OrquestadorObj.Preguntar(
                             PreguntaConCalendario)
                         if Cancelar.is_set() or Solicitud != self._Solicitud:

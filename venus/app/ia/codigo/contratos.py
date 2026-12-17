@@ -26,9 +26,19 @@ REGLAS_TERMINAL = (
 )
 
 CONTRATO_LOCAL = (
-    "[CONTRATO LOCAL — RESPONDE SOLO JSON]\n"
-    "Una acción por turno. Sin prosa, sin markdown, sin explicaciones:\n"
-    '{"accion":"terminal","comando":"comando de shell"}\n'
+    "[CONTRATO LOCAL — FORMATO DE RESPUESTA]\n"
+    "Una acción por turno. Sin prosa y sin explicaciones.\n"
+    "Para ejecutar un comando de terminal responde SOLO con este marcador y "
+    "un bloque de código. Dentro del bloque los caracteres van literales "
+    "(sin escaparlos a JSON):\n"
+    "(-Venus)\n"
+    "```bash\n"
+    "comando de shell\n"
+    "```\n"
+    "(Venus-)\n"
+    "Así se conservan «__init__», comillas, «$», comodines y saltos de "
+    "línea. No pongas el comando dentro de JSON.\n"
+    "Para el resto de acciones responde SOLO JSON válido:\n"
     '{"accion":"responder","texto":"resultado final"}\n'
     '{"accion":"capturar","cantidad":1}\n'
     '{"accion":"pedir_vision"}\n'

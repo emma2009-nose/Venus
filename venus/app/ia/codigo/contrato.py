@@ -11,6 +11,20 @@ Los marcadores de texto son la alternativa al JSON cuando la web no obedece:
 
     TERMINAL: ls -la ~/Descargas
     FOTO: pedir
+
+Para un comando que contenga comillas, «__», «*», saltos de línea o barras
+invertidas se prefiere el marcador con bloque de código:
+
+    (-Venus)
+    ```bash
+    cat > __init__.py <<'EOF'
+    ...
+    EOF
+    ```
+    (Venus-)
+
+El bloque preserva los caracteres literales y evita que el render Markdown de
+la web convierta los guiones bajos en negritas.
 """
 from __future__ import annotations
 
@@ -35,6 +49,19 @@ _ANUNCIO = re.compile(
 #: Cerca de bloque de código con etiqueta json.
 _CERCA = re.compile(r"^[ \t]*```(?:json)?[ \t]*\n(.*?)\n[ \t]*```[ \t]*$",
                     re.DOTALL | re.IGNORECASE)
+#: Cerca de bloque de código con cualquier lenguaje (bash, sh, powershell…).
+_CERCA_COMANDO = re.compile(
+    r"^[ \t]*(`{3,}|~{3,})[ \t]*[A-Za-z0-9_+.-]*[ \t]*\n"
+    r"(.*?)\n[ \t]*\1[ \t]*$",
+    re.DOTALL)
+#: Bloque de código aunque tenga cabecera/ruido de la web alrededor
+#: (DeepSeek añade «bash», «Copy» y «Download» antes del <pre>).
+_BLOQUE_COMANDO = re.compile(
+    r"(`{3,}|~{3,})[ \t]*[A-Za-z0-9_+.-]*[ \t]*\n"
+    r"(.*?)\n[ \t]*\1",
+    re.DOTALL)
+#: Comienza un JSON de acción (aunque esté mal escapado).
+_JSON_ACCION = re.compile(r'"accion"\s*:', re.IGNORECASE)
 #: Coma final antes de cierre: el error de JSON más común.
 _COMA_FINAL = re.compile(r",(\s*[}\]])")
 
@@ -100,6 +127,66 @@ def ExtraerJson(Texto):
                         if Datos is not None:
                             return Datos
     return None
+
+
+def DesenvolverComando(Texto):
+    """Devuelve el comando limpio que hay dentro de un bloque de código.
+
+    Acepta el bloque como único contenido o con texto extra alrededor: la web
+    añade cabeceras como «bash», «Copy» y «Download» antes del <pre>. En ese
+    caso se queda solo con el interior de la cerca. Si no hay cerca, quita
+    unas comillas invertidas que envuelvan todo el texto.
+    """
+    Texto = (Texto or "").strip()
+    if not Texto:
+        return ""
+    Cerca = _CERCA_COMANDO.fullmatch(Texto)
+    if Cerca:
+        return Cerca.group(2).strip()
+    Bloque = _BLOQUE_COMANDO.search(Texto)
+    if Bloque:
+        return Bloque.group(2).strip()
+    if (len(Texto) >= 2 and Texto.startswith("`") and Texto.endswith("`")
+            and Texto.count("`") == 2):
+        return Texto[1:-1].strip()
+    return Texto
+
+
+def ComandoDeMarcador(Texto):
+    """Comando de un marcador ``(-Venus)...(Venus-)``, ya sin cerca externa.
+
+    No acepta prosa suelta: el marcador debe ser explícito. Devuelve "" si no
+    hay marcador o si está vacío.
+    """
+    Coincidencia = _MARCADOR_VENUS.search(Texto or "")
+    if not Coincidencia:
+        return ""
+    return DesenvolverComando(Coincidencia.group(1))
+
+
+def ComandoExplicito(Texto):
+    """Comando de un marcador que ocupa TODA la respuesta.
+
+    Se usa para dar prioridad al marcador sobre el JSON: un comando puede
+    contener por dentro un texto que parezca JSON y no debe confundirse con
+    una acción. Si hay prosa alrededor, no es explícito y devuelve "".
+    """
+    Base = (Texto or "").strip()
+    if not (Base.startswith("(-Venus)") and Base.endswith("(Venus-)")):
+        # Un bloque de código puede envolver TODO el marcador. No se busca un
+        # bloque interno: ahí estaría el comando, no el marcador.
+        Cerca = _CERCA_COMANDO.fullmatch(Base)
+        if not Cerca:
+            return ""
+        Base = Cerca.group(2).strip()
+    if not (Base.startswith("(-Venus)") and Base.endswith("(Venus-)")):
+        return ""
+    return ComandoDeMarcador(Base)
+
+
+def PareceAccionJSON(Texto):
+    """True si el texto intenta ser un JSON de acción aunque sea inválido."""
+    return bool(_JSON_ACCION.search(Texto or ""))
 
 
 def _Lineas(Texto):
@@ -185,3 +272,44 @@ def MarcadorATexto(Texto):
     if not Datos or Datos.get("accion") != "terminal":
         return Texto
     return f"(-Venus){Datos['comando']}(Venus-)"
+
+
+def TieneBloqueCodigo(Texto):
+    """True si el texto trae una cerca de código (``` o ~~~).
+
+    La web debe devolver los comandos dentro de una cerca: el render Markdown
+    puede borrar «__» y la indentación si el comando va en texto plano.
+    """
+    Base = Texto or ""
+    return "```" in Base or "~~~" in Base
+
+
+def AccionTieneTerminal(Datos):
+    """True si la acción (o alguna de sus subacciones) es de terminal."""
+    if not isinstance(Datos, dict):
+        return False
+    Accion = str(Datos.get("accion", "")).lower()
+    if Accion == "terminal":
+        return True
+    if Accion == "actuar":
+        Acciones = Datos.get("acciones")
+        return isinstance(Acciones, list) and any(
+            isinstance(Elemento, dict)
+            and str(Elemento.get("tipo", "")).lower() == "terminal"
+            for Elemento in Acciones)
+    return False
+
+
+def MarcadoresWebSinBloque(Texto):
+    """True si hay un marcador de comando web sin bloque de código.
+
+    La comprobación es deliberadamente estricta: si falta la cerca, Venus no
+    sabe qué guiones bajos o espacios borró el render de la web. No se debe
+    ejecutar ese comando; se pide de nuevo en bloque de código.
+    """
+    Base = MarcadorATexto(Texto or "")
+    for Coincidencia in _MARCADOR_VENUS.finditer(Base):
+        Contenido = Coincidencia.group(1) or ""
+        if not TieneBloqueCodigo(Contenido):
+            return True
+    return False
