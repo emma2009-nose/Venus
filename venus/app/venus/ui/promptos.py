@@ -32,7 +32,7 @@ class VentanaPromptos:
         self.Pal = tokens.Paleta()
 
         self.Ventana = tk.Toplevel(VentanaPadre)
-        self.Ventana.title("Prompts e instrucciones")
+        self.Ventana.title("Prompts, overrides e instrucciones")
         self.Ventana.configure(bg=self.Pal["fondo"])
         self.Ventana.geometry("980x780")
         try:
@@ -52,7 +52,7 @@ class VentanaPromptos:
         Caja = tk.Frame(self.Ventana, bg=Pal["fondo"])
         Caja.pack(fill=tk.BOTH, expand=True, padx=14, pady=10)
 
-        tk.Label(Caja, text="Prompts e instrucciones — " + Roles[self.IdActual]["nombre"],
+        tk.Label(Caja, text="Prompts e instrucciones — oficiales y overrides — " + Roles[self.IdActual]["nombre"],
                  bg=Pal["fondo"], fg=Pal["texto"],
                  font=("DejaVu Sans", 15, "bold")).pack(anchor="w")
 
@@ -120,6 +120,16 @@ class VentanaPromptos:
                   font=("DejaVu Sans", 10, "bold"), fg=Pal["fondo"],
                   bg=Pal["oro"], relief="flat", bd=0,
                   padx=14, pady=3).pack(side=tk.LEFT)
+        tk.Button(FilaGuardar, text="Guardar como override",
+                  command=self._GuardarComoOverride,
+                  font=("DejaVu Sans", 9), fg=Pal["texto"],
+                  bg=Pal["superficie"], relief="flat", bd=0,
+                  padx=8, pady=3).pack(side=tk.LEFT, padx=(8, 0))
+        tk.Button(FilaGuardar, text="Volver a oficial",
+                  command=self._VolverAOficial,
+                  font=("DejaVu Sans", 9), fg=Pal["texto"],
+                  bg=Pal["superficie"], relief="flat", bd=0,
+                  padx=8, pady=3).pack(side=tk.LEFT, padx=4)
         self.EtiquetaEditor = tk.Label(
             FilaGuardar, text="", bg=Pal["fondo"], fg=Pal["medio"],
             font=("DejaVu Sans", 9))
@@ -168,6 +178,19 @@ class VentanaPromptos:
                     Ident = self.Arbol.insert(Padre, "end", text=Ruta.name)
                     Nodos[Ident] = Ruta
         Agregar(Raiz)
+        Overrides = catalogo.RutaOverrides()
+        try:
+            ArchivosOverrides = sorted(Overrides.rglob("*.txt")) if Overrides else []
+        except OSError:
+            ArchivosOverrides = []
+        if ArchivosOverrides:
+            IdentRaiz = self.Arbol.insert(
+                "", "end", text="▸ Overrides activos (" + str(len(ArchivosOverrides)) + ")")
+            Nodos[IdentRaiz] = None
+            for RutaHijo in ArchivosOverrides:
+                Rel = RutaHijo.relative_to(Overrides).as_posix()
+                Ident = self.Arbol.insert(IdentRaiz, "end", text=Rel)
+                Nodos[Ident] = RutaHijo
         self._NodosArbol = Nodos
 
     def _AlternarPrompts(self):
@@ -193,7 +216,95 @@ class VentanaPromptos:
         self._RutaPrompt = Ruta
         self.Editor.delete("1.0", tk.END)
         self.Editor.insert("1.0", Texto)
-        self.EtiquetaEditor.config(text=f"Editando prompt: {Ruta.relative_to(catalogo.RUTA)}")
+        try:
+            Rel = Ruta.relative_to(catalogo.RutaOverrides()).as_posix()
+            self.EtiquetaEditor.config(text=f"Editando override: {Rel}")
+        except ValueError:
+            try:
+                Rel = Ruta.relative_to(catalogo.RUTA).as_posix()
+                Activo = (catalogo.RutaOverrides() / Rel).is_file()
+                Sufijo = " (tiene override activo)" if Activo else ""
+                self.EtiquetaEditor.config(
+                    text=f"Editando prompt oficial: {Rel}{Sufijo}")
+            except ValueError:
+                self.EtiquetaEditor.config(text=f"Editando: {Ruta.name}")
+
+    def _RutaOficialSeleccionada(self):
+        Ruta = self._RutaPrompt
+        if Ruta is None:
+            messagebox.showinfo("Overrides", "Elige un prompt oficial primero.",
+                                parent=self.Ventana)
+            return None
+        try:
+            Rel = Ruta.relative_to(catalogo.RUTA)
+        except ValueError:
+            messagebox.showinfo("Overrides",
+                                "El archivo seleccionado ya es un override.",
+                                parent=self.Ventana)
+            return None
+        return Rel
+
+    def _GuardarComoOverride(self):
+        Rel = self._RutaOficialSeleccionada()
+        if Rel is None:
+            return
+        Texto = self._TextoEditor()
+        if not Texto:
+            messagebox.showinfo("Overrides", "El editor está vacío.",
+                                parent=self.Ventana)
+            return
+        try:
+            Ruta = catalogo.RutaOverrides() / Rel
+            Ruta.parent.mkdir(parents=True, exist_ok=True)
+            Ruta.write_text(Texto + "\n", encoding="utf-8")
+        except OSError as E:
+            messagebox.showerror("Overrides", f"No se pudo guardar:\n{E}",
+                                 parent=self.Ventana)
+            return
+        self._PoblarArbol()
+        self._AbrirDelArbol()
+        self._ActualizarPreview()
+        self.EtiquetaEditor.config(text="Override guardado. Se usa en lugar del oficial.")
+
+    def _VolverAOficial(self):
+        Ruta = self._RutaPrompt
+        if Ruta is None:
+            messagebox.showinfo("Overrides", "Elige un prompt primero.",
+                                parent=self.Ventana)
+            return
+        Candidata = None
+        try:
+            Rel = Ruta.relative_to(catalogo.RutaOverrides())
+            Candidata = Ruta
+        except ValueError:
+            try:
+                Rel = Ruta.relative_to(catalogo.RUTA)
+                Candidata = catalogo.RutaOverrides() / Rel
+            except ValueError:
+                pass
+        if Candidata is None:
+            messagebox.showinfo("Overrides", "No hay un override asociado.",
+                                parent=self.Ventana)
+            return
+        if not Candidata.is_file():
+            messagebox.showinfo("Overrides", "Este prompt no tiene override.",
+                                parent=self.Ventana)
+            return
+        if not messagebox.askyesno(
+                "Overrides", "¿Eliminar el override y volver al prompt oficial?",
+                parent=self.Ventana):
+            return
+        try:
+            Candidata.unlink()
+        except OSError as E:
+            messagebox.showerror("Overrides", f"No se pudo borrar:\n{E}",
+                                 parent=self.Ventana)
+            return
+        self._PoblarArbol()
+        self._RutaPrompt = None
+        self.Editor.delete("1.0", tk.END)
+        self.EtiquetaEditor.config(text="Override eliminado. Vuelve a elegir el prompt.")
+        self._ActualizarPreview()
 
     def _AbrirCarpeta(self):
         AbrirConSistema(str(catalogo.RUTA))

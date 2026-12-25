@@ -14,6 +14,7 @@ Sale con código 1 si falta una pieza, está vacía o tiene BOM/CRLF.
 import argparse
 import hashlib
 import json
+import re
 import sys
 import unicodedata
 from pathlib import Path
@@ -23,6 +24,7 @@ if str(RAIZ) not in sys.path:
     sys.path.insert(0, str(RAIZ))
 
 from ia.codigo import biblioteca, limites, prompt_especial, prompt_ingles  # noqa: E402
+from ia.codigo.promptos import catalogo, kernel  # noqa: E402
 from ia.codigo import terminal_guia  # noqa: E402
 
 VARIANTES = ("corta", "completa")
@@ -40,6 +42,8 @@ PIEZAS = [
     ("modos/generar", lambda v: biblioteca.PromptModo("generacion", v)),
     ("modos/venus", lambda v: biblioteca.PromptModo("venus", v)),
     ("herramientas/agente", lambda v: biblioteca.PromptHerramienta("agente", v)),
+    ("herramientas/buscarInfo_normal",
+     lambda v: catalogo.Leer("normal/buscarInfo", v)),
     ("herramientas/agente_terminal",
      lambda v: biblioteca.PromptAgenteTerminal(v)),
     ("herramientas/habilidades",
@@ -51,11 +55,13 @@ PIEZAS = [
     ("herramientas/EscribirCodigo",
      lambda v: biblioteca.PromptHerramienta("EscribirCodigo", v)),
     ("manuales/universal", lambda v: biblioteca.Manual("universal", v)),
+    ("manuales/nucleo",
+     lambda v: catalogo.Leer("profesor/P/rol/generar/nucleo/nucleo", v)),
     ("manuales/redTeam", lambda v: biblioteca.Manual("red", v)),
     ("manuales/blueTeam", lambda v: biblioteca.Manual("blue", v)),
     ("manuales/auditor_red", lambda v: biblioteca.Auditor("red", v)),
     ("manuales/auditor_blue", lambda v: biblioteca.Auditor("blue", v)),
-    ("manuales/selector", lambda v: biblioteca.Leer("manuales", "selector.corta.txt")),
+    ("manuales/selector", lambda v: biblioteca.SelectorManual(v)),
     ("herramientas/terminal_lectura",
      lambda v: biblioteca.PromptPermisoTerminal("lectura", v)),
     ("herramientas/terminal_escritura",
@@ -154,15 +160,74 @@ def revisar_presupuesto():
 
 
 def revisar_duplicados(Filas):
-    """Párrafos largos repetidos en más de una capa."""
+    """Párrafos largos repetidos inesperadamente entre capas.
+
+    El núcleo red/blue es un fragmento compartido a propósito y la ruta
+    generacion reutiliza el modo profesor; esos dos casos no son duplicados
+    accidentales.
+    """
     Apariciones = {}
+    Nucleo = set(_parrafos(catalogo.Leer(
+        "profesor/P/rol/generar/nucleo/nucleo", "completa")))
     for Nombre, _Corta, _Completa in Filas:
         Cargar = dict(PIEZAS)[Nombre]
         for Parrafo in set(_parrafos(Cargar("completa"))):
+            if Parrafo in Nucleo or Parrafo.startswith("[NÚCLEO RED/BLUE]"):
+                continue
             Apariciones.setdefault(Parrafo, set()).add(Nombre)
-    Repetidos = [(P, sorted(C)) for P, C in Apariciones.items() if len(C) > 1]
+    Repetidos = []
+    for P, Capas in Apariciones.items():
+        if len(Capas) < 2:
+            continue
+        if Capas == {"modos/generar", "modos/profesor"}:
+            continue
+        Repetidos.append((P, sorted(Capas)))
     Repetidos.sort(key=lambda X: -len(X[0]))
     return Repetidos
+
+
+def revisar_duplicados_archivos():
+    """Archivos .txt con contenido idéntico (deben ser un solo fragmento)."""
+    Grupos = {}
+    try:
+        Rutas = sorted(biblioteca.Ruta.rglob("*.txt"))
+    except OSError:
+        return []
+    for Ruta in Rutas:
+        try:
+            Huella = hashlib.sha256(Ruta.read_bytes()).hexdigest()
+        except OSError:
+            continue
+        Grupos.setdefault(Huella, []).append(
+            str(Ruta.relative_to(biblioteca.Ruta)))
+    return [sorted(G) for G in Grupos.values() if len(G) > 1]
+
+
+def revisar_rutas():
+    """Valida que todos los manifiestos compilen y no dejen marcadores."""
+    Errores = []
+    for Id in sorted(kernel.Rutas()):
+        Datos = kernel.Ruta(Id)
+        Dinamicos = {str(D.get("slot")): "DINAMICO"
+                     for D in (Datos.get("dynamic") or [])}
+        try:
+            Plan = kernel.Compilar(Id, Dinamicos=Dinamicos)
+        except Exception as E:
+            Errores.append(f"{Id}: {E}")
+            continue
+        Marcas = sorted(set(re.findall(r"<<[A-Z0-9_]+>>", Plan.Texto)))
+        if Marcas:
+            try:
+                Plan = kernel.Compilar(
+                    Id, Dinamicos=Dinamicos,
+                    Variables={M[2:-2]: "VALOR" for M in Marcas})
+            except Exception as E:
+                Errores.append(f"{Id}: variables: {E}")
+                continue
+            Restantes = re.findall(r"<<[A-Z0-9_]+>>", Plan.Texto)
+            if Restantes:
+                Errores.append(f"{Id}: marcadores sin resolver {Restantes}")
+    return Errores, len(kernel.Rutas())
 
 
 def manifiesto(Destino):
@@ -212,6 +277,8 @@ def main():
     Invertidas = revisar_variantes(Filas)
     Presupuesto = revisar_presupuesto()
     Duplicados = revisar_duplicados(Filas)
+    DuplicadosArchivo = revisar_duplicados_archivos()
+    ErroresRutas, TotalRutas = revisar_rutas()
 
     print(f"catálogo: {biblioteca.Ruta}")
     print(f"versión:  {biblioteca.Version()}")
@@ -240,6 +307,16 @@ def main():
         Gravisimos.append("problemas en archivos")
         for Nombre, Problema in Archivos:
             print(f"\n  ARCHIVO {Nombre}: {Problema}")
+    if DuplicadosArchivo:
+        Gravisimos.append("archivos de prompt duplicados")
+        for Grupo in DuplicadosArchivo:
+            print("\n  DUPLICADO: " + " = ".join(Grupo))
+    if ErroresRutas:
+        Gravisimos.append("rutas del Kernel con errores")
+        for Error in ErroresRutas:
+            print(f"\n  RUTA: {Error}")
+
+    print(f"\n  rutas del Kernel compiladas: {TotalRutas}")
 
     if Invertidas:
         print("\n  AVISO variante barata más cara que la completa:")
@@ -265,9 +342,12 @@ def main():
     if Gravisimos:
         print("RESULTADO: FALLO — " + "; ".join(Gravisimos))
         return 1
-    await_total = len(Invertidas) + len(Duplicados)
-    if not Presupuesto or any(F[3] > F[4] for F in Presupuesto):
-        print(f"RESULTADO: OK con avisos ({await_total} de contenido)")
+    AvisosContenido = len(Invertidas) + len(Duplicados)
+    AvisosPresupuesto = any(F[3] > F[4] for F in Presupuesto)
+    if AvisosContenido:
+        print(f"RESULTADO: OK con avisos ({AvisosContenido} de contenido)")
+    elif AvisosPresupuesto:
+        print("RESULTADO: OK con avisos de presupuesto")
     else:
         print("RESULTADO: OK")
     return 0

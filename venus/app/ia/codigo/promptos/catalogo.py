@@ -3,12 +3,59 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 
 RUTA = Path(__file__).resolve().parents[2] / "prompts"
 _CACHE = {"mtime": None, "datos": None}
 
 _DEFECTO = {"version": 0, "modos": {}, "global": {}, "prioridades": {}}
+
+
+def RutaOverrides():
+    """Carpeta de overrides oficiales declarados del usuario."""
+    Entorno = os.environ.get("VENUS_DIR_OVERRIDES")
+    if Entorno:
+        return Path(Entorno)
+    try:
+        from venus import config
+        Base = Path(config.DirDatos) / "prompts" / "overrides"
+    except Exception:
+        Base = Path.home() / ".venus" / "prompts" / "overrides"
+    return Base
+
+
+def RutaOverride(Base, Variante=None):
+    """Ruta que tendría un override para Base (aunque aún no exista)."""
+    if not Base:
+        return None
+    Nombre = f"{Base}.{Variante}.txt" if Variante else f"{Base}.txt"
+    return RutaOverrides() / Nombre
+
+
+def _RutaOverrideExistente(Base, Variante=None):
+    if not Base:
+        return None
+    for Nombre in (
+            f"{Base}.{Variante}.txt" if Variante else f"{Base}.txt",
+            f"{Base}.txt"):
+        Ruta = RutaOverrides() / Nombre
+        if Ruta.is_file():
+            return Ruta
+        if Nombre == f"{Base}.txt":
+            break
+    return None
+
+
+def ListarOverrides():
+    """Lista las rutas relativas de los overrides activos."""
+    Base = RutaOverrides()
+    try:
+        return sorted(
+            str(Ruta.relative_to(Base)).replace(os.sep, "/")
+            for Ruta in Base.rglob("*.txt") if Ruta.is_file())
+    except OSError:
+        return []
 
 
 def Cargar():
@@ -54,7 +101,37 @@ def RutaDe(Base, Variante=None):
     return Ruta if Ruta.is_file() else None
 
 
-def Leer(Base, Variante=None):
+def LeerConOrigen(Base, Variante=None):
+    """(texto, origen, es_override) resolviendo primero el override declarado."""
+    Override = _RutaOverrideExistente(Base, Variante)
+    if Override is not None:
+        try:
+            Texto = Override.read_text(encoding="utf-8").strip()
+        except OSError:
+            Texto = ""
+        if Texto:
+            try:
+                Origen = "overrides/" + str(
+                    Override.relative_to(RutaOverrides())).replace(os.sep, "/")
+            except ValueError:
+                Origen = str(Override)
+            return Texto, Origen, True
+    Ruta = RutaDe(Base, Variante)
+    if Ruta is None:
+        return "", "", False
+    try:
+        Texto = Ruta.read_text(encoding="utf-8").strip()
+    except OSError:
+        return "", "", False
+    try:
+        Origen = str(Ruta.relative_to(RUTA)).replace(os.sep, "/")
+    except ValueError:
+        Origen = str(Ruta)
+    return Texto, Origen, False
+
+
+def LeerOficial(Base, Variante=None):
+    """Lee el archivo oficial ignorando overrides (para defaults y tests)."""
     Ruta = RutaDe(Base, Variante)
     if Ruta is None:
         return ""
@@ -62,6 +139,28 @@ def Leer(Base, Variante=None):
         return Ruta.read_text(encoding="utf-8").strip()
     except OSError:
         return ""
+
+
+def GuardarOverride(Base, Texto, Variante=None):
+    """Guarda un override activo. Devuelve la ruta escrita."""
+    Ruta = RutaOverride(Base, Variante)
+    Ruta.parent.mkdir(parents=True, exist_ok=True)
+    Ruta.write_text((Texto or "").strip() + "\n", encoding="utf-8")
+    return Ruta
+
+
+def BorrarOverride(Base, Variante=None):
+    """Borra el override exacto (variante si se indica, o el plano)."""
+    Ruta = RutaOverride(Base, Variante)
+    try:
+        Ruta.unlink(missing_ok=True)
+    except OSError:
+        return False
+    return True
+
+
+def Leer(Base, Variante=None):
+    return LeerConOrigen(Base, Variante)[0]
 
 
 def Variantes(Base):

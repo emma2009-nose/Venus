@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import threading
 import tkinter as tk
@@ -7,59 +8,74 @@ from tkinter import messagebox
 
 from ia.codigo.ai import ErrorIA, NodoIA
 from ia.codigo.proveedores import CargarTodas
+from ia.codigo.promptos import catalogo, kernel
 from ..config import DirDatos, FuenteLectura, TamanoFuente
 from .acciones import MenuContexto, instalar_texto
 from .dialogs import PedirTextoDialogo
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
 
-PROMPT_POR_DEFECTO = """Eres Venus (P), la revisora. Revisa el texto sin inventar nada.
-
-Aplica criterios reales de revisión:
-- De 4.txt: no afirmes sin verificar, no simules, valida cada hallazgo y no
-  inventes APIs, nombres, cifras ni datos.
-- De buscar2.txt: no inventes fuentes, citas ni hechos; si no hay evidencia,
-  dilo y no lo reportes como error.
-- Solo reporta un error si puedes mostrar el fragmento exacto que aparece en
-  el texto. Si el fragmento no existe, no es un error.
-- No confundas palabras parecidas ni corrijas por sonido.
-- No marques como error una palabra válida, un nombre propio, un término
-  técnico o una cifra que tenga sentido en contexto.
-- Si no hay errores demostrables, devuelve la lista vacía.
-- No cambies el sentido del texto ni propongas reescrituras completas.
-
-Devuelve SOLO JSON:
-{"errores":[{"linea":1,"texto":"fragmento exacto","sugerencia":"cómo debería ser","explicacion":"qué está mal"}],"resumen":"..."}
-"""
+PROMPT_POR_DEFECTO = catalogo.LeerOficial("subsistemas/cuadernos_revisor")
 
 #: Compatibilidad con quien importe el contrato de fábrica.
 PROMPT = PROMPT_POR_DEFECTO
 
 
 def RutaPromptRevision():
-    """Archivo editable con las reglas de revisión del modo Cuaderno."""
+    """Override declarado de la revisión de Cuadernos."""
+    return catalogo.RutaOverride("subsistemas/cuadernos_revisor")
+
+
+def RutaPromptRevisionLegado():
     return Path(DirDatos) / "cuadernos_revisor.txt"
 
 
-def PromptRevision(Ruta=None):
-    """Reglas activas: el archivo del usuario o, si está vacío, las de fábrica."""
-    Ruta = Path(Ruta) if Ruta else RutaPromptRevision()
+def _MigrarRevisorLegado():
+    """Copia una sola vez el archivo antiguo al override nuevo."""
+    Legado = RutaPromptRevisionLegado()
+    Nuevo = RutaPromptRevision()
+    if not Legado.is_file() or Nuevo.is_file():
+        return
     try:
-        Texto = Ruta.read_text(encoding="utf-8").strip()
+        Texto = Legado.read_text(encoding="utf-8").strip()
+        if Texto:
+            Nuevo.parent.mkdir(parents=True, exist_ok=True)
+            Nuevo.write_text(Texto + "\n", encoding="utf-8")
+        Legado.rename(Legado.with_name(Legado.name + ".migrado"))
     except OSError:
-        return PROMPT_POR_DEFECTO
-    return Texto or PROMPT_POR_DEFECTO
+        logging.exception("No se pudo migrar el revisor de Cuadernos")
+
+
+def PromptRevision(Ruta=None):
+    """Reglas activas: override declarado o prompt oficial de la ruta."""
+    if Ruta is not None:
+        try:
+            Texto = Path(Ruta).read_text(encoding="utf-8").strip()
+        except OSError:
+            return PROMPT_POR_DEFECTO
+        return Texto or PROMPT_POR_DEFECTO
+    _MigrarRevisorLegado()
+    return kernel.Compilar("cuadernos.revision").Texto
 
 
 def GuardarPromptRevision(Texto, Ruta=None):
-    """Guarda las reglas. Con texto vacío se restauran las de fábrica."""
-    Ruta = Path(Ruta) if Ruta else RutaPromptRevision()
-    try:
-        if not (Texto or "").strip():
-            Ruta.unlink(missing_ok=True)
+    """Guarda las reglas. Con texto vacío se vuelve al prompt oficial."""
+    if Ruta is not None:
+        Ruta = Path(Ruta)
+        try:
+            if not (Texto or "").strip():
+                Ruta.unlink(missing_ok=True)
+                return True
+            Ruta.parent.mkdir(parents=True, exist_ok=True)
+            Ruta.write_text(Texto.strip() + "\n", encoding="utf-8")
             return True
-        Ruta.parent.mkdir(parents=True, exist_ok=True)
-        Ruta.write_text(Texto.strip() + "\n", encoding="utf-8")
+        except OSError:
+            return False
+    if not (Texto or "").strip():
+        catalogo.BorrarOverride("subsistemas/cuadernos_revisor")
+        return True
+    try:
+        catalogo.GuardarOverride("subsistemas/cuadernos_revisor", Texto)
         return True
     except OSError:
         return False

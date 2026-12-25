@@ -1,0 +1,7 @@
+[TAREA HÍBRIDA — OBLIGATORIA]
+Puedes usar terminal + visión en la misma tarea.
+1. Terminal para abrir/verificar la app o proceso.
+2. En cuanto la ventana esté visible, pide visión.
+3. Usa ratón/teclado para pulsar dentro de la app.
+4. Alterna las dos vías; no abandones una porque la otra exista.
+5. No hagas clics a ciegas.

@@ -128,12 +128,6 @@ class VentanaMemoriza:
         if Modo not in Modos:
             Modo = "generacion"
         self.Modo = Modo
-        if self.Modo == "venus" and self.ProfeIngles:
-            self.ProfeIngles = False
-            try:
-                self.BaseDatos.GuardarAjuste("modo_profesor_ingles", "0")
-            except Exception:
-                logging.exception("No se pudo desactivar el inglés en Venus")
         self.CampoEntrada = None
         self._PlaceholderActivo = False
         self._Registro = []
@@ -635,7 +629,7 @@ class VentanaMemoriza:
         Nombres = {"normal": "Normal", "generacion": "Generación",
                    "profesor": "Profesor", "venus": "Venus"}
         Texto = "Modo " + Nombres.get(self.Modo, self.Modo)
-        if self.Modo in ("normal", "profesor") and self.ProfeIngles:
+        if self.ProfeIngles:
             Texto += f" · Inglés N{self.NivelIngles}"
         return Texto
 
@@ -1260,16 +1254,15 @@ class VentanaMemoriza:
         if Proveedor is None:
             return ""
         Peticion = (
-            "Eres Venus. Explica en español, en 4 a 6 frases claras, el "
-            "razonamiento que usaste para llegar a la respuesta. No repitas "
-            "la respuesta final. Ordena qué analizaste, qué decidiste y por "
-            "qué. Texto plano, sin Markdown.\n\n"
             "[PREGUNTA]\n" + (Pregunta or "")[:3000] +
             "\n\n[RESPUESTA]\n" + (Respuesta or "")[:6000])
         try:
+            from ia.codigo.promptos import kernel
+            Plan = kernel.Compilar("chat.razonamiento")
             return LimpiarDecorado(
                 NodoIA(Proveedor).Completar(
                     [{"role": "user", "content": Peticion}],
+                    SistemaExtra=Plan.Texto, IgnorarPrompts=True,
                     MaxTokens=600))
         except Exception:
             logging.exception("No se pudo generar el razonamiento de Venus")
@@ -1449,27 +1442,17 @@ class VentanaMemoriza:
     def _AsegurarModo(self):
         if self.Modo == "venus" and self._PEnWeb():
             self.Modo = "normal"
-            self.ProfeIngles = False
             try:
                 self.BaseDatos.GuardarAjuste("modo_ia", self.Modo)
-                self.BaseDatos.GuardarAjuste("modo_profesor_ingles", "0")
             except Exception:
                 logging.exception("No se pudo guardar el modo de trabajo")
         Permitidos = self._ModosPermitidos()
         if not Permitidos.get(self.Modo, False) and Permitidos.get("normal"):
             self.Modo = "normal"
-            self.ProfeIngles = False
             try:
                 self.BaseDatos.GuardarAjuste("modo_ia", self.Modo)
-                self.BaseDatos.GuardarAjuste("modo_profesor_ingles", "0")
             except Exception:
                 logging.exception("No se pudo guardar el modo de trabajo")
-        if self.Modo == "venus" and self.ProfeIngles:
-            self.ProfeIngles = False
-            try:
-                self.BaseDatos.GuardarAjuste("modo_profesor_ingles", "0")
-            except Exception:
-                logging.exception("No se pudo desactivar el inglés en Venus")
         self._PintarBotonModo()
 
     def _PintarBotonModo(self):
@@ -1571,12 +1554,6 @@ class VentanaMemoriza:
         if not self._ModosPermitidos().get(Nuevo, False):
             return
         self.Modo = Nuevo
-        if self.Modo == "venus" and self.ProfeIngles:
-            self.ProfeIngles = False
-            try:
-                self.BaseDatos.GuardarAjuste("modo_profesor_ingles", "0")
-            except Exception:
-                logging.exception("No se pudo desactivar el inglés en Venus")
         try:
             self.BaseDatos.GuardarAjuste("modo_ia", self.Modo)
         except Exception:
@@ -2932,8 +2909,7 @@ class VentanaMemoriza:
         CapturasIniciales = self._CapturasIniciales
         self._CapturasIniciales = 0
         self._PararVenus.clear()
-        Ingles = (self.ProfeIngles
-                  if Modo in ("normal", "profesor") else False)
+        Ingles = self.ProfeIngles
         NivelIngles = self.NivelIngles
         Historial = list(self._HistorialIA)
         try:
@@ -3017,7 +2993,7 @@ class VentanaMemoriza:
                             ModoOrq, Historial=Historial,
                             AlProgreso=self._Progreso, Ingles=Ingles,
                             NivelIngles=NivelIngles,
-                            PromptIngles=(Modo in ("normal", "profesor")),
+                            PromptIngles=Ingles,
                             Instrucciones=self._InstruccionesChat,
                             Sesion=self._IdConversacion,
                             Instantaneo=SoloP,

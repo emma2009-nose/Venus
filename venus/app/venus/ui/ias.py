@@ -11,9 +11,10 @@ from .acciones import instalar_texto
 from .kit import BotonCanvas, Enlace, Lienzo, tokens
 from .kit.lienzo import linea, rect_redondeado, texto
 
-Ayuda = ("Los 2 prompts se envían como mensajes de sistema y se alternan entre "
-         "llamadas. El cuaderno es memoria compartida: esta IA escribe en el suyo "
-         "y lee los de las otras 3.")
+Ayuda = ("Los prompts propios se envían como mensajes de sistema, en orden. "
+         "Una copia idéntica de un prompt de fábrica se omite; los personalizados "
+         "quedan como overrides heredados. El cuaderno es memoria compartida: "
+         "esta IA escribe en el suyo y lee los de las otras 3.")
 
 
 class VentanaIAs:
@@ -109,6 +110,9 @@ class VentanaIAs:
         Enlace(C, "Abrir carpeta", 344, Pie + 14, self._AbrirCarpeta,
                Rol="pequeno", Color=Pal["medio"], ColorHover=Pal["oro"],
                ColorLinea=Pal["oro"], LineaSiempre=False)
+        Enlace(C, "Archivar prompts", 780, Pie + 14, self._ArchivarPrompts,
+               Rol="pequeno", Color=Pal["medio"], ColorHover=Pal["oro"],
+               ColorLinea=Pal["oro"], LineaSiempre=False)
         self._EstadoId = texto(C, 500, Pie + 14, "", "dato", Pal["verde"])
 
     @staticmethod
@@ -142,7 +146,20 @@ class VentanaIAs:
                     outline=Pal["oro"] if Activo else Pal["borde"])
                 self.Lienzo.itemconfigure(
                     Texto, fill=Pal["oscuro"] if Activo else Pal["medio"])
-            self.Lienzo.itemconfigure(self._EstadoId, text="")
+            try:
+                from ia.codigo.migracion_prompts import ClasificarPromptsIA
+                Etiquetas = []
+                for Info in ClasificarPromptsIA(IdIA):
+                    Nombre = ("fábrica (omitida)"
+                              if Info["estado"] == "oficial"
+                              else "override heredado"
+                              if Info["estado"] == "personalizado"
+                              else "vacío")
+                    Etiquetas.append(f"P{Info['numero']}: {Nombre}")
+                self.Lienzo.itemconfigure(
+                    self._EstadoId, text=" · ".join(Etiquetas))
+            except Exception:
+                self.Lienzo.itemconfigure(self._EstadoId, text="")
         finally:
             self._Cargando = False
 
@@ -192,6 +209,31 @@ class VentanaIAs:
         if not self._GuardarRol(Silencioso=True):
             return
         self._CargarRol(IdIA)
+
+    def _ArchivarPrompts(self):
+        from ia.codigo import migracion_prompts
+        try:
+            Informe = migracion_prompts.ArchivarPromptsLegados()
+        except Exception as E:
+            logging.exception("No se pudieron archivar los prompts por IA")
+            messagebox.showerror("Prompts", f"No se pudo archivar:\n\n{E}",
+                                 parent=self.Ventana)
+            return
+        Personalizados = sum(
+            1 for E in Informe["entradas"]
+            if E["estado"] == "personalizado" and E.get("archivo"))
+        Copias = sum(
+            1 for E in Informe["entradas"]
+            if E["estado"] == "oficial" and E.get("archivo"))
+        messagebox.showinfo(
+            "Prompts",
+            "Copia de migración creada. No se borró ningún original.\n\n"
+            "Los prompts personalizados siguen activos como overrides heredados; "
+            "los agentes ignoran las copias oficiales.\n\n"
+            f"Copias oficiales archivadas: {Copias}\n"
+            f"Prompts personalizados archivados: {Personalizados}\n\n"
+            f"Carpeta:\n{Informe['destino']}",
+            parent=self.Ventana)
 
     def _AbrirCarpeta(self):
         try:

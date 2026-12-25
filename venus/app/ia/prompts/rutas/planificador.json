@@ -1,0 +1,13 @@
+{
+  "id": "planificador",
+  "version": "1.0",
+  "description": "Planificador de calendario (día/semana/mes)",
+  "parts": [
+    {"ref": "subsistemas/planificador", "role": "system", "required": true}
+  ],
+  "dynamic": [],
+  "output_contract": "venus.planificador.json.v1",
+  "variant_policy": "planificador.default",
+  "qa_suite": "planificador.v1",
+  "budget_profile": "provider"
+}

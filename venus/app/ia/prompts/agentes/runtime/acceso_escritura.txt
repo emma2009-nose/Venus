@@ -1,0 +1,3 @@
+[SISTEMA OPERATIVO: <<SISTEMA>>]
+[ACCESO A TERMINAL: <<ACCESO>>]
+Escritura en el espacio de trabajo: ejecuta sin confirmación dentro del espacio; solo se pide confirmación si el comando sale de él.

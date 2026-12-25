@@ -45,6 +45,25 @@ def evaluarReglas(Rol, Paso, Salida):
     return Reglas
 
 
+def textoEntrada(Prompts=(), Extra="", Mensaje=""):
+    """Texto completo de entrada que se medirá: sistemas, extra y mensaje.
+
+    Debe incluir todas las capas que NodoIA envía al proveedor. Si el agente
+    ignora los prompts guardados (ignorar=True), el llamador pasa una lista
+    vacía; si no, pasa los Prompts del nodo.
+    """
+    Partes = []
+    for P in (Prompts or ()):
+        Texto = str(P or "").strip()
+        if Texto:
+            Partes.append(Texto)
+    for P in (Extra, Mensaje):
+        Texto = str(P or "").strip()
+        if Texto:
+            Partes.append(Texto)
+    return "\n\n".join(Partes)
+
+
 def registrar(Rol, Paso, Nivel, TextoPrompt, Salida, Milisegundos):
     """Añade una línea de métricas. Nunca rompe la llamada que mide."""
     try:

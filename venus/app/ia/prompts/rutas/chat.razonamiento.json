@@ -1,0 +1,13 @@
+{
+  "id": "chat.razonamiento",
+  "version": "1.0",
+  "description": "Explicación del razonamiento de una respuesta",
+  "parts": [
+    {"ref": "subsistemas/razonamiento", "role": "system", "required": true}
+  ],
+  "dynamic": [],
+  "output_contract": "text.plain",
+  "variant_policy": "chat.razonamiento.default",
+  "qa_suite": "chat.razonamiento.v1",
+  "budget_profile": "provider"
+}

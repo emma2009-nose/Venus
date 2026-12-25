@@ -84,3 +84,24 @@ def test_hibrida_usa_terminal_y_vision(monkeypatch):
 def test_usa_la_vision_es_visual():
     assert ClasificarTarea("usa la visión") == "visual"
     assert ClasificarTarea("usa la vision") == "visual"
+
+
+def test_detecta_intencion_de_investigacion():
+    from ia.codigo.tareas import EsTareaInvestigacion
+    assert EsTareaInvestigacion(
+        "Investiga fuentes confiables sobre la energía solar")
+    assert EsTareaInvestigacion(
+        "Busca información reciente sobre el precio del cobre")
+    assert EsTareaInvestigacion(
+        "Necesito un informe de mercado con citas y bibliografía")
+    assert EsTareaInvestigacion(
+        "¿Qué se sabe de los avances recientes en baterías?")
+
+
+def test_no_confunde_un_busqueda_de_archivos_con_investigacion():
+    from ia.codigo.tareas import EsTareaInvestigacion
+    assert not EsTareaInvestigacion("Explica la diferencia entre lista y tupla")
+    assert not EsTareaInvestigacion("Busca el archivo en mi escritorio")
+    assert not EsTareaInvestigacion("Planifica tres sesiones de estudio")
+    assert not EsTareaInvestigacion("Escribe un correo pidiendo una prórroga")
+    assert not EsTareaInvestigacion("Dame tres ventajas de usar Git")

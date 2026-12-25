@@ -77,10 +77,19 @@ def PromptModo(Modo, Variante="completa"):
 
 
 def PromptHerramienta(Nombre, Variante="completa"):
-    Valor = catalogo.Leer(f"Venus/P/rol/{Nombre}", Variante)
-    if not Valor:
-        Valor = catalogo.Leer(f"profesor/P/rol/{Nombre}", Variante)
-    return Valor
+    """Herramienta del modo Venus/profesor según los alias del catálogo."""
+    for Modo in ("venus", "profesor"):
+        Herramientas = catalogo.Modo(Modo).get("herramientas") or {}
+        Ruta = Herramientas.get(Nombre, "")
+        if not Ruta:
+            for Clave, Valor in Herramientas.items():
+                if Clave.lower() == str(Nombre or "").lower():
+                    Ruta = Valor
+                    break
+        Valor = catalogo.Leer(Ruta, Variante) if Ruta else ""
+        if Valor:
+            return Valor
+    return ""
 
 
 def PromptCodigo(Variante="completa"):
@@ -140,7 +149,7 @@ def Manual(Familia, Variante="completa"):
     Manuales = catalogo.Modo("profesor").get("manuales") or {}
     RutaManual = Manuales.get(Familia, Manuales.get("universal", ""))
     Modulo = catalogo.Leer(RutaManual, Variante)
-    if Variante != "corta" or Familia == "universal":
+    if Familia == "universal":
         return Modulo
     Nucleo = catalogo.Leer(Manuales.get("nucleo", ""), Variante)
     return Modulo + "\n\n[NÚCLEO RED/BLUE]\n" + Nucleo
@@ -179,20 +188,47 @@ def Sistema(Rol, Modo=None, Familia=None, Variante="completa"):
     return Capa(Rol, Modo, Familia, ConRol=True, Variante=Variante)
 
 
+def Fragmento(Ref, Bloque=False, **Datos):
+    """Lee un fragmento oficial y sustituye marcadores <<CLAVE>>.
+
+    Se usa para las reglas de runtime del agente que se eligen según el
+    estado (terminal, visión, web…). El texto sigue viviendo solo en
+    ``ia/prompts``; el código únicamente selecciona y rellena datos.
+    """
+    Ruta = catalogo.RutaDe(Ref)
+    if Ruta is None:
+        raise FileNotFoundError(f"Fragmento oficial ausente: {Ref}")
+    Texto = Ruta.read_text(encoding="utf-8").strip()
+    for Clave, Valor in Datos.items():
+        Texto = Texto.replace("<<" + str(Clave).upper() + ">>", str(Valor))
+    return ("\n\n" + Texto) if Bloque else Texto
+
+
 def _Huella(Texto):
     return " ".join((Texto or "").split())
 
 
 def EsPromptBiblioteca(Texto, Rol=None):
-    """Compatibilidad: compara con los prompts de rol de fábrica."""
+    """True si el texto es una copia de un prompt de rol de fábrica.
+
+    Compara contra los roles de **todos** los modos del catálogo, no solo
+    contra profesor. Así una copia guardada de ``normal/P`` (o de cualquier
+    otra ruta) se reconoce como prompt de biblioteca y no se inyecta otra vez
+    como mensaje de sistema.
+    """
     Texto = _Huella(Texto)
     if not Texto:
         return False
     Candidatos = (Rol,) if Rol else ("P", "R1", "R2", "C")
+    Modos = (catalogo.Cargar().get("modos") or {})
     for Clave in Candidatos:
-        for Variante in ("completa", "corta"):
-            if Texto == _Huella(PromptRol(Clave, Variante)):
-                return True
+        for Config in Modos.values():
+            RutaRol = (Config.get("roles") or {}).get(Clave, "")
+            if not RutaRol:
+                continue
+            for Variante in ("completa", "corta"):
+                if Texto == _Huella(catalogo.Leer(RutaRol, Variante)):
+                    return True
     return False
 
 

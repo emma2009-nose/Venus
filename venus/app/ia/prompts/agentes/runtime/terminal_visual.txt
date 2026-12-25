@@ -1,0 +1,1 @@
+TAREA VISUAL: terminal solo como apoyo para abrir la app o comprobar procesos; para ver y pulsar usa visión + ratón. No intentes pulsar botones por terminal.

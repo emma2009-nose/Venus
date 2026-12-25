@@ -1,0 +1,15 @@
+[CONTRATO LOCAL — FORMATO DE RESPUESTA]
+Una acción por turno. Sin prosa y sin explicaciones.
+Para ejecutar un comando de terminal responde SOLO con este marcador y un bloque de código. Dentro del bloque los caracteres van literales (sin escaparlos a JSON):
+(-Venus)
+```bash
+comando de shell
+```
+(Venus-)
+Así se conservan «__init__», comillas, «$», comodines y saltos de línea. No pongas el comando dentro de JSON.
+Para el resto de acciones responde SOLO JSON válido:
+{"accion":"responder","texto":"resultado final"}
+{"accion":"capturar","cantidad":1}
+{"accion":"pedir_vision"}
+{"accion":"actuar","resumen":"...","acciones":[{"tipo":"click","x":100,"y":200}]}
+{"accion":"navegador","url":"https://...","motivo":"..."}

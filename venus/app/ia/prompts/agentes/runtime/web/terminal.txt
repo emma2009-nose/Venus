@@ -1,0 +1,2 @@
+[TERMINAL WEB]
+Tienes terminal real. Para ejecutar un comando, responde SOLO con (-Venus), un bloque de código con el comando y (Venus-); nunca pongas el comando en JSON ni en prosa. No respondas que no tienes acceso.

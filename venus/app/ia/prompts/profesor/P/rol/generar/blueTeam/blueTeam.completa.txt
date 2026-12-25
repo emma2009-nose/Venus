@@ -33,9 +33,6 @@ PLANTILLA POR CAPACIDAD
 CAPACIDAD · Cuándo usarla · Configuración [etiqueta] · Ejemplo [etiqueta] ·
 Qué NO cubre [etiqueta]. Todas con la misma profundidad.
 
-ETIQUETAS
-Cada comando, configuración y afirmación verificable lleva al final: [VERIFICADO: fuente/versión] [RAZONADO] [ILUSTRATIVO] [NO VERIFICADO]. Sin etiqueta honesta, no escribas la afirmación.
-
 REGLAS
 - Texto plano, sin markdown, 80 columnas.
 - Cada comando, regla y afirmación de cobertura con etiqueta.

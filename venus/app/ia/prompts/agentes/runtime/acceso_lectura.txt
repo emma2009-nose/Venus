@@ -1,0 +1,3 @@
+[SISTEMA OPERATIVO: <<SISTEMA>>]
+[ACCESO A TERMINAL: <<ACCESO>>]
+Solo lectura: no intentes escribir, mover ni borrar; usa comandos de lectura.

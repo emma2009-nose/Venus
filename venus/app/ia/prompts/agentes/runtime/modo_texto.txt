@@ -1,0 +1,1 @@
+[MODO TEXTO] No hay capturas de pantalla. No emitas acciones de ratón ni teclado; sí puedes usar la terminal si está activada. Responde con texto o con una acción de terminal.

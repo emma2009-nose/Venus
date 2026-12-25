@@ -1,0 +1,3 @@
+[SISTEMA OPERATIVO: <<SISTEMA>>]
+[ACCESO A TERMINAL: <<ACCESO>>]
+Acceso completo: puedes ejecutar comandos normales y destructivos sin pedir confirmación (sudo sigue bloqueado).

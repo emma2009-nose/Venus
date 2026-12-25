@@ -11,7 +11,7 @@ from ia.codigo import biblioteca, terminal_guia
 def test_existen_las_carpetas_del_catalogo():
     assert biblioteca.Existe("normal", "reglas_base.txt")
     assert biblioteca.Existe("normal", "P.corta.txt")
-    assert biblioteca.Existe("Venus", "P", "P", "P.txt")
+    assert biblioteca.Existe("normal", "P.txt")
     assert biblioteca.Existe("Venus", "P", "P", "venus.txt")
     assert biblioteca.Existe("Venus", "P", "rol", "agente.txt")
     assert biblioteca.Existe("profesor", "P", "rol", "generar",
@@ -90,3 +90,52 @@ def test_los_activables_estan_en_la_raiz():
 def test_la_guia_de_terminal_resuelve():
     assert terminal_guia.TextoGuia()
     assert terminal_guia.BloqueGuia().startswith("\n\n[SISTEMA OPERATIVO:")
+
+
+def test_reconoce_prompt_de_rol_de_cualquier_modo():
+    """normal/P es de fábrica aunque el rol no sea el de profesor."""
+    assert biblioteca.EsPromptBiblioteca(
+        biblioteca.Leer("normal", "P.txt"), "P")
+    assert biblioteca.EsPromptBiblioteca(
+        biblioteca.Leer("normal", "P.corta.txt"), "P")
+    assert not biblioteca.EsPromptBiblioteca(
+        "VENUS — PROMPT PERSONALIZADO\nno es de fábrica", "P")
+
+
+def test_la_variante_completa_de_normal_conserva_buscarinfo():
+    from ia.codigo.promptos import compositor
+    Capas = compositor.Capas(
+        "P", "normal", Variante="completa",
+        Herramientas=("buscarInfo",))
+    assert any(c["id"] == "herramienta:buscarInfo" for c in Capas)
+
+
+def test_no_quedan_archivos_de_prompt_identicos():
+    import hashlib
+    Vistos = {}
+    for Ruta in biblioteca.Ruta.rglob("*.txt"):
+        Huella = hashlib.sha256(Ruta.read_bytes()).hexdigest()
+        Vistos.setdefault(Huella, []).append(
+            Ruta.relative_to(biblioteca.Ruta).as_posix())
+    Duplicados = [G for G in Vistos.values() if len(G) > 1]
+    assert Duplicados == []
+
+
+def test_las_variantes_cortas_no_son_mas_caras_que_las_completas():
+    from ia.codigo import limites
+    for Familia in ("universal", "red", "blue"):
+        Corta = limites.contarTokens(biblioteca.Manual(Familia, "corta"))
+        Completa = limites.contarTokens(biblioteca.Manual(Familia, "completa"))
+        assert Corta <= Completa, (Familia, Corta, Completa)
+    for Base in ("profesor/P/rol/generar/nucleo/nucleo",
+                 "normal/buscarInfo"):
+        Corta = limites.contarTokens(biblioteca.catalogo.Leer(Base, "corta"))
+        Completa = limites.contarTokens(biblioteca.catalogo.Leer(Base, "completa"))
+        assert Corta <= Completa, (Base, Corta, Completa)
+
+
+def test_las_herramientas_se_resuelven_por_el_catalogo():
+    assert biblioteca.PromptHerramienta("terminal")
+    assert biblioteca.PromptHerramienta("EscribirCodigo")
+    assert biblioteca.PromptHerramienta("terminal") == biblioteca.PromptHerramienta(
+        "terminal", "completa")

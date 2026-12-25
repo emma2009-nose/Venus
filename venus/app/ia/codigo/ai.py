@@ -1,8 +1,10 @@
 """Cliente de una IA (un nodo del sistema multiagente).
 
-Cada nodo usa su propio proveedor (URL, clave y modelo) y sus propios prompts,
-que viven en ~/.venus/ias/<id>/prompts/. Aquí no hay ningún prompt escrito:
-si la carpeta no tiene prompts, el nodo no recibe mensajes de sistema.
+Cada nodo usa su propio proveedor (URL, clave y modelo). Los prompts propios
+viven en ~/.venus/ias/<id>/prompts/; si son copias exactas de un prompt de
+fábrica del catálogo, los agentes los ignoran para no duplicarlos (el sistema
+oficial ya los compone). Si la carpeta no tiene prompts, el nodo no recibe
+mensajes de sistema propios.
 """
 import hashlib
 import json

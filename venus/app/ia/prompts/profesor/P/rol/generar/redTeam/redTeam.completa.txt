@@ -33,9 +33,6 @@ VARIANTE: nombre · Cuándo usarla · Sintaxis [etiqueta] · Ejemplo con IP_LAB
 Todas las variantes declaradas, con la misma profundidad. Si una no entra,
 sácala del índice y declara el alcance.
 
-ETIQUETAS
-Cada comando, configuración y afirmación verificable lleva al final: [VERIFICADO: fuente/versión] [RAZONADO] [ILUSTRATIVO] [NO VERIFICADO]. Sin etiqueta honesta, no escribas la afirmación.
-
 REGLAS
 - Texto plano, sin markdown, máximo 80 columnas; tablas con espacios.
 - Español, literales técnicos en inglés sin traducir.

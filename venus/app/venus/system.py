@@ -206,6 +206,7 @@ def EnviarNotificacion(Titulo, Mensaje):
 
 
 NombreTarea = "venus-aviso-{}"
+NombreAvisoCalendario = "venus-calendario"
 
 _GuionTareaWindows = r"""
 $ErrorActionPreference = 'Stop'
@@ -214,6 +215,58 @@ $t = New-ScheduledTaskTrigger -Once -At ([datetime]::ParseExact($env:VENUS_CUAND
 $s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
 Register-ScheduledTask -TaskName $env:VENUS_TAREA -TaskPath '\Venus\' -Action $a -Trigger $t -Settings $s -Force | Out-Null
 """
+
+
+def _ComandoAvisoCalendario():
+    if getattr(sys, "frozen", False):
+        return sys.executable, ["--aviso-calendario"]
+    Programa = Path(sys.executable)
+    if sys.platform.startswith("win") and Programa.with_name("pythonw.exe").exists():
+        Programa = Programa.with_name("pythonw.exe")
+    return str(Programa), [
+        str(Path(sys.argv[0]).resolve()), "--aviso-calendario"]
+
+
+def _EscribirUnidadesCalendario(Carpeta, Nombre, ComandoInicio):
+    """Unidades de usuario que revisan el calendario cada 15 segundos."""
+    Carpeta.mkdir(parents=True, exist_ok=True)
+    Servicio = (
+        "[Unit]\nDescription=Revisión del calendario de Venus\n\n"
+        f"[Service]\nType=oneshot\nExecStart={ComandoInicio}\n")
+    Temporizador = (
+        "[Unit]\nDescription=Revisión del calendario de Venus\n\n"
+        "[Timer]\nOnCalendar=*:*:00/15\nAccuracySec=1s\n"
+        f"Unit={Nombre}.service\n\n[Install]\nWantedBy=timers.target\n")
+    for Ext, Texto in (("service", Servicio), ("timer", Temporizador)):
+        with open(Carpeta / f"{Nombre}.{Ext}", "w", encoding="utf-8",
+                  newline="\n") as F:
+            F.write(Texto)
+
+
+def InstalarAvisoCalendario():
+    """Instala el temporizador nativo del calendario (solo Linux/systemd)."""
+    if not sys.platform.startswith("linux") or not shutil.which("systemctl"):
+        return False
+    try:
+        Programa, Args = _ComandoAvisoCalendario()
+        ComandoInicio = " ".join(
+            _ArgumentoSystemd(A) for A in [Programa, *Args])
+        _EscribirUnidadesCalendario(
+            _CarpetaSystemdUsuario(), NombreAvisoCalendario, ComandoInicio)
+        Resultado = (
+            _Ejecutar(["systemctl", "--user", "daemon-reload"])
+            and _Ejecutar(["systemctl", "--user", "enable",
+                           f"{NombreAvisoCalendario}.timer"])
+            and _Ejecutar(["systemctl", "--user", "restart",
+                           f"{NombreAvisoCalendario}.timer"]))
+        if Resultado:
+            logging.info("Temporizador nativo del calendario instalado")
+        else:
+            logging.warning("No se pudo activar el temporizador del calendario")
+        return Resultado
+    except Exception:
+        logging.exception("No se pudo instalar el temporizador del calendario")
+        return False
 
 
 def _ComandoAviso(IdAviso):

@@ -15,6 +15,7 @@ from .proveedores import (
     Anotar, CargarTodas, Completa, ContextoCuadernos, TextoFaltantes,
 )
 from .prompt_ingles import TextoIngles
+from .tareas import EsTareaInvestigacion
 from .promptos import asignador, compositor
 
 Modos = ("normal", "profesor", "generacion", "venus")
@@ -102,7 +103,7 @@ class Orquestador:
             Modo = "profesor"
             Ingles = True
         self.Modo = Modo if Modo in Modos else "generacion"
-        self.Ingles = bool(Ingles) if self.Modo in ("normal", "profesor") else False
+        self.Ingles = bool(Ingles)
         self.PromptIngles = bool(PromptIngles) and self.Ingles
         self.NivelIngles = max(1, min(3, int(NivelIngles or 1)))
         self.Historial = [dict(M) for M in (Historial or [])]
@@ -566,7 +567,12 @@ class Orquestador:
                     or limites.varianteDe(Nivel))
         Herramientas = []
         if Rol == "P":
-            Herramientas.append("buscarInfo")
+            # La capa de investigación solo se carga en normal cuando el
+            # usuario pide investigar/buscar con fuentes; otros modos la
+            # mantienen como hasta ahora.
+            if (self.Modo != "normal"
+                    or EsTareaInvestigacion(self.TextoActual)):
+                Herramientas.append("buscarInfo")
             if getattr(self, "EsCodigo", False):
                 Herramientas.append("escribirCodigo")
         EtapaTexto = InstruccionesPaso.get(Paso, "") if Paso else ""

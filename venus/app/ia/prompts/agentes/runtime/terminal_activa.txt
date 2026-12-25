@@ -1,0 +1,1 @@
+TERMINAL ACTIVADA: terminal primero para archivos, comandos, git, instalaciones y texto; si no se puede, usa pantalla/ratón para diálogos, apps gráficas y verificación visual.

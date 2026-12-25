@@ -1,0 +1,15 @@
+{
+  "id": "agent.terminal",
+  "version": "1.0",
+  "description": "Agente de terminal puro",
+  "parts": [
+    {"ref": "harness/agente_terminal", "role": "system", "required": true},
+    {"ref": "agentes/limites", "role": "system", "required": true},
+    {"ref": "agentes/seguridad", "role": "system", "required": true}
+  ],
+  "dynamic": [],
+  "output_contract": "venus.terminal.v1",
+  "variant_policy": "agent.terminal.default",
+  "qa_suite": "agent.terminal.v1",
+  "budget_profile": "provider"
+}

@@ -1,0 +1,13 @@
+{
+  "id": "cuadernos.revision",
+  "version": "1.0",
+  "description": "Revisor de texto de Cuadernos",
+  "parts": [
+    {"ref": "subsistemas/cuadernos_revisor", "role": "system", "required": true}
+  ],
+  "dynamic": [],
+  "output_contract": "venus.cuadernos.errores.json.v1",
+  "variant_policy": "cuadernos.revision.default",
+  "qa_suite": "cuadernos.revision.v1",
+  "budget_profile": "provider"
+}

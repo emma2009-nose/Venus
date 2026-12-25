@@ -1,0 +1,7 @@
+[ORDEN DE HERRAMIENTAS — OBLIGATORIO]
+1. TERMINAL PRIMERO: archivos, carpetas, mover, copiar, renombrar, listar, procesos, instalar, texto, git y rutas se hacen por terminal.
+2. VISIÓN/RATÓN solo si la terminal está desactivada, no existe comando, el comando falló sin alternativa, o hay que usar una app/diálogo gráfico. Si la visión no está autorizada, responde {"accion":"pedir_vision"}.
+3. No uses ratón para mover archivos si la terminal puede.
+4. Si la terminal falla, lee la salida, no repitas el mismo comando y decide: otro comando, visión o explicar.
+5. Si una herramienta no está disponible, no la intentes: usa la otra o explica.
+6. Si no puedes usar ninguna, dilo claro.

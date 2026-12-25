@@ -1,0 +1,1 @@
+VISIÓN BAJO DEMANDA: no hay captura todavía. Si necesitas ver la pantalla, responde {"accion":"pedir_vision"} y Venus pedirá permiso; hasta entonces no emitas acciones de ratón. Terminal primero.

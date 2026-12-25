@@ -1,0 +1,13 @@
+{
+  "id": "calendario.reglas",
+  "version": "1.0",
+  "description": "Reglas confiables de calendario para el chat",
+  "parts": [
+    {"ref": "subsistemas/calendario_reglas", "role": "system", "required": true}
+  ],
+  "dynamic": [],
+  "output_contract": "venus.calendario.acciones.v1",
+  "variant_policy": "calendario.reglas.default",
+  "qa_suite": "calendario.reglas.v1",
+  "budget_profile": "provider"
+}

@@ -23,7 +23,7 @@
       }
     },
     "profesor": {
-      "base": "profesor/P/reglas_base",
+      "base": "normal/reglas_base",
       "modo": "profesor/modo_comun",
       "roles": {
         "P": "profesor/P/P",
@@ -32,7 +32,7 @@
         "R2": "profesor/R/R2/R2"
       },
       "herramientas": {
-        "terminal": "profesor/terminal",
+        "terminal": "normal/terminal",
         "buscarInfo": "profesor/P/rol/BuscarInfo",
         "escribirCodigo": "Venus/P/rol/EscribirCodigo"
       },
@@ -51,16 +51,16 @@
       }
     },
     "venus": {
-      "base": "Venus/P/P/reglas_base",
+      "base": "normal/reglas_base",
       "modo": "Venus/P/P/venus",
       "roles": {
-        "P": "Venus/P/P/P",
+        "P": "normal/P",
         "C": "profesor/C/C",
         "R1": "profesor/R/R1/R1",
         "R2": "profesor/R/R2/R2"
       },
       "herramientas": {
-        "terminal": "Venus/P/rol/terminal",
+        "terminal": "normal/terminal",
         "buscarInfo": "Venus/P/rol/BuscarInfo",
         "escribirCodigo": "Venus/P/rol/EscribirCodigo",
         "agente": "Venus/P/rol/agente",

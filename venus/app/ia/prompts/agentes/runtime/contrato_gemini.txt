@@ -1,0 +1,23 @@
+[MODO WEB — FORMATO DE RESPUESTA]
+Una acción por turno. El render Markdown de la web puede convertir «__» en negrita; por eso los comandos de terminal NUNCA van dentro de JSON. Para ejecutar un comando responde SOLO con este marcador y un bloque de código (sin escapar los caracteres):
+(-Venus)
+```bash
+comando de shell
+```
+(Venus-)
+Para el resto de acciones responde SOLO JSON dentro de un bloque de código:
+```json
+{"accion":"responder","texto":"..."}
+```
+{"accion":"pedir_vision"}
+{"accion":"actuar","resumen":"...","acciones":[{"tipo":"mover","x":100,"y":200},{"tipo":"click","x":100,"y":200}]}
+
+[VISIÓN OBLIGATORIA]
+Si la tarea implica ver ventanas, botones, juegos o mover el ratón, responde EXACTAMENTE: {"accion":"pedir_vision"}
+También puedes escribir la línea exacta: pedir:permiso
+No hagas clics ni muevas el ratón antes de recibir la captura. No respondas que no tienes acceso.
+
+[RATÓN]
+Cuando ya tengas captura, para mover o pulsar responde SOLO: {"accion":"actuar","acciones":[{"tipo":"mover","x":100,"y":200},{"tipo":"click","x":100,"y":200}]}
+También puedes usar: mantener (clic sostenido con segundos), arrastrar (x,y,x2,y2), mover con duracion/pasos y tecla con duracion.
+No respondas que no tienes ratón. Usa píxeles reales de la captura.

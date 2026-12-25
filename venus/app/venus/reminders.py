@@ -2,19 +2,21 @@ import json
 import logging
 import threading
 import tkinter as tk
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from tkinter import messagebox
 
 from .config import DirDatos, RutaArchivoBd
 from .database import BaseDatos
-from .system import CancelarTarea, EnviarNotificacion, ProgramarTarea
+from .system import (CancelarTarea, EnviarNotificacion, InstalarAvisoCalendario,
+                     ProgramarTarea)
 from .times import ArmarAviso, FormatearHora, NormalizarHora
 
 RutaEventosCalendario = Path(DirDatos) / "calendario.json"
 RutaInicioAvisosCalendario = Path(DirDatos) / "calendario_avisos_inicio.json"
 DuracionAvisoSinFin = 60
-RecuperacionAvisos = timedelta(hours=2)
+MaxAtrasoAvisos = timedelta(hours=2)
 
 
 def LeerEventosCalendarioConError():
@@ -90,14 +92,45 @@ def _InicioAvisos(Ahora):
         Datos = json.loads(Texto)
         return datetime.fromisoformat(str(Datos.get("inicio") or ""))
     except FileNotFoundError:
-        Inicio = Ahora - RecuperacionAvisos
+        Inicio = Ahora - MaxAtrasoAvisos
         _GuardarInicioAvisos(Inicio)
         return Inicio
     except (OSError, ValueError, TypeError, AttributeError):
         logging.warning("No se pudo leer el inicio de los avisos del calendario")
-        Inicio = Ahora - RecuperacionAvisos
+        Inicio = Ahora - MaxAtrasoAvisos
         _GuardarInicioAvisos(Inicio)
         return Inicio
+
+
+@contextmanager
+def _BloqueoCalendario():
+    """Serializa el cálculo/guardado del calendario entre app y timer nativo."""
+    Ruta = RutaEventosCalendario.with_name(
+        RutaEventosCalendario.stem + "_avisos.lock")
+    try:
+        import fcntl
+    except ImportError:
+        yield
+        return
+    try:
+        Ruta.parent.mkdir(parents=True, exist_ok=True)
+        Archivo = open(Ruta, "a+", encoding="utf-8")
+    except OSError:
+        logging.exception("No se pudo abrir el bloqueo de avisos del calendario")
+        yield
+        return
+    try:
+        try:
+            fcntl.flock(Archivo.fileno(), fcntl.LOCK_EX)
+        except OSError:
+            logging.exception("No se pudo bloquear el calendario")
+        yield
+    finally:
+        try:
+            fcntl.flock(Archivo.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        Archivo.close()
 
 
 def _HorarioEvento(Evento):
@@ -183,7 +216,7 @@ def _MensajeAviso(Fines, Inicios):
     return Mensaje
 
 
-def _AvisosCalendario(Eventos, Ahora, InicioAvisos):
+def _AvisosCalendario(Eventos, Ahora, InicioAvisos, MarcarAtrasados=False):
     Grupos = {}
     for Evento in Eventos:
         Horario = _HorarioEvento(Evento)
@@ -195,10 +228,23 @@ def _AvisosCalendario(Eventos, Ahora, InicioAvisos):
         Grupos.setdefault(Fin, {"inicios": [], "fines": []})[
             "fines"].append(Evento)
     Pendientes = []
+    Cambios = False
     for Momento in sorted(Grupos):
-        if Momento > Ahora or Momento < InicioAvisos:
+        if Momento > Ahora:
             continue
         Grupo = Grupos[Momento]
+        if Momento < InicioAvisos:
+            if MarcarAtrasados:
+                for Evento in Grupo["fines"]:
+                    if not _AvisoFinHecho(Evento):
+                        Evento["avisado_fin"] = True
+                        Cambios = True
+                for Evento in Grupo["inicios"]:
+                    if not _AvisoInicioHecho(Evento):
+                        Evento["avisado_inicio"] = True
+                        Evento["avisado"] = True
+                        Cambios = True
+            continue
         Fines = [E for E in Grupo["fines"] if not _AvisoFinHecho(E)]
         Inicios = [E for E in Grupo["inicios"] if not _AvisoInicioHecho(E)]
         if not Fines and not Inicios:
@@ -208,11 +254,13 @@ def _AvisosCalendario(Eventos, Ahora, InicioAvisos):
                   + FormatearHora(Momento.strftime("%H:%M")))
         for Evento in Fines:
             Evento["avisado_fin"] = True
+            Cambios = True
         for Evento in Inicios:
             Evento["avisado_inicio"] = True
             Evento["avisado"] = True
+            Cambios = True
         Pendientes.append((Titulo, Mensaje))
-    return Pendientes
+    return Pendientes, Cambios
 
 
 def RevisarEventosCalendario(Ahora=None):
@@ -225,11 +273,15 @@ def RevisarEventosCalendario(Ahora=None):
     ``alarma``.
     """
     Ahora = Ahora or datetime.now()
-    Eventos = LeerEventosCalendario()
-    InicioAvisos = _InicioAvisos(Ahora)
-    Pendientes = _AvisosCalendario(Eventos, Ahora, InicioAvisos)
+    with _BloqueoCalendario():
+        Eventos = LeerEventosCalendario()
+        InicioAvisos = max(
+            _InicioAvisos(Ahora), Ahora - MaxAtrasoAvisos)
+        Pendientes, Cambios = _AvisosCalendario(
+            Eventos, Ahora, InicioAvisos, MarcarAtrasados=True)
+        if Pendientes or Cambios:
+            GuardarEventosCalendario(Eventos)
     if Pendientes:
-        GuardarEventosCalendario(Eventos)
         # La notificación puede tardar (o quedarse colgada si el escritorio no
         # responde): se lanza aparte para no congelar la interfaz.
         for Titulo, Mensaje in Pendientes:
@@ -249,6 +301,7 @@ class Recordatorios:
 
     def Iniciar(self):
         threading.Thread(target=SincronizarTareas, args=(self.BaseDatos,), daemon=True).start()
+        threading.Thread(target=InstalarAvisoCalendario, daemon=True).start()
         self._Revisar()
 
     def Detener(self):

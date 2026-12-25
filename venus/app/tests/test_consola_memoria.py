@@ -105,3 +105,11 @@ def test_actualizar_cambia_entre_memoria_e_historial(Raiz):
     assert _textos_memoria(Cab) == ["historial"]
     Cab.Actualizar("normal", False, "Prueba", Web=False)
     assert _textos_memoria(Cab) == ["memoria"]
+
+
+def test_idioma_visible_en_venus_y_generacion(Raiz):
+    Cab = _cabecera(Raiz, 1106, "Venus")
+    Cab.Actualizar("venus", False, "Venus")
+    assert Cab.bbox("cab:idioma"), "Venus debe tener el menú de idioma"
+    Cab.Actualizar("generacion", False, "Venus")
+    assert Cab.bbox("cab:idioma"), "la pestaña Venus también cubre generación"

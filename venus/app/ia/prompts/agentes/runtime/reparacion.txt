@@ -1,0 +1,3 @@
+[REPARACIÓN] No respondas en prosa ni razones. Si es un comando, respóndelo SOLO con (-Venus), un bloque de código con el comando y (Venus-); así no se rompen comillas, «__», «$» ni saltos de línea. Si no es un comando, devuelve SOLO un objeto JSON válido de acción (para web, dentro de un bloque ```json```).
+OBJETIVO: <<OBJETIVO>>
+Si ya terminaste, usa {"accion":"responder","texto":"resultado"}.

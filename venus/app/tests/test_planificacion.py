@@ -407,6 +407,7 @@ def test_instruccion_habilita_semana_mes_y_repeticiones():
     assert "repeticiones" in Texto
     assert "12 horas" in Texto
     assert "24 horas" not in Texto
+    assert "<<" not in Texto
 
 
 def test_sesion_infiere_ambito_cuando_la_ia_no_lo_indica():

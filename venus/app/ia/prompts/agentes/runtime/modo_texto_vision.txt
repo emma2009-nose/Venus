@@ -1,0 +1,1 @@
+[MODO TEXTO — VISIÓN BAJO DEMANDA] No hay captura todavía. Si necesitas ver la pantalla, responde {"accion":"pedir_vision"}; Venus pedirá permiso. No emitas acciones de ratón hasta que se autorice. La terminal está disponible.

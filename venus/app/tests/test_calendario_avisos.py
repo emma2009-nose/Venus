@@ -172,3 +172,55 @@ def test_evento_sin_fin_usa_una_hora_por_defecto(tmp_path, monkeypatch):
     assert reminders.RevisarEventosCalendario(
         datetime.datetime(2026, 12, 16, 10, 0)) is True
     assert Avisos[-1][1] == "Fin de Nota"
+
+
+def test_avisos_con_mas_de_dos_horas_se_marcan_sin_notificar(tmp_path, monkeypatch):
+    Evento = _Evento("viejo", "Viejo", "09:00", "10:00")
+    Ruta, Avisos = _Preparar(
+        tmp_path, monkeypatch, [Evento],
+        datetime.datetime(2026, 12, 16, 0, 0))
+    assert reminders.RevisarEventosCalendario(
+        datetime.datetime(2026, 12, 16, 15, 0)) is False
+    assert Avisos == []
+    Datos = _Leer(Ruta)
+    assert Datos[0]["avisado_inicio"] is True
+    assert Datos[0]["avisado_fin"] is True
+    # Un segundo intento ya no vuelve a marcar nada ni notifica.
+    assert reminders.RevisarEventosCalendario(
+        datetime.datetime(2026, 12, 16, 15, 0)) is False
+    assert Avisos == []
+
+
+def test_bloqueo_de_calendario_crea_el_archivo(tmp_path, monkeypatch):
+    Ruta = tmp_path / "calendario.json"
+    monkeypatch.setattr(reminders, "RutaEventosCalendario", Ruta)
+    with reminders._BloqueoCalendario():
+        assert (tmp_path / "calendario_avisos.lock").exists()
+
+
+def test_bloqueo_de_calendario_es_exclusivo(tmp_path, monkeypatch):
+    import threading
+    import time
+    monkeypatch.setattr(reminders, "RutaEventosCalendario",
+                        tmp_path / "calendario.json")
+    Orden = []
+    Barrera = threading.Barrier(2)
+
+    def Trabajador(Id):
+        Barrera.wait()
+        with reminders._BloqueoCalendario():
+            Orden.append(("entra", Id))
+            time.sleep(0.05)
+            Orden.append(("sale", Id))
+
+    Hilos = [threading.Thread(target=Trabajador, args=(I,))
+             for I in (1, 2)]
+    for Hilo in Hilos:
+        Hilo.start()
+    for Hilo in Hilos:
+        Hilo.join()
+    assert len(Orden) == 4
+    assert Orden[0][0] == "entra"
+    assert Orden[1][0] == "sale"
+    assert Orden[2][0] == "entra"
+    assert Orden[3][0] == "sale"

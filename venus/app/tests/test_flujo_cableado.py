@@ -361,3 +361,25 @@ def test_reglas_sistema_van_en_el_sistema_solo_para_p(monkeypatch):
     Sistema = O._SistemaExtra("P", Nivel="apiGratis")
     assert "REGLA-CALENDARIO" in Sistema
     assert "REGLA-CALENDARIO" not in O._SistemaExtra("C", Nivel="apiGratis")
+
+
+def test_normal_carga_buscarinfo_solo_para_investigacion():
+    O = F.Orquestador("normal")
+    O._NivelDe = lambda Rol: "apiPago"
+    O.TextoActual = "Explica la diferencia entre lista y tupla"
+    Sin = O._SistemaExtra("P", Nivel="apiPago", ForzarVariante="completa")
+    assert "analista senior de investigación" not in Sin
+    O.TextoActual = "Investiga fuentes confiables sobre energía solar"
+    Con = O._SistemaExtra("P", Nivel="apiPago", ForzarVariante="completa")
+    assert "analista senior de investigación" in Con
+
+
+def test_el_ingles_se_aplica_tambien_en_venus_y_generacion():
+    for Modo in ("venus", "generacion"):
+        O = F.Orquestador(Modo, Ingles=True, PromptIngles=True,
+                          NivelIngles=2)
+        O._NivelDe = lambda Rol: "apiPago"
+        Texto = O._SistemaExtra(
+            "P", Nivel="apiPago", ForzarVariante="completa")
+        assert "PROMPT DE INGLÉS ACTIVO" in Texto
+        assert "NIVEL ACTIVO: 2" in Texto

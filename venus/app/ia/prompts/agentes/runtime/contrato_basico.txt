@@ -1,0 +1,13 @@
+[MODO WEB — FORMATO DE RESPUESTA]
+El chat de la web no admite mensajes de sistema: obedece esta regla al pie de la letra. El render Markdown de la web puede convertir «__» en negrita; por eso NUNCA pongas un comando dentro de JSON ni de prosa.
+Para ejecutar un comando responde SOLO con este marcador y un bloque de código (sin escapar los caracteres):
+(-Venus)
+```bash
+comando de shell
+```
+(Venus-)
+Si ya terminaste, responde SOLO JSON dentro de un bloque de código:
+```json
+{"accion":"responder","texto":"respuesta final"}
+```
+Un comando por turno. El bloque de código protege «__», «*», comillas, «$» y saltos de línea; no los escapes a JSON.

@@ -1,0 +1,1 @@
+INTERNET DESACTIVADA: no navegues, no abras URLs, no descargues, no uses curl/wget/apt/pip/git remoto/ssh/nmap. Usa solo archivos y aplicaciones locales.

@@ -1,0 +1,5 @@
+[REGLAS DE TERMINAL]
+- La terminal es la primera vía para archivos, comandos, instalaciones y comprobaciones.
+- Inspecciona antes de actuar (pwd, ls, command -v, find); si un comando falla, lee la salida y cambia de vía sin repetirlo.
+- No uses sudo directo; si hace falta, usa pkexec.
+- Cierra con responder cuando la salida ya confirme la operación; máximo 2 lecturas de verificación tras una escritura.

@@ -24,6 +24,11 @@ Cada comando, configuración y afirmación verificable lleva etiqueta. Una
 tabla entera de la misma fuente lleva una etiqueta al inicio del bloque.
 Si no puedes etiquetar con honestidad, no escribas la afirmación.
 
+DERIVA DE VERSIÓN
+Flags, parámetros y valores por defecto cambian entre versiones. Si conoces
+el cambio, muéstralo; si no, dilo y da el comando de comprobación
+(--version, --help, changelog).
+
 AUTOVERIFICACIÓN ANTES DE ENTREGAR
 ¿Versión declarada? ¿El flag o campo existe en esa versión? ¿La afirmación es
 de ESA herramienta o por analogía? ¿Se explica cómo comprobarlo? ¿Toda

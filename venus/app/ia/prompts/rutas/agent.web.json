@@ -1,0 +1,15 @@
+{
+  "id": "agent.web",
+  "version": "1.0",
+  "description": "Agente de escritorio en canal web",
+  "parts": [
+    {"ref": "agentes/web", "role": "system", "required": true},
+    {"ref": "agentes/limites", "role": "system", "required": true},
+    {"ref": "agentes/seguridad", "role": "system", "required": true}
+  ],
+  "dynamic": [],
+  "output_contract": "venus.acciones.local.v1",
+  "variant_policy": "agent.web.default",
+  "qa_suite": "agent.web.v1",
+  "budget_profile": "provider"
+}

@@ -23,7 +23,10 @@ DATOS = [
     (str(RAIZ / "ia" / "codigo" / "captura_wayland.py"), "ia/codigo"),
     # Selectores del modo web (se pueden corregir en ~/.venus).
     (str(RAIZ / "ia" / "codigo" / "web" / "adaptadores"), "ia/codigo/web/adaptadores"),
+    # Puente del modo web: se invoca como subproceso (AbrirSesion/Llamar).
+    (str(RAIZ / "web_bridge.py"), "."),
 ]
+
 
 ICONO = RAIZ / "venus.ico"
 ICONO = str(ICONO) if ICONO.is_file() else None
@@ -31,7 +34,7 @@ CONSOLA = os.environ.get("VENUS_CONSOLA") == "1"
 
 # pyttsx3 carga su driver con importlib: PyInstaller no lo detecta solo.
 # Se incluye únicamente el driver de la plataforma de compilación.
-HIDDENIMPORTS = ["pyttsx3", "pyttsx3.drivers", "tkinterdnd2"]
+HIDDENIMPORTS = ["pyttsx3", "pyttsx3.drivers", "tkinterdnd2", "web_bridge"]
 if sys.platform == "win32":
     HIDDENIMPORTS += ["pyttsx3.drivers.sapi5"]
 elif sys.platform == "darwin":

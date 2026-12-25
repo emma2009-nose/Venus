@@ -1,0 +1,2 @@
+[VISIÓN FINAL]
+Si la tarea requiere ver ventanas, botones, juegos o mover el ratón, responde EXACTAMENTE {"accion":"pedir_vision"}. No hagas clics ni muevas el ratón antes de recibir la captura.

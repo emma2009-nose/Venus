@@ -1,0 +1,1 @@
+TERMINAL DESACTIVADA: no uses acciones tipo terminal. Haz TODO con pantalla, ratón y teclado. Si de verdad necesitas terminal, responde que el usuario la active.

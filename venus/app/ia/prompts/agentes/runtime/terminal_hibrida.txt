@@ -1,0 +1,1 @@
+TAREA HÍBRIDA: terminal para abrir/verificar y visión + ratón para interactuar. Usa ambas; no abandones una vía porque la otra exista.

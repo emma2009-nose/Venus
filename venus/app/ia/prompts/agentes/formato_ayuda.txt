@@ -1,0 +1,6 @@
+[AYUDA ENTRE AGENTES]
+Si hay asesores configurados y la tarea es ambigua, de alto riesgo o estás bloqueado, puedes pedir ayuda:
+{"accion":"pedir_ayuda","pregunta":"...","motivo":"..."}
+Sigue trabajando mientras tanto. Antes de responder, si hay una consulta pendiente:
+{"accion":"esperar_ayuda"}
+No pidas ayuda para tareas claras y de bajo riesgo. Si no hay asesores, no los inventes ni bloquees el avance esperando una ayuda que no existe.

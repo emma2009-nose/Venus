@@ -1,0 +1,6 @@
+[TAREA VISUAL — OBLIGATORIA]
+La terminal no puede pulsar botones ni ver ventanas.
+1. Pide visión con {"accion":"pedir_vision"} si aún no la tienes.
+2. Mira la pantalla y usa ratón/teclado para pulsar el objetivo.
+3. La terminal solo sirve para abrir la app o comprobar procesos.
+4. No hagas clics a ciegas ni des la tarea por hecha sin ver resultado.

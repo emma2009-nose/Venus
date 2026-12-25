@@ -1,0 +1,20 @@
+{
+  "id": "agent.local",
+  "version": "1.0",
+  "description": "Agente de escritorio local/API",
+  "parts": [
+    {"ref": "agentes/local", "role": "system", "required": true},
+    {"ref": "agentes/limites", "role": "system", "required": true},
+    {"ref": "agentes/seguridad", "role": "system", "required": true},
+    {"ref": "agentes/reglas_terminal", "role": "system", "required": true},
+    {"ref": "agentes/contrato_local", "role": "system", "required": true},
+    {"ref": "agentes/formato_ayuda", "role": "system", "required": false}
+  ],
+  "dynamic": [
+    {"slot": "entorno_local", "role": "user", "required": true, "priority": 10}
+  ],
+  "output_contract": "venus.acciones.local.v1",
+  "variant_policy": "agent.local.default",
+  "qa_suite": "agent.local.v1",
+  "budget_profile": "provider"
+}

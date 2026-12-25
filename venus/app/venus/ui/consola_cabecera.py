@@ -28,7 +28,8 @@ class CabeceraConsola(tk.Canvas):
         self.AlMemoria = AlMemoria
         self.Web = bool(Web)
         self.Memoria = False
-        self.Permitidos = Permitidos or {"normal": True, "generacion": True, "profesor": True}
+        self.Permitidos = Permitidos or {"normal": True, "generacion": True,
+                                       "profesor": True, "venus": True}
         self._UltimoMenu = 0.0
         self.BotonMenu = tk.Label(
             self, text="···", bd=0, cursor="hand2",
@@ -98,8 +99,8 @@ class CabeceraConsola(tk.Canvas):
         DerechaPerfil = Ancho - 99
         IzquierdaPerfil = DerechaPerfil - AnchoPerfil
 
-        InglesOk = ((self.Modo == "normal" and self.Permitidos.get("normal"))
-                    or (self.Modo == "profesor" and self.Permitidos.get("profesor")))
+        InglesOk = (self.Modo in ("normal", "profesor", "venus", "generacion")
+                    and self.Permitidos.get(self.Modo, False))
         EtiquetaIdioma = ("ES" if not self.Ingles
                           else f"EN · N{self.Nivel}")
         ColorIdioma = Pal["oro"] if self.Ingles else Pal["medio"]
@@ -196,7 +197,7 @@ class CabeceraConsola(tk.Canvas):
             except Exception:
                 pass
             return
-        Items = [("Español (normal)", not self.Ingles,
+        Items = [("Español", not self.Ingles,
                   lambda: self._ElegirIdioma(False, self.Nivel)), None]
         for Nivel, Detalle in ((1, " conectores"),
                                (2, " vocabulario diario"),
