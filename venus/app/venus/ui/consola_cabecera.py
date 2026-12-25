@@ -199,9 +199,9 @@ class CabeceraConsola(tk.Canvas):
             return
         Items = [("Español", not self.Ingles,
                   lambda: self._ElegirIdioma(False, self.Nivel)), None]
-        for Nivel, Detalle in ((1, " conectores"),
-                               (2, " vocabulario diario"),
-                               (3, " frases y slang")):
+        for Nivel, Detalle in ((1, " conectores (~15%)"),
+                               (2, " vocabulario diario (~47%)"),
+                               (3, " frases y slang (~70%, con español)")):
             Activo = bool(self.Ingles and self.Nivel == Nivel)
             Items.append((f"Nivel {Nivel} · {Detalle}", Activo,
                           lambda N=Nivel: self._ElegirIdioma(True, N)))

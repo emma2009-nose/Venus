@@ -504,8 +504,9 @@ class Orquestador:
             return ""
         Reglas = {
             1: "solo conectores, preposiciones, artículos y conjunciones",
-            2: "conectores y palabras cotidianas",
-            3: "conectores, palabras y frases completas",
+            2: "conectores y palabras cotidianas sueltas",
+            3: ("conectores, palabras y frases cortas/expresiones, siempre "
+                "mezcladas con español"),
         }
         Regla = Reglas.get(self.NivelIngles, Reglas[1])
         return (f"\n\n[IDIOMA OBLIGATORIO: INGLÉS NIVEL {self.NivelIngles}"

@@ -383,3 +383,11 @@ def test_el_ingles_se_aplica_tambien_en_venus_y_generacion():
             "P", Nivel="apiPago", ForzarVariante="completa")
         assert "PROMPT DE INGLÉS ACTIVO" in Texto
         assert "NIVEL ACTIVO: 2" in Texto
+
+
+def test_sufijo_de_nivel_3_no_pide_ingles_completo():
+    O = F.Orquestador("normal", Ingles=True, PromptIngles=True, NivelIngles=3)
+    Texto = O._SufijoIdioma()
+    assert "frases cortas" in Texto
+    assert "siempre mezcladas con español" in Texto
+    assert "No respondas todo en inglés" in Texto

@@ -139,3 +139,19 @@ def test_las_herramientas_se_resuelven_por_el_catalogo():
     assert biblioteca.PromptHerramienta("EscribirCodigo")
     assert biblioteca.PromptHerramienta("terminal") == biblioteca.PromptHerramienta(
         "terminal", "completa")
+
+
+def test_los_niveles_de_ingles_se_distinguen_y_el_3_conserva_espanol():
+    from ia.codigo import prompt_ingles
+    N1 = prompt_ingles.TextoIngles(1)
+    N2 = prompt_ingles.TextoIngles(2)
+    N3 = prompt_ingles.TextoIngles(3)
+    assert "siempre sueltas" in N2.lower()
+    assert "nunca uses dos o más palabras seguidas en inglés" in N2.lower()
+    assert "no es inglés completo" in N3.lower()
+    assert "el español no puede desaparecer" in N3.lower()
+    assert "no debe ocupar la mitad" in N3.lower()
+    assert "~70 % inglés" in N3
+    assert "al menos ~30 %" in N3
+    assert "~47 % inglés" in N2
+    assert "~15 % inglés" in N1
