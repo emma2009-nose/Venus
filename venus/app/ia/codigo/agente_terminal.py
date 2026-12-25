@@ -102,7 +102,7 @@ class AgenteTerminal:
         self.SoloPeligrosos = bool(SoloPeligrosos)
         self.Parar = Parar
         self.Ingles = bool(Ingles)
-        self.NivelIngles = max(1, min(3, int(NivelIngles or 1)))
+        self.NivelIngles = max(1, min(4, int(NivelIngles or 1)))
         self.P = next((X for X in CargarTodas(ParaUso=True) if X.Rol == "P" and X.Lista()), None)
         self.Nodo = NodoIA(self.P) if self.P is not None else None
         self.Nivel = (limites.nivelDeProveedor(self.P) if self.P is not None

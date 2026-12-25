@@ -36,3 +36,28 @@ def test_texto_de_modo_muestra_ingles_en_venus():
     Inst = _Instancia()
     Inst.Modo = "venus"
     assert "Inglés N2" in Inst._TextoModo()
+
+
+class BaseConNivel:
+    def __init__(self, Nivel, Version=None):
+        self.Valores = {"nivel_ingles": str(Nivel)}
+        if Version is not None:
+            self.Valores["nivel_ingles_version"] = Version
+
+    def LeerAjuste(self, Clave):
+        return self.Valores.get(Clave)
+
+    def GuardarAjuste(self, Clave, Valor):
+        self.Valores[Clave] = str(Valor)
+
+
+def test_migracion_de_tres_a_cuatro_niveles():
+    from venus.ui.chat import _MigrarNivelIngles
+    assert _MigrarNivelIngles(BaseConNivel(1), 1) == 1
+    assert _MigrarNivelIngles(BaseConNivel(2), 2) == 3
+    assert _MigrarNivelIngles(BaseConNivel(3), 3) == 4
+    Base = BaseConNivel(3)
+    assert _MigrarNivelIngles(Base, 3) == 4
+    assert Base.Valores["nivel_ingles_version"] == "2"
+    # Ya migrado: no se vuelve a mover.
+    assert _MigrarNivelIngles(Base, 2) == 2

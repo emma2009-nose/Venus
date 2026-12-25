@@ -74,7 +74,7 @@ class AgenteVenus:
         self.CacheValida = False
         self.CapturasIniciales = max(0, min(4, int(CapturasIniciales or 0)))
         self.Ingles = bool(Ingles)
-        self.NivelIngles = max(1, min(3, int(NivelIngles or 1)))
+        self.NivelIngles = max(1, min(4, int(NivelIngles or 1)))
         self.AlProgreso = AlProgreso
         self.Confirmar = Confirmar
         self.Parar = Parar

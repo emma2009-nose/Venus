@@ -324,7 +324,7 @@ def test_web_normal_bloquea_si_siguen_sin_bloque(monkeypatch):
 
 
 def test_sufijo_idioma_respeta_nivel():
-    for Nivel in (1, 2, 3):
+    for Nivel in (1, 2, 3, 4):
         O = F.Orquestador("normal", Ingles=True, PromptIngles=True,
                           NivelIngles=Nivel)
         Texto = O._SufijoIdioma()
@@ -334,6 +334,10 @@ def test_sufijo_idioma_respeta_nivel():
     assert "solo conectores" in O1._SufijoIdioma()
     O2 = F.Orquestador("normal", Ingles=True, PromptIngles=True, NivelIngles=2)
     assert "palabras cotidianas" in O2._SufijoIdioma()
+    O3 = F.Orquestador("normal", Ingles=True, PromptIngles=True, NivelIngles=3)
+    assert "algunas frases cortas" in O3._SufijoIdioma()
+    O4 = F.Orquestador("normal", Ingles=True, PromptIngles=True, NivelIngles=4)
+    assert "frases/slang" in O4._SufijoIdioma()
 
 
 def test_prompt_ingles_sin_ordenes_contrarias():
@@ -385,9 +389,10 @@ def test_el_ingles_se_aplica_tambien_en_venus_y_generacion():
         assert "NIVEL ACTIVO: 2" in Texto
 
 
-def test_sufijo_de_nivel_3_no_pide_ingles_completo():
-    O = F.Orquestador("normal", Ingles=True, PromptIngles=True, NivelIngles=3)
-    Texto = O._SufijoIdioma()
-    assert "frases cortas" in Texto
-    assert "siempre mezcladas con español" in Texto
+def test_sufijo_de_niveles_3_y_4_conservan_espanol():
+    O3 = F.Orquestador("normal", Ingles=True, PromptIngles=True, NivelIngles=3)
+    assert "algunas frases cortas" in O3._SufijoIdioma()
+    O4 = F.Orquestador("normal", Ingles=True, PromptIngles=True, NivelIngles=4)
+    Texto = O4._SufijoIdioma()
+    assert "siempre mezclados con español" in Texto
     assert "No respondas todo en inglés" in Texto

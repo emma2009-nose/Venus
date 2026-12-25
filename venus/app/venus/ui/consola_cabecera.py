@@ -21,7 +21,7 @@ class CabeceraConsola(tk.Canvas):
         self.AlModo = AlModo
         self.AlIngles = AlIngles
         self.AlIdioma = AlIdioma
-        self.Nivel = max(1, min(3, int(Nivel or 1)))
+        self.Nivel = max(1, min(4, int(Nivel or 1)))
         self.AlMenu = AlMenu
         self.AlPerfil = AlPerfil
         self.AlCerrar = AlCerrar
@@ -56,7 +56,7 @@ class CabeceraConsola(tk.Canvas):
         if Web is not None:
             self.Web = bool(Web)
         if Nivel is not None:
-            self.Nivel = max(1, min(3, int(Nivel or 1)))
+            self.Nivel = max(1, min(4, int(Nivel or 1)))
         if Permitidos is not None:
             self.Permitidos = Permitidos
         self.redibujar()
@@ -200,8 +200,9 @@ class CabeceraConsola(tk.Canvas):
         Items = [("Español", not self.Ingles,
                   lambda: self._ElegirIdioma(False, self.Nivel)), None]
         for Nivel, Detalle in ((1, " conectores (~15%)"),
-                               (2, " vocabulario diario (~47%)"),
-                               (3, " frases y slang (~70%, con español)")):
+                               (2, " vocabulario diario (~40%)"),
+                               (3, " frases cortas (~50%)"),
+                               (4, " frases y slang (~70%, con español)")):
             Activo = bool(self.Ingles and self.Nivel == Nivel)
             Items.append((f"Nivel {Nivel} · {Detalle}", Activo,
                           lambda N=Nivel: self._ElegirIdioma(True, N)))
@@ -213,7 +214,7 @@ class CabeceraConsola(tk.Canvas):
             pass
 
     def _ElegirIdioma(self, Ingles, Nivel):
-        self.Nivel = max(1, min(3, int(Nivel or 1)))
+        self.Nivel = max(1, min(4, int(Nivel or 1)))
         if callable(self.AlIdioma):
             self.AlIdioma(bool(Ingles), self.Nivel)
         elif callable(self.AlIngles):

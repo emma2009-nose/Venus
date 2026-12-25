@@ -94,6 +94,23 @@ def _InsertarFormateado(Widget, Texto, Base):
         Widget.insert(tk.END, Fragmento, Tags)
 
 
+
+def _MigrarNivelIngles(BaseDatos, Nivel):
+    """Pasa un nivel guardado del esquema de 3 al de 4 niveles una sola vez."""
+    try:
+        Nivel = max(1, min(4, int(Nivel or 1)))
+        if BaseDatos.LeerAjuste("nivel_ingles_version") != "2":
+            if Nivel == 2:
+                Nivel = 3
+            elif Nivel >= 3:
+                Nivel = 4
+            BaseDatos.GuardarAjuste("nivel_ingles", str(Nivel))
+            BaseDatos.GuardarAjuste("nivel_ingles_version", "2")
+    except Exception:
+        logging.exception("No se pudo migrar el nivel de inglés")
+    return Nivel
+
+
 class VentanaMemoriza:
     #: Pie de la consola. En modo web se recomienda la versión Pro: el modo
     #: web usa la interfaz gratuita del sitio y rinde mejor con una cuenta Pro.
@@ -121,8 +138,9 @@ class VentanaMemoriza:
             else:
                 self.ProfeIngles = (
                     self.BaseDatos.LeerAjuste("modo_profesor_ingles") == "1")
-                self.NivelIngles = max(1, min(3, int(
-                    self.BaseDatos.LeerAjuste("nivel_ingles") or 1)))
+                self.NivelIngles = _MigrarNivelIngles(
+                    self.BaseDatos,
+                    self.BaseDatos.LeerAjuste("nivel_ingles") or 1)
         except Exception:
             Modo = "generacion"
         if Modo not in Modos:
@@ -1569,7 +1587,7 @@ class VentanaMemoriza:
         self.ProfeIngles = bool(Ingles)
         if Nivel is not None:
             try:
-                self.NivelIngles = max(1, min(3, int(Nivel)))
+                self.NivelIngles = max(1, min(4, int(Nivel)))
             except (TypeError, ValueError):
                 self.NivelIngles = 1
         try:

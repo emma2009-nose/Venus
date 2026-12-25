@@ -105,7 +105,7 @@ class Orquestador:
         self.Modo = Modo if Modo in Modos else "generacion"
         self.Ingles = bool(Ingles)
         self.PromptIngles = bool(PromptIngles) and self.Ingles
-        self.NivelIngles = max(1, min(3, int(NivelIngles or 1)))
+        self.NivelIngles = max(1, min(4, int(NivelIngles or 1)))
         self.Historial = [dict(M) for M in (Historial or [])]
         self._SoloP = False
         self._VenusWeb = False
@@ -505,8 +505,10 @@ class Orquestador:
         Reglas = {
             1: "solo conectores, preposiciones, artículos y conjunciones",
             2: "conectores y palabras cotidianas sueltas",
-            3: ("conectores, palabras y frases cortas/expresiones, siempre "
-                "mezcladas con español"),
+            3: ("conectores, palabras y algunas frases cortas, con el español "
+                "como base"),
+            4: ("conectores, palabras y frases/slang, siempre mezclados con "
+                "español"),
         }
         Regla = Reglas.get(self.NivelIngles, Reglas[1])
         return (f"\n\n[IDIOMA OBLIGATORIO: INGLÉS NIVEL {self.NivelIngles}"

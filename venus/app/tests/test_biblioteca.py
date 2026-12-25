@@ -141,17 +141,22 @@ def test_las_herramientas_se_resuelven_por_el_catalogo():
         "terminal", "completa")
 
 
-def test_los_niveles_de_ingles_se_distinguen_y_el_3_conserva_espanol():
+def test_los_niveles_de_ingles_se_distinguen_y_el_4_conserva_espanol():
     from ia.codigo import prompt_ingles
     N1 = prompt_ingles.TextoIngles(1)
     N2 = prompt_ingles.TextoIngles(2)
     N3 = prompt_ingles.TextoIngles(3)
+    N4 = prompt_ingles.TextoIngles(4)
+    assert "~15 % inglés" in N1
+    assert "~40 % inglés" in N2
+    assert "~50 % inglés" in N3
+    assert "~70 % inglés" in N4
     assert "siempre sueltas" in N2.lower()
     assert "nunca uses dos o más palabras seguidas en inglés" in N2.lower()
-    assert "no es inglés completo" in N3.lower()
-    assert "el español no puede desaparecer" in N3.lower()
-    assert "no debe ocupar la mitad" in N3.lower()
-    assert "~70 % inglés" in N3
-    assert "al menos ~30 %" in N3
-    assert "~47 % inglés" in N2
-    assert "~15 % inglés" in N1
+    assert "algunas frases cortas" in N3.lower()
+    assert "alrededor de ~50 % inglés" in N3.lower()
+    assert "tampoco es el nivel 4" in N3.lower()
+    assert "no es inglés completo" in N4.lower()
+    assert "el español no puede desaparecer" in N4.lower()
+    assert "no debe ocupar la mitad" in N4.lower()
+    assert "al menos ~30 %" in N4
